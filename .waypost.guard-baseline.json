@@ -1,0 +1,41 @@
+{
+  "schema_version": "1",
+  "entries": [
+    {
+      "code": "module_size_limit",
+      "path": "internal/archgraph/graph.go",
+      "fingerprint": "c6238f439a17f13255826b4a88d6da0dd3811d6272537893e58dcbff4c57fb77",
+      "count": 879
+    },
+    {
+      "code": "module_size_limit",
+      "path": "internal/cli/cli.go",
+      "fingerprint": "6257d7de12c9e79b2b3742ce47115af7cbccbc1a2de04eec98d37cda22f9de0c",
+      "count": 1373
+    },
+    {
+      "code": "module_size_limit",
+      "path": "internal/compmap/compmap.go",
+      "fingerprint": "829d2e7943c75f452c1a974983026d83f56287423a6a3603b6762a2faeb6c0a4",
+      "count": 1031
+    },
+    {
+      "code": "module_size_limit",
+      "path": "internal/config/load.go",
+      "fingerprint": "85be5948a02aa384f0efb8dd596ceb3da88d4b22e7212ee59398ab85d66d8688",
+      "count": 859
+    },
+    {
+      "code": "module_size_limit",
+      "path": "internal/history/history.go",
+      "fingerprint": "a2739cc1109a95dae3f637ef317c03712583e1a9038a080b10e84612a964eb3f",
+      "count": 860
+    },
+    {
+      "code": "module_size_limit",
+      "path": "internal/verify/verify.go",
+      "fingerprint": "e622eb0c890118972a86e31f6588ddb09e5d527f1aa5c27477c812174ae0f85d",
+      "count": 1058
+    }
+  ]
+}

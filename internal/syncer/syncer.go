@@ -11,14 +11,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/archgraph"
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/guard"
 	"github.com/Farzin312/waypost/internal/lockfile"
+	"github.com/Farzin312/waypost/internal/presets"
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repopath"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/repowrite"
+	"gopkg.in/yaml.v3"
 )
 
 const applyHint = "run: waypost sync --apply"
@@ -57,6 +61,7 @@ type Options struct {
 
 type inspection struct {
 	Report
+	uiChecks    map[string]config.Check
 	additions   map[string]config.ComponentConfig
 	pinVersions map[string]string
 	baseline    *archgraph.Report
@@ -68,7 +73,7 @@ type inspection struct {
 func (s *inspection) add(kind, subject, detail, hint string) {
 	severity := "blocking"
 	switch kind {
-	case "unwired_script", "empty_component", "expired_crutch", "script_unknown", "boundary_violation":
+	case "unwired_script", "empty_component", "expired_crutch", "script_unknown", "boundary_violation", "preset_outdated":
 		severity = "advisory"
 	}
 	s.Items = append(s.Items, Item{Kind: kind, Subject: subject, Detail: detail, Hint: hint, Severity: severity, Fixable: hint == applyHint})
@@ -91,6 +96,10 @@ func inspect(view *repoview.View, resolved *config.ResolvedConfig, cm *compmap.M
 		pinVersions: make(map[string]string),
 	}
 	cfg := &resolved.Effective
+	if latest, stale := presets.StaleUpgrade(cfg.Extends); stale {
+		state.add("preset_outdated", "extends", fmt.Sprintf("built-in preset %s is older than %s", cfg.Extends, latest),
+			"run: waypost upgrade --to "+latest+" --apply")
+	}
 	repo := view.Repo
 	state.view = view
 	var err error
@@ -134,6 +143,9 @@ func inspect(view *repoview.View, resolved *config.ResolvedConfig, cm *compmap.M
 		return nil, err
 	}
 	state.inspectManifests(repo, cfg)
+	state.inspectGovernance(cfg, cm, now)
+	state.inspectGuard(cfg)
+	state.inspectUIChecks(cfg)
 	if cfg.Boundaries != nil {
 		rel := cfg.Boundaries.BaselinePath()
 		state.baselineRaw, _, err = view.Lookup(rel, archgraph.MaxBaselineBytes)
@@ -334,6 +346,18 @@ func (s *inspection) apply(repo string, tx *repowrite.Transaction, raw []byte, r
 				item.Hint = "remove the component from its source config"
 				item.Fixable = false
 			}
+		case "ui_check_missing":
+			seq, ok := doc.sequence("checks")
+			if !ok {
+				item.Hint, item.Fixable = "wire the UI check in an editable checks list", false
+				continue
+			}
+			var node yaml.Node
+			if err := node.Encode(s.uiChecks[item.Subject]); err != nil {
+				return err
+			}
+			seq.Content = append(seq.Content, &node)
+			edited = append(edited, i)
 		case "pin_drift":
 			if doc.updatePin(item.Subject, s.pinVersions[item.Subject]) {
 				edited = append(edited, i)
@@ -531,4 +555,85 @@ func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys
 
 func withoutComponent(components []config.ComponentConfig, id string) []config.ComponentConfig {
 	return slices.DeleteFunc(slices.Clone(components), func(c config.ComponentConfig) bool { return c.ID == id })
+}
+
+func (s *inspection) inspectGovernance(cfg *config.Config, cm *compmap.Map, now time.Time) {
+	if cfg.AgentsPolicy == nil {
+		return
+	}
+	report, baseline := agentgov.Inspect(s.view, cfg, cm, now)
+	for _, f := range report.Findings {
+		if f.Grandfathered {
+			continue
+		}
+		severity, hint := "advisory", "run waypost skills for details"
+		if !f.Advisory && report.Mode != "warn" {
+			severity = "blocking"
+		}
+		if f.Code == "superseded_definition" {
+			hint = "prune the definition after validating the replacement"
+		}
+		s.Items = append(s.Items, Item{Kind: f.Code, Subject: f.Subject, Detail: f.Message, Hint: hint, Severity: severity})
+	}
+	if report.Mode != "ratchet" || baseline == nil || report.Blocking > 0 || report.Incomplete {
+		return
+	}
+	current := report.CurrentBaseline()
+	kind, detail, hint := "", "", ""
+	switch {
+	case len(current.Entries) == 0:
+		kind, detail, hint = "agents_baseline_graduate", "no governed debt remains", "promote agents_policy.mode to enforce and remove the baseline"
+	case current.Expansion(baseline) > 0:
+		kind, detail, hint = "agents_baseline_shrink", "governance debt has decreased", "run waypost skills baseline --write"
+	}
+	if kind != "" {
+		s.Items = append(s.Items, Item{Kind: kind, Subject: cfg.AgentsPolicy.Baseline, Detail: detail, Hint: hint, Severity: "advisory"})
+	}
+}
+
+func (s *inspection) inspectUIChecks(cfg *config.Config) {
+	if !slices.Contains(cfg.Policy.TrustPaths, "ui/**") || slices.Contains(cfg.DisableChecks, agentgov.UIStaticCheckID) {
+		return
+	}
+	if slices.ContainsFunc(cfg.Checks, func(c config.Check) bool {
+		return c.ID == agentgov.UIStaticCheckID && c.Workdir == "" && c.RequiresBin == "waypost-ui"
+	}) {
+		return
+	}
+	checks, _ := agentgov.UIChecks(s.view, agentgov.UIPackages(s.view), false)
+	s.uiChecks = make(map[string]config.Check)
+	for _, check := range checks {
+		if slices.Contains(cfg.DisableChecks, check.ID) || slices.ContainsFunc(cfg.Checks, func(c config.Check) bool {
+			return c.ID == check.ID || c.Workdir == check.Workdir && c.Report == config.UIStaticReportPath
+		}) {
+			continue
+		}
+		s.uiChecks[check.ID] = check
+		s.add("ui_check_missing", check.ID, "the detected UI contract or waypost:ui script has no static check", applyHint)
+	}
+}
+
+func (s *inspection) inspectGuard(cfg *config.Config) {
+	if cfg.GuardPolicy == nil || cfg.GuardPolicy.Defaults().Mode != "ratchet" {
+		return
+	}
+	report, baseline := guard.Inspect(s.view, cfg.GuardPolicy, nil)
+	for _, message := range report.Diagnostics {
+		s.Items = append(s.Items, Item{Kind: "guard_baseline_error", Subject: cfg.GuardPolicy.Defaults().Baseline,
+			Detail: message, Hint: "run waypost guard for details", Severity: "blocking"})
+	}
+	if baseline == nil || report.Blocking > 0 || len(report.Diagnostics) > 0 {
+		return
+	}
+	current := report.CurrentBaseline()
+	kind, detail, hint := "", "", ""
+	switch {
+	case len(current.Entries) == 0:
+		kind, detail, hint = "guard_baseline_graduate", "no guard debt remains", "promote guard_policy.mode to enforce and remove the baseline"
+	case current.Expansion(baseline) > 0:
+		kind, detail, hint = "guard_baseline_shrink", "guard debt has decreased", "run waypost guard baseline --write"
+	}
+	if kind != "" {
+		s.Items = append(s.Items, Item{Kind: kind, Subject: cfg.GuardPolicy.Defaults().Baseline, Detail: detail, Hint: hint, Severity: "advisory"})
+	}
 }

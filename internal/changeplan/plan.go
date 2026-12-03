@@ -125,7 +125,8 @@ func impact(side Side, paths []string) compmap.Impact {
 }
 
 func mark(side Side, globs []compmap.Glob, path string, trust, pins *[]string) {
-	if (side.Config != nil && side.Config.Boundaries.EffectiveMode() == "ratchet" && side.Config.Boundaries.BaselinePath() == path) || compmap.MatchCompiled(globs, path) {
+	if side.Config != nil && (side.Config.Boundaries.EffectiveMode() == "ratchet" && side.Config.Boundaries.BaselinePath() == path ||
+		side.Config.AgentsPolicy != nil && side.Config.AgentsPolicy.Baseline == path || GuardTrustPath(side.Config, path)) || compmap.MatchCompiled(globs, path) {
 		*trust = append(*trust, path)
 	}
 	if side.Config == nil {
@@ -149,7 +150,7 @@ func trustGlobs(side Side) []compmap.Glob {
 	paths := []string{config.ConfigFileName, ".waypost.lock", ".github/workflows/**", ".bounds/**"}
 	if side.Config != nil {
 		paths = append(paths, side.Config.Policy.TrustPaths...)
-
+		paths = append(paths, governanceTrustGlobs(side.Config)...)
 	}
 	if side.Map != nil {
 		for _, component := range side.Map.Components {
@@ -157,6 +158,33 @@ func trustGlobs(side Side) []compmap.Glob {
 		}
 	}
 	return compmap.CompileGlobs(paths)
+}
+
+func governanceTrustGlobs(cfg *config.Config) []string {
+	if cfg == nil || cfg.AgentsPolicy == nil {
+		return nil
+	}
+	paths := []string{".agents", ".agents/**", ".claude", ".claude/**", "**/AGENTS.md", "**/CLAUDE.md", config.DefaultAgentsBaselinePath}
+	return paths
+}
+
+func GuardTrustPath(cfg *config.Config, rel string) bool {
+	return cfg != nil && cfg.GuardPolicy != nil &&
+		(rel == config.DefaultGuardBaselinePath || rel == cfg.GuardPolicy.Defaults().Baseline)
+}
+
+func GovernanceTrustPaths(cfg *config.Config, changed []string) []string {
+	if cfg == nil || cfg.AgentsPolicy == nil {
+		return nil
+	}
+	globs := compmap.CompileGlobs(governanceTrustGlobs(cfg))
+	var hits []string
+	for _, name := range changed {
+		if name == cfg.AgentsPolicy.Baseline || compmap.MatchCompiled(globs, name) {
+			hits = append(hits, name)
+		}
+	}
+	return hits
 }
 
 func failClosed(side Side) bool {
@@ -276,7 +304,7 @@ func unionChecks(head, base []Check, paths []string) []Check {
 
 func sameExecution(a, b config.Check) bool {
 	return a.Command == b.Command && a.Workdir == b.Workdir && a.RequiresBin == b.RequiresBin &&
-		a.TimeoutSeconds == b.TimeoutSeconds
+		a.TimeoutSeconds == b.TimeoutSeconds && a.Report == b.Report
 }
 
 func appendReason(out []ReviewReason, code string, items []string) []ReviewReason {
@@ -314,6 +342,12 @@ func SemanticChanges(a, b *config.Config) []string {
 		!reflect.DeepEqual(a.Policy.RequireFrozenLockInCI, b.Policy.RequireFrozenLockInCI) ||
 		!reflect.DeepEqual(a.Policy.EnforceBaseFloorInCI, b.Policy.EnforceBaseFloorInCI) {
 		out = append(out, "policy")
+	}
+	if !reflect.DeepEqual(a.AgentsPolicy, b.AgentsPolicy) || !reflect.DeepEqual(a.Agents, b.Agents) || !reflect.DeepEqual(a.Skills, b.Skills) && (a.AgentsPolicy != nil || b.AgentsPolicy != nil) {
+		out = append(out, "agents_policy")
+	}
+	if !reflect.DeepEqual(a.GuardPolicy, b.GuardPolicy) {
+		out = append(out, "guard_policy")
 	}
 	if !reflect.DeepEqual(a.Boundaries, b.Boundaries) {
 		out = append(out, "boundaries")

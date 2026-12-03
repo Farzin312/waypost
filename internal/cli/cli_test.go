@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Farzin312/waypost/internal/upgrade"
 	"github.com/Farzin312/waypost/internal/verify"
 )
 
@@ -23,6 +24,35 @@ func mustGit(t *testing.T, dir string, args ...string) {
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, string(out))
+	}
+}
+
+func TestUpgradeCLIReviewsAndAppliesAppUIPreset(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, ".waypost.yaml")
+	const before = `schema_version: '1'
+extends: 'builtin:app-ts@1.1.0' # Adopt the UI preset after review
+agents_policy: {mode: warn}
+checks: [{id: probe, command: echo probe, report: probe.json}]
+`
+	mustWriteFile(t, cfgPath, before)
+	command(t, 0, "upgrade", "--dir", dir, "--apply", "--offline")
+	args := []string{"upgrade", "--dir", dir, "--to", "builtin:app-ui@1.2.0", "--offline", "--format", "json"}
+	var preview, applied upgrade.Plan
+	if err := json.Unmarshal(command(t, 0, append(args, "--dry-run")...), &preview); err != nil ||
+		preview.Applied || !preview.Changed || len(preview.AddedRules) == 0 {
+		t.Fatalf("incorrect preview: %+v, %v", preview, err)
+	}
+	if got, err := os.ReadFile(cfgPath); err != nil || string(got) != before {
+		t.Fatalf("dry-run changed YAML: %s, %v", got, err)
+	}
+	if err := json.Unmarshal(command(t, 0, append(args, "--apply")...), &applied); err != nil ||
+		!applied.Applied || applied.NewLockDigest != preview.NewLockDigest {
+		t.Fatalf("apply diverged from preview: %+v, %v", applied, err)
+	}
+	want := strings.Replace(before, "builtin:app-ts@1.1.0", "builtin:app-ui@1.2.0", 1)
+	if got, err := os.ReadFile(cfgPath); err != nil || string(got) != want {
+		t.Fatalf("upgraded YAML: %s, %v", got, err)
 	}
 }
 

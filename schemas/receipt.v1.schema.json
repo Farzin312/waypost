@@ -337,6 +337,93 @@
           "reason": {
             "type": "string"
           },
+          "report": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "findings",
+              "counts",
+              "omitted"
+            ],
+            "properties": {
+              "findings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "severity",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "error",
+                        "warning",
+                        "info"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 240
+                    },
+                    "path": {
+                      "type": "string",
+                      "maxLength": 512
+                    },
+                    "line": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "maxItems": 12
+              },
+              "counts": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "error",
+                  "warning",
+                  "info"
+                ],
+                "properties": {
+                  "error": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  "warning": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  "info": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  }
+                }
+              },
+              "omitted": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              }
+            }
+          },
+          "report_error": {
+            "type": "string",
+            "minLength": 1
+          },
           "output_excerpt": {
             "type": "string"
           },

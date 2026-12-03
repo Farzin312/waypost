@@ -1,0 +1,40 @@
+schema_version: "1"
+name: builtin-app-ui
+preset_version: "1.2.0"
+extends: "builtin:app-ts@1.2.0"
+description: "Preset for UI applications with explicit data boundaries and a verifiable styling contract."
+policy:
+  trust_paths:
+    - "ui/contract.v1.yaml"
+    - "**/ui/contract.v1.yaml"
+    - ".waypost-ui.baseline.json"
+    - "**/.waypost-ui.baseline.json"
+rules:
+  - id: ui-data-boundary
+    kind: invariant
+    summary: "Keep presentation independent of data access. Route API and persistence through declared client or data components and model loading, empty, success, and failure states."
+  - id: token-only-styling
+    kind: invariant
+    summary: "Use tokens from the UI contract for colors, typography, spacing, and other tokenized styling. Define new tokens in the contract and verify use with the static UI check."
+  - id: automatic-ui-verification
+    kind: invariant
+    summary: "Waypost verify automatically selects the required waypost-ui static check on UI changes. Run waypost-ui sync as routes or tokens grow to keep the UI contract current."
+  - id: prototype-before-wiring
+    kind: crutch
+    summary: "Review a representative interactive prototype with realistic data and state transitions before wiring persistence and services."
+    review_after: "2027-06-01"
+  - id: escalation-regression-test
+    kind: invariant
+    summary: "On a first occurrence, fix the source and add a regression test at the nearest behavioral seam."
+  - id: escalation-deterministic-check
+    kind: invariant
+    summary: "On recurrence, encode the rule as a type, test, boundary, or static UI check wherever it can be enforced deterministically."
+  - id: escalation-consolidate-skill
+    kind: invariant
+    summary: "For a recurring procedural issue, run waypost skills and improve or consolidate an existing skill before registering a new one."
+  - id: escalation-isolate-agent
+    kind: invariant
+    summary: "Use a repository agent only for context isolation or tool restriction. Give automatic entries explicit Use when and Skip when bounds."
+  - id: escalation-prune-crutch
+    kind: invariant
+    summary: "Set a UTC review date for a crutch and prune it after a trial or once a required check or enabled boundary replaces it."

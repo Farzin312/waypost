@@ -7,6 +7,32 @@
   "required": [
     "schema_version"
   ],
+  "if": {
+    "required": ["agents_policy"]
+  },
+  "then": {
+    "properties": {
+      "skills": {
+        "items": {
+          "if": {
+            "required": ["source"],
+            "properties": {
+              "source": {"const": "repo"}
+            }
+          },
+          "then": {
+            "required": ["kind"],
+            "properties": {
+              "id": {
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+                "maxLength": 64
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "properties": {
     "schema_version": {
       "type": "string",
@@ -354,12 +380,221 @@
           "local_command": {
             "type": "string"
           },
+          "report": {
+            "type": "string",
+            "pattern": "^[^/:\\\\\\x00]+(?:/[^/:\\\\\\x00]+)*$",
+            "anyOf": [
+              {
+                "const": ".waypost/ui-static.findings.json"
+              },
+              {
+                "not": {
+                  "type": "string",
+                  "pattern": "(^|/)(\\.{1,2}(/|$)|\\.[gG][iI][tT](/|$)|\\.[wW][aA][yY][pP][oO][sS][tT])|^\\.[gG][iI][tT][hH][uU][bB]/[wW][oO][rR][kK][fF][lL][oO][wW][sS](/|$)"
+                }
+              }
+            ]
+          },
           "serial": {
             "type": [
               "boolean",
               "null"
             ],
             "default": true
+          }
+        }
+      }
+    },
+    "guard_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["warn", "ratchet", "enforce"], "default": "warn"},
+        "baseline": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/\\\\:\\x00]+(/[^/\\\\:\\x00]+)*$",
+          "allOf": [
+            {
+              "not": {
+                "pattern": "(^|/)\\.{1,2}(/|$)"
+              }
+            },
+            {
+              "not": {
+                "pattern": "^\\.([gG][iIİ][tT]|[wW][aA][yY][pP][oO][sS][tT]\\.([yY][aA][mM][lL]|[lL][oO][cC][aA][lL]\\.[yY][aA][mM][lL]|[lL][oO][cC][kKK]))(/|$)"
+              }
+            }
+          ],
+          "description": "Repository-relative regular file. Ratchet defaults to .waypost.guard-baseline.json."
+        },
+        "ignore_paths": {"type": "array", "items": {"type": "string"}},
+        "env_hygiene": {
+          "type": ["boolean", "null"],
+          "description": "Checks tracked dotenv files and sibling template keys. Defaults to security.enabled, or true when security.enabled is omitted."
+        },
+        "security": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": ["boolean", "null"], "default": true},
+            "secrets": {"type": ["boolean", "null"], "default": true},
+            "unsafe_sinks": {"type": ["boolean", "null"], "default": true},
+            "sql_interpolation": {"type": ["boolean", "null"], "default": true},
+            "client_env_leak": {"type": ["boolean", "null"], "default": true}
+          }
+        },
+        "database": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": ["boolean", "null"], "default": true},
+            "migration_paths": {"type": "array", "items": {"type": "string"}, "default": ["migrations/**", "packages/db/migrations/**", "prisma/migrations/**", "supabase/migrations/**", "drizzle/**"]},
+            "immutable_migrations": {"type": ["boolean", "null"], "default": true},
+            "block_destructive_ddl": {"type": ["boolean", "null"], "default": true}
+          }
+        },
+        "scalability": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": ["boolean", "null"], "default": true},
+            "warn_file_lines": {"type": ["integer", "null"], "minimum": 1, "default": 450},
+            "max_file_lines": {"type": ["integer", "null"], "minimum": 1, "default": 700}
+          }
+        }
+      }
+    },
+    "agents_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "warn",
+            "ratchet",
+            "enforce"
+          ],
+          "default": "warn"
+        },
+        "baseline": {
+          "type": "string",
+          "pattern": "^[^/:\\\\\\x00]+(?:/[^/:\\\\\\x00]+)*$",
+          "not": {
+            "type": "string",
+            "pattern": "(^|/)\\.{1,2}(/|$)|^(\\.[gG][iI][tT]|\\.[wW][aA][yY][pP][oO][sS][tT](\\.[lL][oO][cC][aA][lL])?\\.[yY][aA][mM][lL]|\\.[wW][aA][yY][pP][oO][sS][tT]\\.[lL][oO][cC][kK])(/|$)"
+          }
+        },
+        "max_skills": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 8
+        },
+        "max_agents": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 4
+        },
+        "max_skill_lines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 160
+        },
+        "max_description_chars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "default": 320
+        },
+        "max_auto_entries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16,
+          "default": 4
+        },
+        "canonical_skills_dir": {
+          "type": "string",
+          "const": ".agents/skills"
+        },
+        "canonical_agents_dir": {
+          "type": "string",
+          "const": ".agents/agents"
+        }
+      }
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "purpose"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "invariant",
+              "crutch"
+            ]
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "context-isolation",
+              "tool-restriction"
+            ]
+          },
+          "read_only": {
+            "type": "boolean",
+            "default": false
+          },
+          "review_after": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual",
+              "on-demand"
+            ],
+            "default": "on-demand"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "superseded_by": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
           }
         }
       }
@@ -391,6 +626,43 @@
               "invariant",
               "crutch"
             ]
+          },
+          "review_after": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual",
+              "on-demand"
+            ]
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "superseded_by": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
           },
           "authorized": {
             "type": "boolean",

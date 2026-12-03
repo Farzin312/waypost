@@ -18,7 +18,11 @@ import (
 	"github.com/Farzin312/waypost/internal/gitdiff"
 )
 
-type handoff struct{ file, base, head string }
+type handoff struct {
+	file, base, head string
+	uiPath           string
+	uiError          error
+}
 
 func handoffFile(snap *gitdiff.Snapshot) (handoff, func(), error) {
 	none := func() {}
@@ -44,7 +48,7 @@ func handoffFile(snap *gitdiff.Snapshot) (handoff, func(), error) {
 		cleanup()
 		return handoff{}, none, err
 	}
-	return handoff{file, snap.BaseSHA, snap.HeadSHA}, cleanup, nil
+	return handoff{file: file, base: snap.BaseSHA, head: snap.HeadSHA}, cleanup, nil
 }
 
 func (h handoff) env() []string {

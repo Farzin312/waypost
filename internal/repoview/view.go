@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -440,4 +441,55 @@ func GitDir(repo string) (string, error) {
 func GitPrefix(repo string) (string, error) {
 	raw, err := gitdiff.Git(repo, "rev-parse", "--show-prefix")
 	return strings.TrimSuffix(string(raw), "\n"), err
+}
+
+// MaxLinkBytes bounds symlink targets in both repository views.
+const MaxLinkBytes = 4096
+
+// ReadLink returns the literal target without resolving any symlink.
+func (v *View) ReadLink(rel string) (string, bool, error) {
+	if !repopath.Valid(rel) {
+		return "", false, fmt.Errorf("invalid repository path %q", rel)
+	}
+	entry, ok := v.Files[rel]
+	if !ok || entry.Mode != "120000" {
+		return "", false, nil
+	}
+	if entry.Size > MaxLinkBytes {
+		return "", true, fmt.Errorf("%q exceeds %d link bytes", rel, MaxLinkBytes)
+	}
+	if v.store != nil {
+		raw, err := v.store.object(entry.Blob, "blob", entry.Size, MaxLinkBytes)
+		return string(raw), true, err
+	}
+	root, err := os.OpenRoot(v.Repo)
+	if err != nil {
+		return "", true, err
+	}
+	defer root.Close()
+	for parent := path.Dir(rel); parent != "."; parent = path.Dir(parent) {
+		if _, exists := v.Files[parent]; exists {
+			return "", true, fmt.Errorf("%q has an unsafe parent %q", rel, parent)
+		}
+		info, err := root.Lstat(filepath.FromSlash(parent))
+		if err != nil {
+			return "", true, err
+		}
+		if !info.IsDir() {
+			return "", true, fmt.Errorf("%q has an unsafe parent %q", rel, parent)
+		}
+	}
+	name := filepath.FromSlash(rel)
+	info, err := root.Lstat(name)
+	if err != nil {
+		return "", true, err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return "", true, fmt.Errorf("%q is no longer a symlink", rel)
+	}
+	target, err := root.Readlink(name)
+	if len(target) > MaxLinkBytes {
+		return "", true, fmt.Errorf("%q exceeds %d link bytes", rel, MaxLinkBytes)
+	}
+	return target, true, err
 }

@@ -6,7 +6,9 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/changeplan"
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
@@ -18,9 +20,12 @@ import (
 	"github.com/Farzin312/waypost/internal/workstate"
 )
 
+const uiGuidance = "UI changes detected — waypost-ui static runs on verify; for new core screens/IA changes prototype first with waypost-ui proto, then inspect via waypost-ui probe/sheet; run waypost-ui sync when adding routes"
+
 const changedContextBytes = 16 << 10
 
 type ContextChanged struct {
+	UIGuidance              string                 `json:"ui_guidance,omitempty"`
 	SchemaVersion           string                 `json:"schema_version"`
 	Snapshot                repoview.Identity      `json:"snapshot"`
 	BaseRef                 string                 `json:"base_ref,omitempty"`
@@ -37,6 +42,8 @@ type ContextChanged struct {
 	FailClosedWouldEscalate bool                   `json:"fail_closed_would_escalate"`
 	PlanComplete            bool                   `json:"plan_complete"`
 	SyncDrift               []string               `json:"sync_drift,omitempty"`
+	Governance              *governanceContext     `json:"agent_governance,omitempty"`
+	AutoEntries             []agentgov.Entry       `json:"auto_entries,omitempty"`
 	Policy                  *contextReview         `json:"policy,omitempty"`
 	Omitted                 map[string]int         `json:"omitted,omitempty"`
 }
@@ -94,10 +101,25 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	for _, rule := range plan.Invariants {
 		result.Invariants = append(result.Invariants, contextRule{clip(rule.ID, 96), clip(rule.Summary, 220)})
 	}
+	if slices.ContainsFunc(snap.AffectedPaths, agentgov.UIChanged) {
+		result.UIGuidance = uiGuidance
+	}
 	for _, check := range plan.Checks {
 		if check.Selected {
 			result.SelectedChecks = append(result.SelectedChecks, check.Check.ID)
+			if check.Check.RequiresBin == "waypost-ui" {
+				result.UIGuidance = uiGuidance
+			}
 		}
+	}
+	if cfg := p.Config(); cfg != nil && cfg.AgentsPolicy != nil {
+		report, _ := agentgov.Inspect(p.View, cfg, p.Map, time.Now().UTC())
+		result.Governance = summarizeGovernance(report)
+		result.SelectedChecks = append(result.SelectedChecks, "agent-governance")
+		result.AutoEntries = report.Eligible(snap.AffectedPaths, plan.Impact.DirectComponents, *cfg.AgentsPolicy.MaxAutoEntries)
+	}
+	if cfg := p.Config(); cfg != nil && cfg.GuardPolicy != nil {
+		result.SelectedChecks = append(result.SelectedChecks, config.GuardCheckID)
 	}
 	if lock != nil && !lock.Valid {
 		result.SyncDrift = append(result.SyncDrift, "frozen lock is missing or out of sync")
@@ -231,6 +253,9 @@ func clip(value string, width int) string {
 
 func renderChanged(w io.Writer, r ContextChanged) {
 	fmt.Fprintf(w, "Waypost change context · base %s · dirty %t\n", shortHash(r.BaseSHA), r.Dirty)
+	if r.UIGuidance != "" {
+		fmt.Fprintln(w, r.UIGuidance)
+	}
 	for _, group := range []struct {
 		name string
 		list []string
@@ -262,6 +287,12 @@ func renderChanged(w io.Writer, r ContextChanged) {
 	}
 	for _, commit := range r.RecentCommits {
 		fmt.Fprintf(w, "- %s %s %s\n", shortHash(commit.SHA), commit.Component, commit.Subject)
+	}
+	if r.Governance != nil {
+		renderGovernanceContext(w, r.Governance)
+	}
+	for _, entry := range r.AutoEntries {
+		fmt.Fprintf(w, "Auto %s %s (%s) %s\n", entry.Category, safeText(entry.ID, true), safeText(entry.Path, true), safeText(entry.Description, true))
 	}
 	for _, drift := range r.SyncDrift {
 		fmt.Fprintln(w, drift)

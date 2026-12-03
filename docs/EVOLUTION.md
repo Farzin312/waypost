@@ -1,5 +1,12 @@
 # Growing With Newer AI Models & Agents
 
+## v0.4.0
+
+Preset 1.2.0 adds the `app-ui` preset and guidance for durable checks, skill consolidation, and crutch pruning. Agents and skills can be governed by an opt-in v1 policy. Warn mode helps with adoption, ratchet mode permits a committed and shrinking inventory of findings, and enforce mode requires live compliance. CI uses the target branch policy and allowances. Structured check reports add bounded diagnostics to v1 receipts.
+
+Existing v1 configurations and frozen locks keep their digests when the new fields are absent. Builtin presets at 1.0.0 and 1.1.0 remain embedded at their original hashes. See [Repository agent governance](GOVERNANCE.md).
+
+
 Agent harnesses rot when temporary model workarounds accumulate forever as permanent ceremony. Waypost is built to **shrink and evolve** as models improve.
 
 ## `invariant` vs `crutch` Rules

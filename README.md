@@ -47,17 +47,21 @@ CGO_ENABLED=0 go build -o waypost ./cmd/waypost
 
 ```bash
 waypost init
-# Optional GitHub Actions workflow and CLAUDE.md pointer
+# Optional GitHub Actions, Dependabot, and CLAUDE.md pointer
 waypost init --ci --claude-md
 ```
 
-`waypost init` safely inspects your manifests, lockfiles (`pnpm`/`bun`/`yarn`/`npm`), real `package.json` scripts, `.bounds/manifests/`, and `.agents/skills/` without executing repo code. It selects an exact 1.1.0 preset (`base`, `app-ts`, or `polyglot-native`), writes `.waypost.yaml` and `.waypost.lock`, and inserts a compact pointer block into `AGENTS.md` (preserving your existing instructions).
+`waypost init` inspects your manifests, lockfiles (`pnpm`/`bun`/`yarn`/`npm`), `package.json` scripts, `.bounds/manifests/`, and `.agents/skills/` statically. It selects an exact 1.2.0 preset (`base`, `app-ts`, `app-ui`, or `polyglot-native`), writes `.waypost.yaml` and `.waypost.lock`, and inserts a compact pointer block into `AGENTS.md` (preserving your existing instructions).
 Starter checks use declared package scripts, Go and Cargo manifests, and Python
 test and Ruff configuration. A complete source scan seeds `enforce` when clean
 or `ratchet` with a tracked baseline when it finds existing violations.
 `--ci` generates a read-only workflow with detected branch filters and runtime
 setup. It installs the Waypost release, runs committed preflight before dependency
 installation, and preserves an existing workflow unless `--force` is supplied.
+It also configures weekly Dependabot updates for detected manifests and GitHub
+Actions. Dependabot groups minor and patch updates and opens separate PRs for
+major updates. Existing Dependabot or Renovate configuration is respected unless
+`--force` is supplied. Use `--no-dependabot` to skip generation.
 
 ### Orient any AI agent ("what builds on what") & enforce architecture boundaries
 
@@ -157,13 +161,40 @@ recorded in their locks. CI and historical reads resolve file parents inside
 the selected repository snapshot.
 
 ```bash
-waypost upgrade --to builtin:app-ts@1.1.0 --dry-run
-waypost upgrade --to builtin:app-ts@1.1.0 --apply
+waypost upgrade --to builtin:app-ts@1.2.0 --dry-run
+waypost upgrade --to builtin:app-ts@1.2.0 --apply
 ```
 
 Remote presets are cached content-addressed under `$WAYPOST_CACHE_DIR` (or `~/.cache/waypost/presets/<sha256>.yaml`), strictly verified against `.waypost.lock` in `--mode ci`, `--frozen`, or `--offline`, and prohibited from extending local filesystem paths.
 
+`waypost sync` reports an advisory when an exact built-in preset has a newer
+release. Use `waypost upgrade --dry-run` to review policy and permission changes
+before applying a target.
+
+### Inspect dependency and policy freshness
+
+```bash
+waypost outdated
+waypost outdated --offline --format json
+```
+
+`outdated` reports stale built-in presets, expired rule, skill, and agent
+crutches, and locally observable pin alignment. Its online mode asks Go, npm,
+and pip about available updates for ecosystems detected at the repository root.
+Pip reports from the Python environment currently in use. `--offline` skips
+package tools. Findings exit successfully and operational errors exit with code 1.
+
 ---
+
+## Govern skills and agents
+
+`waypost skills --check` statically audits registered definitions, Claude mirrors, automatic trigger overlap, and crutch review dates. `waypost context --changed` surfaces eligible automatic entries for changed paths and components. `init --agents-policy auto` selects enforce for an empty inventory and warn when definitions already exist. For CI ratcheting, commit the generated baseline and tighten it with `waypost skills baseline --write`.
+
+For detected UI projects, `waypost init` scaffolds a root UI contract with `waypost-ui` when available and wires a required static check. Detection includes workspace apps. Local verification can provision the pinned tool in the Waypost cache. Generated CI workflows install it before offline verification. Run `waypost ui ensure` to find or install it directly.
+
+`waypost guard --check` applies deterministic security, migration, and module-size rules from `guard_policy`. Init enables enforce mode for clean projects and seeds a ratchet for existing findings. Commit the baseline and use `waypost guard baseline --write` as debt decreases.
+
+See [Repository agent governance](docs/GOVERNANCE.md) for the escalation ladder, policy modes, and report format.
 
 ## Key Guarantees
 

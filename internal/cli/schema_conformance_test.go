@@ -260,6 +260,10 @@ func TestJSONSchemaConformanceAcrossConfigsPresetsLockAndReceipt(t *testing.T) {
 		filepath.Join(repoRoot, "internal", "presets", "base-1.1.0.yaml"),
 		filepath.Join(repoRoot, "internal", "presets", "app-ts-1.1.0.yaml"),
 		filepath.Join(repoRoot, "internal", "presets", "polyglot-native-1.1.0.yaml"),
+		filepath.Join(repoRoot, "internal", "presets", "base-1.2.0.yaml"),
+		filepath.Join(repoRoot, "internal", "presets", "app-ts-1.2.0.yaml"),
+		filepath.Join(repoRoot, "internal", "presets", "app-ui-1.2.0.yaml"),
+		filepath.Join(repoRoot, "internal", "presets", "polyglot-native-1.2.0.yaml"),
 		filepath.Join(repoRoot, "examples", "app-ts", ".waypost.yaml"),
 		filepath.Join(repoRoot, "examples", "polyglot-native", ".waypost.yaml"),
 	}

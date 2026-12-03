@@ -131,6 +131,49 @@ checks:
 	}
 }
 
+func TestExactOlderBuiltinPresetIsAnAdvisory(t *testing.T) {
+	for _, tc := range []struct {
+		ref  string
+		want bool
+	}{
+		{"builtin:base@1.0.0", true}, {"builtin:base@1.1.0", true},
+		{"builtin:base@1.2.0", false}, {"builtin:base@latest", false}, {"preset.yaml", false},
+	} {
+		t.Run(tc.ref, func(t *testing.T) {
+			dir := t.TempDir()
+			syncWrite(t, dir, config.ConfigFileName, "schema_version: '1'\nextends: '"+tc.ref+"'\n")
+			syncWrite(t, dir, "preset.yaml", "schema_version: '1'\nextends: 'builtin:base@1.1.0'\n")
+			if _, err := lockfile.Write(dir, lockfile.Generate(syncConfig(t, dir))); err != nil {
+				t.Fatal(err)
+			}
+			before := syncRead(t, dir, lockfile.LockFileName)
+			for _, apply := range []bool{false, true} {
+				report, err := Run(dir, Options{Offline: true, Apply: apply})
+				if err != nil || report.Pending() || report.LockRefreshed {
+					t.Fatalf("sync should leave the policy frozen: %+v, %v", report, err)
+				}
+				var found bool
+				for _, item := range report.Items {
+					if item.Kind != "preset_outdated" {
+						continue
+					}
+					found = true
+					if item.Subject != "extends" || item.Severity != "advisory" || item.Applied || item.Fixable ||
+						!strings.Contains(item.Detail, tc.ref) || item.Hint != "run: waypost upgrade --to builtin:base@1.2.0 --apply" {
+						t.Fatalf("unusable advisory: %+v", item)
+					}
+				}
+				if found != tc.want {
+					t.Fatalf("advisory presence %t, want %t: %+v", found, tc.want, report.Items)
+				}
+			}
+			if !bytes.Equal(before, syncRead(t, dir, lockfile.LockFileName)) {
+				t.Fatal("sync rewrote a valid frozen lock")
+			}
+		})
+	}
+}
+
 func TestSyncSkipsCatchAllAndAvoidsCyclicDeclaredEdges(t *testing.T) {
 	t.Run("catch-all", func(t *testing.T) {
 		dir := t.TempDir()

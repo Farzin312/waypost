@@ -23,3 +23,7 @@ Fetching or referencing an external preset, skill, or provider **never auto-exec
 2. `waypost context` reports unauthorized providers transparently without running them.
 3. Remote presets cannot extend local filesystem paths, reject HTTPS-to-HTTP redirect downgrades, and fail closed on SHA-256 mismatch or unpinned refs in `--mode ci`, `--frozen`, or `--offline`.
 4. Enabling `authorized: true` (or changing a provider's command) is explicitly surfaced as a **WARNING — permission/authorization change** in `waypost upgrade --dry-run`, pinned in `.waypost.lock`, and rejected in `--mode ci --frozen` if unreviewed/unlocked.
+
+## Repository governance and UI checks
+
+Waypost's governance scanner, mirror validation, and report parser are part of the pure-Go binary. For repositories that use the `app-ui` preset, the generated policy invokes `waypost:ui` through the project's package manager or invokes the separate `waypost-ui` executable. Provision the declared check executable in the CI environment. The check writes its v1 JSON report to the private `WAYPOST_REPORT_PATH` supplied on each attempt. Verification includes bounded findings in the ordinary v1 receipt.

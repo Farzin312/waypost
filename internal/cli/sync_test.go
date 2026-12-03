@@ -163,9 +163,21 @@ checks:
 }
 
 func TestSyncPolyglotNativeScaffold(t *testing.T) {
+	dir := filepath.Join("..", "..", "examples", "polyglot-native")
+	lockPath := filepath.Join(dir, lockfile.LockFileName)
+	before, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var out, stderr bytes.Buffer
-	args := []string{"sync", "--check", "--offline", "--dir", filepath.Join("..", "..", "examples", "polyglot-native")}
+	args := []string{"sync", "--check", "--offline", "--dir", dir}
 	if got := Run(args, &out, &stderr); got != 0 || strings.Contains(out.String(), "stale_component") {
 		t.Fatalf("config-only example reported actionable drift: exit=%d stdout=%s stderr=%s", got, &out, &stderr)
+	}
+	if !strings.Contains(out.String(), "preset_outdated") || !strings.Contains(out.String(), "run: waypost upgrade --to builtin:polyglot-native@1.2.0 --apply") {
+		t.Fatalf("missing stale preset advisory: %s", &out)
+	}
+	if after, err := os.ReadFile(lockPath); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("v0.3 fixture lock changed: %v", err)
 	}
 }

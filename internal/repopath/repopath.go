@@ -28,6 +28,14 @@ func Read(repo, rel string, limit int) ([]byte, error) {
 		return nil, err
 	}
 	defer root.Close()
+	return ReadRoot(root, rel, limit)
+}
+
+// ReadRoot reads a bounded regular file from an already opened directory.
+func ReadRoot(root *os.Root, rel string, limit int) ([]byte, error) {
+	if !Valid(rel) {
+		return nil, fmt.Errorf("invalid repository path %q", rel)
+	}
 	for parent := path.Dir(rel); parent != "."; parent = path.Dir(parent) {
 		info, err := root.Lstat(filepath.FromSlash(parent))
 		if err != nil {

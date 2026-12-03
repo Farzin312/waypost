@@ -56,6 +56,31 @@ func transactionDir(repo string) (string, error) {
 	return filepath.Join(cache, "waypost", "sync", fmt.Sprintf("%x", sha256.Sum256([]byte(path)))), nil
 }
 
+// AcquireFileLock takes an exclusive process lock. Close the returned file
+// to release it. Keep the lock file in place so waiters share the same inode.
+func AcquireFileLock(path string) (*os.File, error) {
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("lock %q must be a regular file", path)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	current, statErr := os.Lstat(path)
+	opened, openErr := lock.Stat()
+	if statErr != nil || openErr != nil || !current.Mode().IsRegular() || !os.SameFile(current, opened) {
+		_ = lock.Close()
+		return nil, fmt.Errorf("lock %q changed while opening", path)
+	}
+	if err := lockFile(lock); err != nil {
+		_ = lock.Close()
+		return nil, err
+	}
+	return lock, nil
+}
+
 func Acquire(repo string) (*Transaction, func(), error) {
 	none := func() {}
 	meta, err := transactionDir(repo)
@@ -69,12 +94,8 @@ func Acquire(repo string) (*Transaction, func(), error) {
 	if err != nil || !info.IsDir() {
 		return nil, none, errors.New("unsafe sync metadata directory")
 	}
-	lock, err := os.OpenFile(filepath.Join(meta, "sync.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := AcquireFileLock(filepath.Join(meta, "sync.lock"))
 	if err != nil {
-		return nil, none, err
-	}
-	if err = lockFile(lock); err != nil {
-		_ = lock.Close()
 		return nil, none, err
 	}
 	root, err := os.OpenRoot(repo)

@@ -9,20 +9,23 @@ import (
 
 // Config is the declarative v1 repository contract (.waypost.yaml).
 type Config struct {
-	SchemaVersion string            `yaml:"schema_version" json:"schema_version"`
-	Name          string            `yaml:"name,omitempty" json:"name,omitempty"`
-	PresetVersion string            `yaml:"preset_version,omitempty" json:"preset_version,omitempty"`
-	Description   string            `yaml:"description,omitempty" json:"description,omitempty"`
-	Extends       string            `yaml:"extends,omitempty" json:"extends,omitempty"`
-	Policy        PolicyConfig      `yaml:"policy,omitempty" json:"policy"`
-	Boundaries    *BoundariesConfig `yaml:"boundaries,omitempty" json:"boundaries,omitempty"`
-	Rules         []Rule            `yaml:"rules,omitempty" json:"rules,omitempty"`
-	Components    []ComponentConfig `yaml:"components,omitempty" json:"components,omitempty"`
-	Pins          []CrossRepoPin    `yaml:"pins,omitempty" json:"pins,omitempty"`
-	Checks        []Check           `yaml:"checks,omitempty" json:"checks,omitempty"`
-	Skills        []SkillRef        `yaml:"skills,omitempty" json:"skills,omitempty"`
-	Providers     []ProviderConfig  `yaml:"providers,omitempty" json:"providers,omitempty"`
-	CoverageGaps  []string          `yaml:"coverage_gaps,omitempty" json:"coverage_gaps,omitempty"`
+	SchemaVersion string              `yaml:"schema_version" json:"schema_version"`
+	Name          string              `yaml:"name,omitempty" json:"name,omitempty"`
+	PresetVersion string              `yaml:"preset_version,omitempty" json:"preset_version,omitempty"`
+	Description   string              `yaml:"description,omitempty" json:"description,omitempty"`
+	Extends       string              `yaml:"extends,omitempty" json:"extends,omitempty"`
+	Policy        PolicyConfig        `yaml:"policy,omitempty" json:"policy"`
+	Boundaries    *BoundariesConfig   `yaml:"boundaries,omitempty" json:"boundaries,omitempty"`
+	Rules         []Rule              `yaml:"rules,omitempty" json:"rules,omitempty"`
+	Components    []ComponentConfig   `yaml:"components,omitempty" json:"components,omitempty"`
+	Pins          []CrossRepoPin      `yaml:"pins,omitempty" json:"pins,omitempty"`
+	Checks        []Check             `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Skills        []SkillRef          `yaml:"skills,omitempty" json:"skills,omitempty"`
+	AgentsPolicy  *AgentsPolicyConfig `yaml:"agents_policy,omitempty" json:"agents_policy,omitempty"`
+	GuardPolicy   *GuardPolicyConfig  `yaml:"guard_policy,omitempty" json:"guard_policy,omitempty"`
+	Agents        []RepoAgent         `yaml:"agents,omitempty" json:"agents,omitempty"`
+	Providers     []ProviderConfig    `yaml:"providers,omitempty" json:"providers,omitempty"`
+	CoverageGaps  []string            `yaml:"coverage_gaps,omitempty" json:"coverage_gaps,omitempty"`
 	// Explicit opt-out lists for disabling inherited entries by stable ID.
 	// In CI mode, disabling a base-branch required check is caught by the base policy floor.
 	DisableChecks []string `yaml:"disable_checks,omitempty" json:"disable_checks,omitempty"`
@@ -120,6 +123,7 @@ type Check struct {
 	// If missing on a required check, verify fails closed (FAIL, never PASS/SKIP).
 	RequiresBin  string `yaml:"requires_bin,omitempty" json:"requires_bin,omitempty"`
 	LocalCommand string `yaml:"local_command,omitempty" json:"local_command,omitempty"`
+	Report       string `yaml:"report,omitempty" json:"report,omitempty"`
 	Serial       *bool  `yaml:"serial,omitempty" json:"serial,omitempty"`
 }
 
@@ -132,12 +136,17 @@ func (c Check) IsRequired() bool {
 // Fetching/locking a skill never auto-authorizes script execution; `authorized: true`
 // must be explicitly set and reviewed.
 type SkillRef struct {
-	ID          string `yaml:"id" json:"id"`
-	Source      string `yaml:"source" json:"source"`
-	Version     string `yaml:"version,omitempty" json:"version,omitempty"`
-	Kind        string `yaml:"kind,omitempty" json:"kind,omitempty"` // "invariant" | "crutch"
-	Authorized  bool   `yaml:"authorized,omitempty" json:"authorized,omitempty"`
-	Description string `yaml:"description,omitempty" json:"description,omitempty"`
+	ID           string   `yaml:"id" json:"id"`
+	Source       string   `yaml:"source" json:"source"`
+	Version      string   `yaml:"version,omitempty" json:"version,omitempty"`
+	Kind         string   `yaml:"kind,omitempty" json:"kind,omitempty"` // "invariant" | "crutch"
+	Authorized   bool     `yaml:"authorized,omitempty" json:"authorized,omitempty"`
+	Description  string   `yaml:"description,omitempty" json:"description,omitempty"`
+	ReviewAfter  string   `yaml:"review_after,omitempty" json:"review_after,omitempty"`
+	Trigger      string   `yaml:"trigger,omitempty" json:"trigger,omitempty"`
+	Paths        []string `yaml:"paths,omitempty" json:"paths,omitempty"`
+	Components   []string `yaml:"components,omitempty" json:"components,omitempty"`
+	SupersededBy []string `yaml:"superseded_by,omitempty" json:"superseded_by,omitempty"`
 }
 
 // ProviderConfig configures an external read-only architecture/graph provider
@@ -292,6 +301,11 @@ func (c *Check) UnmarshalYAML(node *yaml.Node) error {
 	for field, value := range fields {
 		switch field {
 		case "id", "command", "workdir", "paths", "components", "required", "description", "requires_bin", "local_command", "serial":
+		case "report":
+			value = *unalias(&value)
+			if value.ShortTag() != "!!str" || !validReportPath(value.Value) {
+				return fmt.Errorf("line %d: report must be a safe repository-relative file path", value.Line)
+			}
 		case "timeout_seconds":
 			var timeout int
 			if value.ShortTag() != "!!int" || value.Decode(&timeout) != nil || timeout < 1 || int64(timeout) > int64((1<<63-1)/1_000_000_000) {

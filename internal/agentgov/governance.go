@@ -1,0 +1,314 @@
+package agentgov
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Farzin312/waypost/internal/compmap"
+	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/repopath"
+)
+
+type Entry struct {
+	ID          string   `json:"id"`
+	Category    string   `json:"category"`
+	Path        string   `json:"path"`
+	Description string   `json:"description,omitempty"`
+	Trigger     string   `json:"trigger,omitempty"`
+	Paths       []string `json:"paths,omitempty"`
+	Components  []string `json:"components,omitempty"`
+}
+
+type Finding struct {
+	BaselineEntry
+	Message       string `json:"message"`
+	Advisory      bool   `json:"advisory,omitempty"`
+	Grandfathered bool   `json:"grandfathered,omitempty"`
+}
+
+type Report struct {
+	Mode          string    `json:"mode"`
+	Skills        int       `json:"skills"`
+	Agents        int       `json:"agents"`
+	Auto          int       `json:"auto"`
+	Incomplete    bool      `json:"incomplete"`
+	Findings      []Finding `json:"findings"`
+	Grandfathered int       `json:"grandfathered"`
+	Resolved      int       `json:"resolved"`
+	Blocking      int       `json:"blocking"`
+	entries       []Entry
+}
+
+type metadata struct {
+	kind, purpose, review, trigger string
+	readOnly                       bool
+	paths, components, superseded  []string
+}
+
+func key(category, id string) string { return category + ":" + id }
+
+func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
+
+func definitionMetadata(cfg *config.Config) map[string]metadata {
+	out := make(map[string]metadata)
+	if cfg == nil {
+		return out
+	}
+	for _, s := range cfg.Skills {
+		if s.Source == "repo" {
+			out[key("skill", s.ID)] = metadata{kind: s.Kind, review: s.ReviewAfter, trigger: s.Trigger,
+				paths: s.Paths, components: s.Components, superseded: s.SupersededBy}
+		}
+	}
+	for _, a := range cfg.Agents {
+		out[key("agent", a.ID)] = metadata{kind: a.Kind, purpose: a.Purpose, review: a.ReviewAfter,
+			trigger: a.Trigger, readOnly: a.ReadOnly, paths: a.Paths, components: a.Components, superseded: a.SupersededBy}
+	}
+	return out
+}
+
+func newFinding(code, subject, detail, message string, measure int, advisory bool) Finding {
+	raw, _ := json.Marshal([]string{code, subject, detail})
+	sum := sha256.Sum256(raw)
+	return Finding{BaselineEntry: BaselineEntry{Code: code, Subject: subject, Fingerprint: hex.EncodeToString(sum[:]), Measure: measure},
+		Message: message, Advisory: advisory}
+}
+
+func (r *Report) add(code, subject, detail, message string, measure int, advisory bool) {
+	r.Findings = append(r.Findings, newFinding(code, subject, detail, message, measure, advisory))
+}
+
+func (r *Report) incomplete(subject string) {
+	if !r.Incomplete {
+		r.add("scan_incomplete", subject, "", "governance analysis exceeded its work limit", 1, false)
+	}
+	r.Incomplete = true
+}
+
+// Evaluate applies governance policy to the same inventory for local inspection
+// and for each CI policy floor. A supplied floor preserves base metadata for
+// definitions still present and base proof bindings for replacement checks.
+func (i *Inventory) Evaluate(cfg *config.Config, cm *compmap.Map, now time.Time, floor *config.Config) Report {
+	limits := cfg.GovernanceLimits()
+	registered := definitionMetadata(cfg)
+	proofs := activeProofs(cfg)
+	if floor != nil {
+		limits = floor.GovernanceLimits()
+		proofs = activeProofs(floor)
+		for name, m := range definitionMetadata(floor) {
+			if _, exists := i.definitions[name]; exists {
+				registered[name] = m
+			}
+		}
+	}
+	r := Report{Mode: limits.Mode, Incomplete: i.incomplete, Findings: append([]Finding{}, i.findings...)}
+	componentIDs := make(map[string]bool)
+	if cm != nil {
+		for _, c := range cm.Components {
+			componentIDs[c.ID] = true
+		}
+	}
+	for _, name := range sortedKeys(registered) {
+		m := registered[name]
+		category, id, _ := strings.Cut(name, ":")
+		dir := config.CanonicalSkillsDir
+		if category == "agent" {
+			dir = config.CanonicalAgentsDir
+		}
+		if !config.ValidDefinitionID(id) {
+			r.add("missing_metadata", name, "id", "use a lowercase hyphenated definition id of at most 64 characters", 1, false)
+		} else if !i.view.Files[definitionPath(dir, category, id)].Regular() {
+			r.add("missing_definition", name, "", "create "+definitionPath(dir, category, id)+" or remove its registration", 1, false)
+		}
+		r.checkMetadata(name, m, componentIDs, proofs, now.UTC().Format(time.DateOnly))
+	}
+	var triggers []triggerEntry
+	work := 2_000_000
+	autoEligible := make(map[string]bool)
+	bad := make(map[string]bool)
+	seen := make(map[string]bool)
+	for _, name := range sortedKeys(i.definitions) {
+		d := i.definitions[name]
+		m, managed := registered[name]
+		seen[name] = true
+		r.count(d.Category, m.trigger)
+		r.checkDefinition(name, d, m, managed, limits)
+		if !managed || d.err != "" || !strings.HasPrefix(d.Path, ".agents/") {
+			continue
+		}
+		d.Trigger, d.Paths, d.Components = m.trigger, m.paths, m.components
+		if d.Trigger == "" {
+			d.Trigger = "on-demand"
+		}
+		tr, eligible := r.analyzeTrigger(d.Entry, i.paths, cm, &work)
+		if tr.tokens != nil {
+			triggers = append(triggers, tr)
+		}
+		if eligible {
+			autoEligible[name] = true
+		}
+	}
+	// A dangling registration still spends an inventory and auto slot.
+	for name, m := range registered {
+		if !seen[name] {
+			category, _, _ := strings.Cut(name, ":")
+			r.count(category, m.trigger)
+		}
+	}
+	for _, budget := range []struct {
+		subject      string
+		count, limit int
+	}{
+		{"skills", r.Skills, *limits.MaxSkills}, {"agents", r.Agents, *limits.MaxAgents}, {"auto", r.Auto, *limits.MaxAutoEntries},
+	} {
+		if budget.count > budget.limit {
+			r.add("inventory_budget", budget.subject, "", fmt.Sprintf("%d entries exceed the limit of %d", budget.count, budget.limit), budget.count, false)
+		}
+	}
+	r.compareTriggers(triggers, &work)
+	i.stackFindings(&r, cfg, registered)
+	for _, f := range r.Findings {
+		if !f.Advisory {
+			bad[f.Subject] = true
+		}
+	}
+	if !r.Incomplete {
+		for _, tr := range triggers {
+			name := key(tr.Category, tr.ID)
+			if autoEligible[name] && !bad[name] && !bad[tr.Path] {
+				r.entries = append(r.entries, tr.Entry)
+			}
+		}
+	}
+	r.finalize(nil)
+	return r
+}
+
+func (r *Report) count(category, trigger string) {
+	if category == "skill" {
+		r.Skills++
+	} else {
+		r.Agents++
+	}
+	if trigger == "auto" {
+		r.Auto++
+	}
+}
+
+func (r *Report) checkMetadata(name string, m metadata, components, proofs map[string]bool, today string) {
+	if m.kind == "" {
+		r.add("missing_metadata", name, "", "give the registered definition a kind", 1, false)
+	}
+	if m.kind == "crutch" {
+		switch {
+		case m.review == "":
+			r.add("missing_review_date", name, "", "give the crutch a UTC review_after date", 1, false)
+		case today > m.review:
+			r.add("expired_crutch", name, "", "review_after "+m.review+" has passed; prune or reevaluate the crutch", 1, false)
+		}
+	}
+	for _, glob := range m.paths {
+		if err := repopath.ValidateGlob(glob); err != nil {
+			r.add("invalid_scope", name, glob, err.Error(), 1, false)
+		}
+	}
+	for _, c := range m.components {
+		if !components[c] {
+			r.add("invalid_scope", name, c, fmt.Sprintf("unknown component %q", c), 1, false)
+		}
+	}
+	for _, replacement := range m.superseded {
+		if proofs[replacement] {
+			r.add("superseded_definition", name, replacement, "prune the definition or document the gap remaining after "+replacement, 1, false)
+		} else {
+			r.add("missing_metadata", name, replacement, "superseded_by must reference an active required check or enabled boundary rule", 1, false)
+		}
+	}
+}
+
+func activeProofs(cfg *config.Config) map[string]bool {
+	proofs := make(map[string]bool)
+	if cfg == nil {
+		return proofs
+	}
+	for _, c := range cfg.Checks {
+		proofs["check:"+c.ID] = c.IsRequired()
+	}
+	if cfg.Boundaries.IsEnabled() {
+		for _, b := range cfg.Boundaries.Rules {
+			proofs["boundary:"+b.ID] = true
+		}
+	}
+	return proofs
+}
+
+func (r *Report) checkDefinition(name string, d definition, m metadata, managed bool, limits config.AgentsPolicyConfig) {
+	if !managed {
+		r.add("missing_metadata", name, "", "register the canonical definition and give it a kind", 1, false)
+	}
+	if d.err != "" {
+		r.add("invalid_definition", name, d.err, d.Path+": "+d.err, 1, false)
+	}
+	for _, field := range d.unknown {
+		r.add("unknown_frontmatter", name, field, fmt.Sprintf("%s has unsupported frontmatter field %q", d.Path, field), 1, false)
+	}
+	lineLimit := 120
+	if d.Category == "skill" {
+		lineLimit = *limits.MaxSkillLines
+	}
+	if d.lines > lineLimit {
+		r.add("definition_size", name, "", fmt.Sprintf("%s is %d lines (limit %d)", d.Path, d.lines, lineLimit), d.lines, false)
+	} else if d.Category == "skill" && d.lines > min(120, lineLimit) {
+		r.add("definition_size", name, "advisory", fmt.Sprintf("%s is %d lines; move detail to references/", d.Path, d.lines), d.lines, true)
+	}
+	if d.descriptionChars > *limits.MaxDescriptionChars {
+		r.add("description_size", name, "", fmt.Sprintf("%s description is %d characters (limit %d)", d.Path, d.descriptionChars, *limits.MaxDescriptionChars), d.descriptionChars, false)
+	}
+	if d.colorCount >= 8 || d.prohibitionCount >= 6 {
+		r.add("scar_tissue", name, "", "move repeated prohibitions or styling literals into a test, contract, or reference", max(d.colorCount, d.prohibitionCount), true)
+	}
+	for _, ref := range d.invalidReferences {
+		r.add("invalid_definition", name, ref, fmt.Sprintf("%s reference %q must name a regular file under references/", d.Path, ref), 1, false)
+	}
+	if d.Category == "agent" && d.err == "" {
+		if m.purpose == "tool-restriction" && len(d.tools) == 0 {
+			r.add("agent_tools", name, "empty", "tool-restriction agents require an explicit non-empty tools allowlist", 1, false)
+		}
+		if m.readOnly && (len(d.tools) == 0 || slices.ContainsFunc(d.tools, func(tool string) bool {
+			return tool != "Read" && tool != "Grep" && tool != "Glob"
+		})) {
+			r.add("agent_tools", name, "read-only", "read_only agents must explicitly allow only Read, Grep, or Glob", 1, false)
+		}
+		if len(d.skills) > 0 {
+			r.add("agent_preload", name, "", "remove skill preloads to keep the agent context isolated", len(d.skills), false)
+		}
+	}
+}
+
+// Eligible returns bounded, scoped auto definitions for the changed context.
+func (r Report) Eligible(paths, components []string, limit int) []Entry {
+	var out []Entry
+	for _, e := range r.entries {
+		if len(out) >= limit {
+			break
+		}
+		globs := compmap.CompileGlobs(e.Paths)
+		if !slices.ContainsFunc(paths, func(p string) bool { return compmap.MatchCompiled(globs, p) }) &&
+			!slices.ContainsFunc(components, func(c string) bool { return slices.Contains(e.Components, c) }) {
+			continue
+		}
+		// Scope is used for matching and need not be repeated in the context.
+		e.Paths, e.Components = nil, nil
+		data, _ := json.Marshal(append(out, e))
+		if len(data) <= 1600 {
+			out = append(out, e)
+		}
+	}
+	return out
+}

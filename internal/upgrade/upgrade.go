@@ -117,6 +117,7 @@ func Run(repoDir string, opts Options) (*Plan, error) {
 			PinnedBuiltins:  lockfile.PinnedBuiltins(prevLock),
 			OverrideRootRaw: rawBefore,
 			Offline:         opts.Offline,
+			ReadOnly:        !opts.Apply,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("load current config: %w", err)
@@ -133,8 +134,6 @@ func Run(repoDir string, opts Options) (*Plan, error) {
 		if err != nil {
 			return nil, fmt.Errorf("update extends field: %w", err)
 		}
-	} else {
-		targetExt = beforeRes.Effective.Extends
 	}
 
 	afterLoadOpts := config.LoadOptions{
@@ -142,6 +141,7 @@ func Run(repoDir string, opts Options) (*Plan, error) {
 		OverrideRootRaw: rawAfter,
 		OverrideLabel:   cfgPath + " (candidate)",
 		Offline:         opts.Offline,
+		ReadOnly:        !opts.Apply,
 	}
 	if strings.TrimSpace(opts.Target) == "" {
 		afterLoadOpts.PinnedBuiltins = lockfile.PinnedBuiltins(prevLock)
@@ -170,7 +170,7 @@ func Run(repoDir string, opts Options) (*Plan, error) {
 	plan := &Plan{
 		Applied:              false,
 		PreviousExtends:      beforeRes.Effective.Extends,
-		TargetExtends:        targetExt,
+		TargetExtends:        afterRes.Effective.Extends,
 		PreviousPolicyDigest: prevPolicyDigest,
 		NewPolicyDigest:      afterRes.PolicyDigest,
 		PreviousLockDigest:   prevLockDigest,
@@ -192,7 +192,7 @@ func Run(repoDir string, opts Options) (*Plan, error) {
 		if !ok {
 			plan.AddedRules = append(plan.AddedRules, fmt.Sprintf("%s (%s)", id, ar.Kind))
 		} else if !reflect.DeepEqual(br, ar) {
-			plan.ChangedRules = append(plan.ChangedRules, fmt.Sprintf("%s (%s -> %s)", id, br.Kind, ar.Kind))
+			plan.ChangedRules = append(plan.ChangedRules, describeRuleChange(br, ar))
 		}
 	}
 	for id, br := range beforeRules {
@@ -201,7 +201,7 @@ func Run(repoDir string, opts Options) (*Plan, error) {
 		}
 	}
 
-	// Compare complete checks (command, workdir, required, timeout, requires_bin, paths, components).
+	// Compare complete checks, including the report path and execution lane.
 	beforeChecks := make(map[string]config.Check)
 	for _, c := range beforeRes.Effective.Checks {
 		beforeChecks[c.ID] = c
@@ -216,9 +216,10 @@ func Run(repoDir string, opts Options) (*Plan, error) {
 			plan.AddedChecks = append(plan.AddedChecks, fmt.Sprintf("%s (%s)", id, ac.Command))
 		} else if !checksEqual(bc, ac) {
 			plan.ChangedChecks = append(plan.ChangedChecks,
-				fmt.Sprintf("%s: cmd=%q->%q local_command=%q->%q serial=%v->%v req=%v->%v timeout=%ds->%ds bin=%q->%q workdir=%q->%q",
+				fmt.Sprintf("%s: cmd=%q->%q local_command=%q->%q serial=%v->%v req=%v->%v timeout=%ds->%ds bin=%q->%q workdir=%q->%q report=%q->%q paths=%q->%q components=%q->%q description=%q->%q",
 					id, bc.Command, ac.Command, bc.LocalCommand, ac.LocalCommand, config.BoolVal(bc.Serial, true), config.BoolVal(ac.Serial, true), bc.IsRequired(), ac.IsRequired(),
-					bc.TimeoutSeconds, ac.TimeoutSeconds, bc.RequiresBin, ac.RequiresBin, bc.Workdir, ac.Workdir))
+					bc.TimeoutSeconds, ac.TimeoutSeconds, bc.RequiresBin, ac.RequiresBin, bc.Workdir, ac.Workdir,
+					bc.Report, ac.Report, bc.Paths, ac.Paths, bc.Components, ac.Components, bc.Description, ac.Description))
 		}
 	}
 	for id := range beforeChecks {
@@ -227,31 +228,7 @@ func Run(repoDir string, opts Options) (*Plan, error) {
 		}
 	}
 
-	// Compare complete authorized skills and providers so source/version/tool/command changes surface.
-	prevSkills := make(map[string]lockfile.LockedSkill)
-	prevProvs := make(map[string]lockfile.LockedProvider)
-	if prevLock != nil {
-		for _, s := range prevLock.Skills {
-			prevSkills[s.ID] = s
-		}
-		for _, p := range prevLock.Providers {
-			prevProvs[p.ID] = p
-		}
-	}
-	for _, s := range afterRes.Effective.Skills {
-		prev, ok := prevSkills[s.ID]
-		if s.Authorized && (!ok || !prev.Authorized || prev.Source != s.Source || prev.Version != s.Version) {
-			plan.PermissionChanges = append(plan.PermissionChanges,
-				fmt.Sprintf("skill %q authorized execution added/changed (%s@%s)", s.ID, s.Source, s.Version))
-		}
-	}
-	for _, p := range afterRes.Effective.Providers {
-		prev, ok := prevProvs[p.ID]
-		if p.Authorized && (!ok || !prev.Authorized || prev.Tool != p.Tool || prev.Command != p.Command) {
-			plan.PermissionChanges = append(plan.PermissionChanges,
-				fmt.Sprintf("provider %q authorized command added/changed (%s: %s)", p.ID, p.Tool, p.Command))
-		}
-	}
+	plan.PermissionChanges = permissionChanges(prevLock, &newLock, beforeRes.Effective.Agents, afterRes.Effective.Agents)
 
 	sort.Strings(plan.AddedRules)
 	sort.Strings(plan.RemovedRules)
@@ -259,7 +236,6 @@ func Run(repoDir string, opts Options) (*Plan, error) {
 	sort.Strings(plan.AddedChecks)
 	sort.Strings(plan.RemovedChecks)
 	sort.Strings(plan.ChangedChecks)
-	sort.Strings(plan.PermissionChanges)
 
 	// Canonical lock comparison ensures version-only or formatting mismatches are always repaired.
 	lockChanged := prevLock == nil || !bytes.Equal(prevLockRaw, newLockBytes)
@@ -284,6 +260,93 @@ func Run(repoDir string, opts Options) (*Plan, error) {
 	return plan, nil
 }
 
+func describeRuleChange(before, after config.Rule) string {
+	var changes []string
+	for _, field := range []struct{ name, before, after string }{
+		{"kind", before.Kind, after.Kind},
+		{"summary", before.Summary, after.Summary},
+		{"review_after", before.ReviewAfter, after.ReviewAfter},
+		{"reason", before.Reason, after.Reason},
+	} {
+		if field.before != field.after {
+			changes = append(changes, fmt.Sprintf("%s=%q -> %q", field.name, field.before, field.after))
+		}
+	}
+	if !reflect.DeepEqual(before.VerifiedBy, after.VerifiedBy) {
+		changes = append(changes, fmt.Sprintf("verified_by=%+v -> %+v", before.VerifiedBy, after.VerifiedBy))
+	}
+	return before.ID + ": " + strings.Join(changes, ", ")
+}
+
+func permissionChanges(prevLock, newLock *lockfile.Lockfile, beforeAgents, afterAgents []config.RepoAgent) []string {
+	var changes []string
+	prevSkills := make(map[string]lockfile.LockedSkill)
+	prevProvs := make(map[string]lockfile.LockedProvider)
+	if prevLock != nil {
+		for _, s := range prevLock.Skills {
+			if s.Authorized {
+				prevSkills[s.ID] = s
+			}
+		}
+		for _, p := range prevLock.Providers {
+			if p.Authorized {
+				prevProvs[p.ID] = p
+			}
+		}
+	}
+	for _, s := range newLock.Skills {
+		if !s.Authorized {
+			continue
+		}
+		prev, ok := prevSkills[s.ID]
+		switch {
+		case !ok:
+			changes = append(changes, fmt.Sprintf("skill %q execution authorized (%s@%s)", s.ID, s.Source, s.Version))
+		case prev.Source != s.Source || prev.Version != s.Version:
+			changes = append(changes, fmt.Sprintf("skill %q authorized execution changed (%s@%s -> %s@%s)", s.ID, prev.Source, prev.Version, s.Source, s.Version))
+		}
+		delete(prevSkills, s.ID)
+	}
+	for _, s := range prevSkills {
+		changes = append(changes, fmt.Sprintf("skill %q execution authorization removed (%s@%s)", s.ID, s.Source, s.Version))
+	}
+	for _, p := range newLock.Providers {
+		if !p.Authorized {
+			continue
+		}
+		prev, ok := prevProvs[p.ID]
+		switch {
+		case !ok:
+			changes = append(changes, fmt.Sprintf("provider %q command authorized (%s: %s)", p.ID, p.Tool, p.Command))
+		case prev.Tool != p.Tool || prev.Command != p.Command:
+			changes = append(changes, fmt.Sprintf("provider %q authorized command changed (%s: %s -> %s: %s)", p.ID, prev.Tool, prev.Command, p.Tool, p.Command))
+		}
+		delete(prevProvs, p.ID)
+	}
+	for _, p := range prevProvs {
+		changes = append(changes, fmt.Sprintf("provider %q command authorization removed (%s: %s)", p.ID, p.Tool, p.Command))
+	}
+	prevAgents := make(map[string]bool, len(beforeAgents))
+	for _, a := range beforeAgents {
+		prevAgents[a.ID] = a.ReadOnly
+	}
+	for _, a := range afterAgents {
+		readOnly, ok := prevAgents[a.ID]
+		switch {
+		case !ok:
+			changes = append(changes, fmt.Sprintf("agent %q added (read_only=%t)", a.ID, a.ReadOnly))
+		case readOnly != a.ReadOnly:
+			changes = append(changes, fmt.Sprintf("agent %q read_only=%t -> %t", a.ID, readOnly, a.ReadOnly))
+		}
+		delete(prevAgents, a.ID)
+	}
+	for id, readOnly := range prevAgents {
+		changes = append(changes, fmt.Sprintf("agent %q removed (read_only=%t)", id, readOnly))
+	}
+	sort.Strings(changes)
+	return changes
+}
+
 func checksEqual(a, b config.Check) bool {
 	if a.IsRequired() != b.IsRequired() || config.BoolVal(a.Serial, true) != config.BoolVal(b.Serial, true) {
 		return false
@@ -306,11 +369,11 @@ func replaceExtendsField(raw []byte, newExtends string) ([]byte, error) {
 	found := false
 	for i := 0; i < len(m.Content)-1; i += 2 {
 		if m.Content[i].Value == "extends" {
-			m.Content[i+1] = &yaml.Node{
-				Kind:  yaml.ScalarNode,
-				Tag:   "!!str",
-				Value: newExtends,
+			value := m.Content[i+1]
+			if value.Anchor != "" {
+				preserveAliases(&doc, value)
 			}
+			replaceScalar(value, newExtends, value.Style)
 			found = true
 			break
 		}
@@ -326,6 +389,24 @@ func replaceExtendsField(raw []byte, newExtends string) ([]byte, error) {
 	if err := enc.Encode(&doc); err != nil {
 		return nil, err
 	}
-	_ = enc.Close()
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
 	return buf.Bytes(), nil
+}
+
+// Existing aliases must keep their previous values when extends owns an anchor.
+func preserveAliases(node, target *yaml.Node) {
+	if node.Kind == yaml.AliasNode && node.Alias == target {
+		replaceScalar(node, target.Value, target.Style)
+		return
+	}
+	for _, child := range node.Content {
+		preserveAliases(child, target)
+	}
+}
+
+func replaceScalar(node *yaml.Node, value string, style yaml.Style) {
+	node.Kind, node.Tag, node.Value, node.Style = yaml.ScalarNode, "!!str", value, style
+	node.Anchor, node.Alias, node.Content = "", nil, nil
 }

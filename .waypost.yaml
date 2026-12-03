@@ -1,7 +1,7 @@
 # Waypost v1 repository contract — dogfooding waypost (including native architecture boundaries) on itself.
 schema_version: "1"
 name: waypost
-extends: "builtin:base@1.1.0"
+extends: "builtin:base@1.2.0"
 description: "Agent-first repository orientation, native architecture boundaries, inheritable policy, and deterministic verification CLI."
 policy:
   fail_closed_on_unmapped: true
@@ -16,6 +16,8 @@ policy:
     - "AGENTS.md"
     - "go.mod"
     - "go.sum"
+agents_policy: { mode: enforce }
+guard_policy: { mode: ratchet }
 boundaries:
   enabled: true
   mode: enforce
@@ -72,8 +74,15 @@ components:
     root: internal/cli
     kind: package
     language: go
-    depends_on: ["archgraph", "changeplan", "compmap", "config", "gitdiff", "history", "lockfile", "pins", "presets", "project", "repopath", "repoview", "spec", "syncer", "upgrade", "verify", "version", "workstate", "repowrite"]
+    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "gitdiff", "guard", "history", "lockfile", "outdated", "pins", "presets", "project", "repopath", "repoview", "spec", "syncer", "uiprovision", "upgrade", "verify", "version", "workstate", "repowrite"]
     paths: ["internal/cli/**"]
+    checks: ["go-vet", "go-test-race"]
+  - id: agentgov
+    root: internal/agentgov
+    kind: package
+    language: go
+    depends_on: ["compmap", "config", "repopath", "repoview"]
+    paths: ["internal/agentgov/**"]
     checks: ["go-vet", "go-test-race"]
   - id: archgraph
     root: internal/archgraph
@@ -138,7 +147,7 @@ components:
     root: internal/verify
     kind: package
     language: go
-    depends_on: ["archgraph", "changeplan", "compmap", "config", "gitdiff", "lockfile", "policy", "project", "repoview", "shellcmd", "version", "workstate"]
+    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "gitdiff", "guard", "lockfile", "policy", "project", "repopath", "repoview", "shellcmd", "uiprovision", "version", "workstate"]
     paths: ["internal/verify/**"]
     checks: ["go-vet", "go-test-race"]
   - id: upgrade
@@ -170,11 +179,11 @@ components:
     root: docs
     kind: documentation
     language: markdown
-    paths: ["docs/**", "examples/**", "README.md", "AGENTS.md", "LICENSE", ".gitignore", ".github/**", ".waypost.yaml", ".waypost.lock", "go.mod", "go.sum"]
+    paths: ["docs/**", "examples/**", "README.md", "AGENTS.md", "LICENSE", ".gitignore", ".github/**", ".waypost.yaml", ".waypost.lock", ".waypost.guard-baseline.json", "go.mod", "go.sum"]
   - id: syncer
     root: internal/syncer
     language: go
-    depends_on: ["archgraph", "compmap", "config", "lockfile", "pins", "project", "repopath", "repoview", "repowrite"]
+    depends_on: ["agentgov", "archgraph", "compmap", "config", "guard", "lockfile", "pins", "presets", "project", "repopath", "repoview", "repowrite"]
     checks: ["go-vet", "go-test-race"]
   - id: changeplan
     root: internal/changeplan
@@ -217,6 +226,13 @@ components:
     depends_on: ["gitdiff", "repopath"]
     paths: ["internal/repoview/**"]
     checks: ["go-vet", "go-test-race"]
+  - id: outdated
+    root: internal/outdated
+    kind: package
+    language: go
+    depends_on: ["config", "lockfile", "pins", "presets", "repopath", "repoview"]
+    paths: ["internal/outdated/**"]
+    checks: ["go-vet", "go-test-race"]
   - id: spec
     root: internal/spec
     kind: package
@@ -237,6 +253,20 @@ components:
     language: go
     depends_on: ["repopath", "repoview"]
     paths: ["internal/repowrite/**"]
+    checks: ["go-vet", "go-test-race"]
+  - id: guard
+    root: internal/guard
+    kind: package
+    language: go
+    depends_on: ["compmap", "config", "gitdiff", "repopath", "repoview"]
+    paths: ["internal/guard/**"]
+    checks: ["go-vet", "go-test-race"]
+  - id: uiprovision
+    root: internal/uiprovision
+    kind: package
+    language: go
+    depends_on: ["repowrite"]
+    paths: ["internal/uiprovision/**"]
     checks: ["go-vet", "go-test-race"]
 checks:
   - id: go-vet

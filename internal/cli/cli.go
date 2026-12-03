@@ -13,11 +13,14 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/archgraph"
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/gitdiff"
+	"github.com/Farzin312/waypost/internal/guard"
 	"github.com/Farzin312/waypost/internal/lockfile"
 	"github.com/Farzin312/waypost/internal/presets"
 	"github.com/Farzin312/waypost/internal/project"
@@ -58,8 +61,16 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = runContext(rest, stdout)
 	case "graph":
 		return runGraph(rest, stdout, stderr)
+	case "skills":
+		return runSkills(rest, stdout, stderr)
+	case "guard":
+		return runGuard(rest, stdout, stderr)
+	case "ui":
+		err = runUI(rest, stdout)
 	case "sync":
 		return runSync(rest, stdout, stderr)
+	case "outdated":
+		err = runOutdated(rest, stdout)
 	case "verify":
 		return runVerify(rest, stdout, stderr)
 	case "upgrade":
@@ -100,14 +111,20 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, `waypost — agent-first repository orientation, inheritable policy, and deterministic verification
 
 Usage:
-  waypost init    [--preset auto|base|app-ts|polyglot-native] [--from-bounds] [--claude-md] [--ci] [--dir .] [--force]
+  waypost init    [--preset auto|base|app-ts|app-ui|polyglot-native] [--agents-policy auto|off|warn|ratchet|enforce] [--guard-policy auto|off|warn|ratchet|enforce] [--ui auto|off|on] [--offline] [--from-bounds] [--claude-md] [--ci [--no-dependabot]] [--dir .] [--force]
   waypost spec    [--component <id>] [--ref <ref>] [--history [--since YYYY-MM-DD] [--limit N]] [--receipt <path>] [--format text|markdown|json] [--dir .]
   waypost history [--ref <ref>] [--component <id>] [--since YYYY-MM-DD] [--trust-only] [--all-parents] [--limit N] [--cursor <token>] [--format text|markdown|json] [--dir .]
   waypost pins    [--repo <dir@ref> ...] [--format text|markdown|json] [--dir .]
   waypost context [--changed] [--base <ref>] [--recent N] [--offline] [--providers] [--format text|json] [--dir .]
   waypost graph   [--changed] [--base <ref>] [--check-boundaries] [--update-baseline] [--mermaid] [--offline] [--format text|json] [--dir .]
   waypost verify  [--mode local|ci] [--base <ref>] [--frozen] [--offline] [--all] [--jobs N] [--allow-bootstrap] [--providers] [--receipt <path>] [--markdown <path>] [--format text|json] [--dir .]
+  waypost skills  [--ref REF] [--offline] [--format text|json] [--check] [--dir .]
+  waypost skills baseline --write [--offline] [--dir .]
+  waypost guard   [--ref REF] [--base REF] [--offline] [--format text|json] [--check] [--dir .]
+  waypost guard baseline --write [--offline] [--dir .]
+  waypost ui ensure [--offline] [--format text|json]
   waypost sync    [--apply | --check] [--ref <ref>] [--offline] [--format text|json] [--dir .]
+  waypost outdated [--dir .] [--offline] [--format text|json]
   waypost upgrade [--to <ref> | --target <ref>] [--dry-run] [--apply] [--offline] [--format text|json] [--dir .]
   waypost version [--format text|json]
 
@@ -132,13 +149,24 @@ func runVersion(args []string, stdout io.Writer) error {
 func runInit(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "repository root directory")
-	presetName := fs.String("preset", "auto", "preset: auto, base, app-ts, or polyglot-native")
+	presetName := fs.String("preset", "auto", "preset: auto, base, app-ts, app-ui, or polyglot-native")
+	agentsMode := fs.String("agents-policy", "auto", "agent governance: auto, off, warn, ratchet, or enforce")
+	guardMode := fs.String("guard-policy", "auto", "repository guards: auto, off, warn, ratchet, or enforce")
+	offline := fs.Bool("offline", false, "disable automatic tool installation")
+	uiMode := fs.String("ui", "auto", "UI check wiring: auto, off, or on")
 	fromBounds := fs.Bool("from-bounds", false, "migrate legacy .bounds/ manifests and rules natively into .waypost.yaml")
 	claudeMD := fs.Bool("claude-md", false, "also create a minimal CLAUDE.md pointer to AGENTS.md if absent")
-	ci := fs.Bool("ci", false, "generate a GitHub Actions workflow")
-	force := fs.Bool("force", false, "overwrite existing Waypost configuration and generated workflow")
+	ci := fs.Bool("ci", false, "generate a GitHub Actions workflow and Dependabot configuration")
+	noDependabot := fs.Bool("no-dependabot", false, "skip generating Dependabot configuration with --ci")
+	force := fs.Bool("force", false, "overwrite existing Waypost configuration and generated CI files")
 	if err := parseCommandFlags(fs, args, stdout); err != nil {
 		return err
+	}
+
+	if fs.NArg() != 0 || !slices.Contains([]string{"auto", "off", "warn", "ratchet", "enforce"}, *agentsMode) ||
+		!slices.Contains([]string{"auto", "off", "warn", "ratchet", "enforce"}, *guardMode) ||
+		!slices.Contains([]string{"auto", "off", "on"}, *uiMode) {
+		return errors.New("invalid init arguments")
 	}
 
 	absDir, err := filepath.Abs(*dir)
@@ -172,9 +200,13 @@ func runInit(args []string, stdout io.Writer) error {
 		return err
 	}
 
+	uiPackages := agentgov.UIPackages(view)
 	chosen := *presetName
 	if chosen == "" || chosen == "auto" {
 		chosen = choosePreset(view, inferredMap)
+		if len(uiPackages) != 0 {
+			chosen = "app-ui"
+		}
 	}
 	pRef, err := presets.Resolve("builtin:" + chosen)
 	if err != nil {
@@ -186,6 +218,30 @@ func runInit(args []string, stdout io.Writer) error {
 		SchemaVersion: version.SchemaVersion,
 		Name:          repoName,
 		Extends:       pRef.Ref,
+	}
+
+	initCfg.Policy.TrustPaths = []string{".agents", ".agents/**", ".claude", ".claude/**"}
+	if len(uiPackages) > 0 || chosen == "app-ui" {
+		initCfg.Policy.TrustPaths = append(initCfg.Policy.TrustPaths, agentgov.UIContractPath, "**/"+agentgov.UIContractPath,
+			agentgov.UIBaselinePath, "**/"+agentgov.UIBaselinePath)
+	}
+	migrationPaths := guard.DetectedMigrationPaths(view)
+	initCfg.Policy.TrustPaths = append(initCfg.Policy.TrustPaths, migrationPaths...)
+	initCfg.Policy.TrustPaths = append(initCfg.Policy.TrustPaths, deployTrustPaths(view)...)
+	guardPolicy, guardReport := initGuardPolicy(view, *guardMode, migrationPaths)
+	initCfg.GuardPolicy = guardPolicy
+	var inventory *agentgov.Inventory
+	if *agentsMode == "auto" || *agentsMode == "ratchet" {
+		inventory = agentgov.Scan(view)
+	}
+	if *agentsMode == "auto" {
+		*agentsMode = "enforce"
+		if inventory.HasInventory() {
+			*agentsMode = "warn"
+		}
+	}
+	if *agentsMode != "off" {
+		initCfg.AgentsPolicy = &config.AgentsPolicyConfig{Mode: *agentsMode}
 	}
 
 	// Seed inferred components, or translate legacy `.bounds/` cleanly when --from-bounds is set.
@@ -221,7 +277,13 @@ func runInit(args []string, stdout io.Writer) error {
 		}
 	}
 	initCfg.Checks = inferStarterChecks(view, inferredMap)
-	if chosen == "app-ts" {
+	wireUI := *uiMode != "off" && len(uiPackages) > 0
+	if *uiMode == "off" && (len(uiPackages) > 0 || chosen == "app-ui") {
+		initCfg.DisableChecks = append(initCfg.DisableChecks, agentgov.UIStaticCheckID)
+	} else if wireUI {
+		initCfg.Checks = append(initCfg.Checks, agentgov.RootUIStaticCheck())
+	}
+	if chosen == "app-ts" || chosen == "app-ui" {
 		for _, id := range []string{"ts-typecheck", "ts-test"} {
 			if !slices.ContainsFunc(initCfg.Checks, func(c config.Check) bool { return c.ID == id }) {
 				initCfg.DisableChecks = append(initCfg.DisableChecks, id)
@@ -242,11 +304,35 @@ func runInit(args []string, stdout io.Writer) error {
 			migrationWarnings = append(migrationWarnings, warning)
 		}
 	}
-	var workflow []byte
+	var ciFiles []repowrite.Mutation
+	var writeDependabot bool
 	if *ci {
-		workflow, err = repowrite.Read(absDir, starterWorkflowPath)
+		workflow, err := repowrite.Read(absDir, starterWorkflowPath)
 		if err != nil {
 			return err
+		}
+		if workflow == nil || *force {
+			ciFiles = append(ciFiles, repowrite.Mutation{Path: starterWorkflowPath, Old: workflow, New: starterWorkflow(view, initCfg.Checks)})
+		}
+		if !*noDependabot {
+			writeDependabot, err = shouldWriteDependabot(absDir, *force)
+			if err != nil {
+				return err
+			}
+			if writeDependabot {
+				var old []byte
+				if *force {
+					old, err = repowrite.Read(absDir, starterDependabotPath)
+					if err != nil {
+						return err
+					}
+				}
+				data, err := starterDependabot(view)
+				if err != nil {
+					return err
+				}
+				ciFiles = append(ciFiles, repowrite.Mutation{Path: starterDependabotPath, Old: old, New: data})
+			}
 		}
 	}
 
@@ -283,13 +369,40 @@ func runInit(args []string, stdout io.Writer) error {
 		}
 		mutations = append(mutations, repowrite.Mutation{Path: rel, Old: old, New: baseline})
 	}
+	if *agentsMode == "ratchet" {
+		rel := resolved.Effective.AgentsPolicy.Baseline
+		old, err := repowrite.Read(absDir, rel)
+		if err != nil {
+			return err
+		}
+		if old != nil && !*force {
+			return fmt.Errorf("%s already exists (use --force to reinitialize policy)", rel)
+		}
+		cm, err := compmap.BuildWithOptions(absDir, &resolved.Effective, nil, compmap.BuildOptions{View: view})
+		if err != nil {
+			return err
+		}
+		data, err := writeAgentsBaseline(view, inventory.Evaluate(&resolved.Effective, cm, time.Now().UTC(), nil), old, rel)
+		if err != nil {
+			return err
+		}
+		mutations = append(mutations, repowrite.Mutation{Path: rel, Old: old, New: data})
+	}
+	if guardPolicy := initCfg.GuardPolicy.Defaults(); guardPolicy.Mode == "ratchet" {
+		if view.Files[guardPolicy.Baseline].Path != "" && !*force {
+			return fmt.Errorf("%s already exists (use --force to reinitialize policy)", guardPolicy.Baseline)
+		}
+		mutation, err := guardBaselineMutation(view, guardPolicy.Baseline, guardReport)
+		if err != nil {
+			return err
+		}
+		mutations = append(mutations, mutation)
+	}
 	if err := tx.Commit(mutations...); err != nil {
 		return err
 	}
-	if *ci && (workflow == nil || *force) {
-		if err := tx.Commit(repowrite.Mutation{Path: starterWorkflowPath, Old: workflow, New: starterWorkflow(view, initCfg.Checks)}); err != nil {
-			return err
-		}
+	if err := tx.Commit(ciFiles...); err != nil {
+		return err
 	}
 
 	// Update or create compact AGENTS.md pointer block.
@@ -320,6 +433,11 @@ func runInit(args []string, stdout io.Writer) error {
 	}
 
 	fmt.Fprintf(stdout, "Initialized waypost in %s\n", absDir)
+	for _, finding := range guardReport.Findings {
+		if finding.Code == guard.ScanSkipped {
+			fmt.Fprintf(stdout, "WARN [%s] %s: %s\n", finding.Code, safeText(finding.Path, true), safeText(finding.Message, true))
+		}
+	}
 	fmt.Fprintf(stdout, "  preset:     %s\n", pRef.Ref)
 	fmt.Fprintf(stdout, "  components: %d declared", len(initCfg.Components))
 	if migratedBounds {
@@ -334,8 +452,22 @@ func runInit(args []string, stdout io.Writer) error {
 	if initCfg.Boundaries.IsEnabled() {
 		fmt.Fprintf(stdout, "  boundaries: %s\n", initCfg.Boundaries.EffectiveMode())
 	}
+	if initCfg.AgentsPolicy != nil {
+		fmt.Fprintf(stdout, "  agent governance: %s\n", initCfg.AgentsPolicy.Mode)
+	}
+	if initCfg.GuardPolicy != nil {
+		fmt.Fprintf(stdout, "  guard policy: %s\n", initCfg.GuardPolicy.Mode)
+	}
+	if wireUI {
+		if warning := scaffoldUI(absDir, *offline); warning != "" {
+			migrationWarnings = append(migrationWarnings, warning)
+		}
+	}
 	if *ci {
 		fmt.Fprintf(stdout, "  workflow:   %s\n", starterWorkflowPath)
+	}
+	if writeDependabot {
+		fmt.Fprintf(stdout, "  dependabot: %s\n", starterDependabotPath)
 	}
 	for _, warning := range migrationWarnings {
 		fmt.Fprintf(stdout, "  Warning: %s\n", warning)
@@ -412,7 +544,7 @@ func inferStarterChecks(view *repoview.View, cm *compmap.Map) []config.Check {
 	roots := view.Paths()
 	hasPython := slices.ContainsFunc(roots, func(rel string) bool { return strings.HasSuffix(rel, ".py") })
 	pythonRoots := map[string]bool{}
-	pm := starterPackageManager(view, ".", cm.Ecosystem.PackageManager)
+	pm := compmap.ViewPackageManager(view, ".", cm.Ecosystem.PackageManager)
 	tsPaths := []string{"**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "tsconfig*.json", "package.json"}
 	jsPaths := append(slices.Clone(tsPaths), "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs")
 	// Root checks keep their conventional IDs when multiple workspaces use the same runner.
@@ -436,7 +568,7 @@ func inferStarterChecks(view *repoview.View, cm *compmap.Map) []config.Check {
 		}
 		switch base {
 		case "package.json":
-			pm := starterPackageManager(view, dir, pm)
+			pm := compmap.ViewPackageManager(view, dir, pm)
 			scripts := starterScripts(view, rel)
 			if script := typecheckScript(scripts); script != "" {
 				add(dir, "ts-typecheck", pm+" run "+script, pm, true, 180, tsPaths...)
@@ -557,6 +689,7 @@ func ensureAgentsPointer(repoDir string) (string, error) {
 		"- Run `waypost context --changed` to orient and resume work.",
 		"- Use `waypost spec --component ID` and `waypost history` for contracts and their changes.",
 		"- Inspect architecture with `waypost graph` and reconcile policy with `waypost sync --apply`.",
+		"- Run `waypost skills` before creating or changing skills or repo agents.",
 		"- Run `waypost verify` before reporting completion. Policy lives in `.waypost.yaml` and `.waypost.lock`.",
 		agentsEndMarker,
 	}, "\n")
@@ -610,6 +743,7 @@ type ContextOutput struct {
 	Checks            []config.Check           `json:"checks,omitempty"`
 	Skills            []config.SkillRef        `json:"skills,omitempty"`
 	Ecosystem         compmap.EcosystemInfo    `json:"ecosystem"`
+	Governance        *governanceContext       `json:"agent_governance,omitempty"`
 	Architecture      *ContextArchitecture     `json:"architecture,omitempty"`
 	ProviderStatuses  []compmap.ProviderStatus `json:"provider_statuses,omitempty"`
 	UnmappedPaths     []string                 `json:"unmapped_paths,omitempty"`
@@ -701,6 +835,10 @@ func runContext(args []string, stdout io.Writer) error {
 		out.Extends, out.Chain, out.PolicyDigest = cfg.Extends, p.Policy.Chain, p.Policy.PolicyDigest
 		out.Rules, out.Checks, out.Skills = cfg.Rules, cfg.Checks, cfg.Skills
 		maxItems = cfg.Policy.MaxContextItems
+		if cfg.AgentsPolicy != nil {
+			report, _ := agentgov.Inspect(view, cfg, p.Map, time.Now().UTC())
+			out.Governance = summarizeGovernance(report)
+		}
 	} else {
 		out.CoverageGaps = append(out.CoverageGaps, ".waypost.yaml not found; showing static manifest inference")
 	}
@@ -751,6 +889,9 @@ func renderContextText(w io.Writer, o *ContextOutput) {
 		fmt.Fprintf(w, "  lock:    valid=%v (sha256=%s)\n", o.Lock.Valid, safe(shortHash(o.Lock.LockDigest)))
 	}
 
+	if o.Governance != nil {
+		renderGovernanceContext(w, o.Governance)
+	}
 	var ecoTags []string
 	if o.Ecosystem.HasAgentsMD {
 		ecoTags = append(ecoTags, "AGENTS.md")

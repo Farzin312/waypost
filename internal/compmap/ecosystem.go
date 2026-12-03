@@ -3,12 +3,14 @@ package compmap
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -590,4 +592,25 @@ func readBoundsYAML(raw []byte, out any) error {
 		return errors.New("expected one YAML document")
 	}
 	return nil
+}
+
+func ViewPackageManager(view *repoview.View, dir, fallback string) string {
+	var pkg struct{ PackageManager string }
+	if raw, err := view.Read(path.Join(dir, "package.json"), MaxStaticDiscoveryBytes); err == nil && json.Unmarshal(raw, &pkg) == nil {
+		manager, _, _ := strings.Cut(pkg.PackageManager, "@")
+		if slices.Contains([]string{"npm", "pnpm", "yarn", "bun"}, manager) {
+			return manager
+		}
+	}
+	for _, item := range []struct{ file, manager string }{
+		{"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lock", "bun"}, {"bun.lockb", "bun"}, {"package-lock.json", "npm"}, {"npm-shrinkwrap.json", "npm"},
+	} {
+		if view.Files[path.Join(dir, item.file)].Regular() {
+			return item.manager
+		}
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return "npm"
 }

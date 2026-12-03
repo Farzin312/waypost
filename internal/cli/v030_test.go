@@ -27,7 +27,11 @@ func command(t *testing.T, want int, args ...string) []byte {
 
 func TestBuiltinVersionsAndFrozenFloatingRollback(t *testing.T) {
 	for _, name := range presets.Names() {
-		for _, version := range []string{"1.0.0", "1.1.0"} {
+		versions := []string{"1.0.0", "1.1.0", "1.2.0"}
+		if name == "app-ui" {
+			versions = []string{"1.2.0"}
+		}
+		for _, version := range versions {
 			ref := "builtin:" + name + "@" + version
 			preset, err := presets.Resolve(ref)
 			if err != nil {
@@ -37,7 +41,11 @@ func TestBuiltinVersionsAndFrozenFloatingRollback(t *testing.T) {
 			if err != nil || cfg.PresetVersion != version {
 				t.Fatalf("%s: %+v, %v", ref, cfg, err)
 			}
-			if name != "base" && cfg.Extends != "builtin:base@"+version {
+			parent := "builtin:base@" + version
+			if name == "app-ui" {
+				parent = "builtin:app-ts@" + version
+			}
+			if name != "base" && cfg.Extends != parent {
 				t.Fatalf("%s extends %s", ref, cfg.Extends)
 			}
 		}

@@ -1,10 +1,12 @@
 package presets
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -21,12 +23,13 @@ type BuiltinRef struct {
 	Raw     []byte
 }
 
-const LatestVersion = "1.1.0"
+const LatestVersion = "1.2.0"
 
 var catalog = map[string]map[string]string{
-	"base":            {"1.0.0": "base.yaml", "1.1.0": "base-1.1.0.yaml"},
-	"app-ts":          {"1.0.0": "app-ts.yaml", "1.1.0": "app-ts-1.1.0.yaml"},
-	"polyglot-native": {"1.0.0": "polyglot-native.yaml", "1.1.0": "polyglot-native-1.1.0.yaml"},
+	"base":            {"1.0.0": "base.yaml", "1.1.0": "base-1.1.0.yaml", "1.2.0": "base-1.2.0.yaml"},
+	"app-ts":          {"1.0.0": "app-ts.yaml", "1.1.0": "app-ts-1.1.0.yaml", "1.2.0": "app-ts-1.2.0.yaml"},
+	"app-ui":          {"1.2.0": "app-ui-1.2.0.yaml"},
+	"polyglot-native": {"1.0.0": "polyglot-native.yaml", "1.1.0": "polyglot-native-1.1.0.yaml", "1.2.0": "polyglot-native-1.2.0.yaml"},
 }
 
 func Floating(ref string) bool {
@@ -58,6 +61,25 @@ func Names() []string {
 // IsBuiltin reports whether ref uses the builtin:<name>[@<version>] syntax.
 func IsBuiltin(ref string) bool {
 	return strings.HasPrefix(strings.TrimSpace(ref), "builtin:")
+}
+
+// StaleUpgrade returns the latest exact ref for an older exact catalog entry.
+// The catalog uses stable semantic versions, so compare each numeric identifier.
+func StaleUpgrade(ref string) (string, bool) {
+	name, ver, exact := strings.Cut(strings.TrimPrefix(strings.TrimSpace(ref), "builtin:"), "@")
+	if !IsBuiltin(ref) || !exact || catalog[name][ver] == "" || catalog[name][LatestVersion] == "" {
+		return "", false
+	}
+	order := slices.CompareFunc(strings.Split(ver, "."), strings.Split(LatestVersion, "."), func(a, b string) int {
+		if n := cmp.Compare(len(a), len(b)); n != 0 {
+			return n
+		}
+		return strings.Compare(a, b)
+	})
+	if order >= 0 {
+		return "", false
+	}
+	return "builtin:" + name + "@" + LatestVersion, true
 }
 
 // Resolve loads a built-in preset by ref (e.g., "builtin:base@1.0.0" or "builtin:app-ts").

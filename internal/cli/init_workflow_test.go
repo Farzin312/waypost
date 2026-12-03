@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -11,6 +13,119 @@ import (
 	"github.com/Farzin312/waypost/internal/repoview"
 	"gopkg.in/yaml.v3"
 )
+
+func TestInitCIDependabotDiscoversManifestAndWorkspaceRoots(t *testing.T) {
+	dir := t.TempDir()
+	for rel, raw := range map[string]string{
+		"go.mod":                           "module example.test/sample\n\ngo 1.26.3\n",
+		"tools/go/go.mod":                  "module example.test/tools\n\ngo 1.26.3\n",
+		"package.json":                     `{"name":"root","workspaces":["packages/*","!packages/standalone"]}`,
+		"packages/member/package.json":     `{"name":"member"}`,
+		"packages/standalone/package.json": `{"name":"standalone"}`,
+		"other/package.json":               `{"name":"other"}`,
+		"other/pnpm-workspace.yaml":        "packages: [plugins/*]\n",
+		"other/plugins/lib/package.json":   `{"name":"lib"}`,
+		"app/pyproject.toml":               "[project]\nname = 'sample'\n",
+		"app/requirements.txt":             "pytest==9.0.0\n",
+		"tools/py/requirements.txt":        "ruff==0.14.0\n",
+		"rust/Cargo.toml":                  "[package]\nname = 'sample'\nversion = '1.0.0'\n",
+		"node_modules/copy/package.json":   "{}",
+	} {
+		mustWriteFile(t, filepath.Join(dir, rel), raw)
+	}
+	var out, stderr bytes.Buffer
+	if code := Run([]string{"init", "--dir", dir, "--ci"}, &out, &stderr); code != 0 {
+		t.Fatalf("init exit %d: stdout=%s stderr=%s", code, &out, &stderr)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, starterDependabotPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Version int
+		Updates []struct {
+			Ecosystem string `yaml:"package-ecosystem"`
+			Directory string
+			Schedule  map[string]string
+			Groups    map[string]struct {
+				Patterns    []string
+				UpdateTypes []string `yaml:"update-types"`
+			}
+		}
+	}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil || cfg.Version != 2 {
+		t.Fatalf("invalid Dependabot YAML: %s, %v", raw, err)
+	}
+	var got []string
+	for _, update := range cfg.Updates {
+		group := update.Groups["minor-and-patch"]
+		if update.Schedule["interval"] != "weekly" || len(update.Groups) != 1 ||
+			!slices.Equal(group.Patterns, []string{"*"}) || !slices.Equal(group.UpdateTypes, []string{"minor", "patch"}) {
+			t.Fatalf("bad Dependabot settings: %+v", update)
+		}
+		got = append(got, update.Ecosystem+":"+update.Directory)
+	}
+	want := []string{"cargo:/rust", "github-actions:/", "gomod:/", "gomod:/tools/go",
+		"npm:/", "npm:/other", "npm:/packages/standalone", "pip:/app", "pip:/tools/py"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ecosystems/directories: %v, want %v", got, want)
+	}
+}
+
+func TestInitCIDependabotRespectsExistingConfigurationsAndOptOut(t *testing.T) {
+	for _, tc := range []struct {
+		name, existing string
+		flags          []string
+		wantGenerated  bool
+	}{
+		{"already yml", starterDependabotPath, []string{"--ci"}, false},
+		{"already yaml", ".github/dependabot.yaml", []string{"--ci"}, false},
+		{"already renovate", "renovate.json", []string{"--ci"}, false},
+		{"already github renovate", ".github/renovate.json", []string{"--ci"}, false},
+		{"opt out", "", []string{"--ci", "--no-dependabot"}, false},
+		{"force opt out", starterDependabotPath, []string{"--ci", "--force", "--no-dependabot"}, false},
+		{"without ci", "", nil, false},
+		{"force overwrite", starterDependabotPath, []string{"--ci", "--force"}, true},
+		{"force with renovate", "renovate.json", []string{"--ci", "--force"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			const existing = "# existing config\n"
+			if tc.existing != "" {
+				mustWriteFile(t, filepath.Join(dir, tc.existing), existing)
+			}
+			var out, stderr bytes.Buffer
+			if code := Run(append([]string{"init", "--dir", dir}, tc.flags...), &out, &stderr); code != 0 {
+				t.Fatalf("init exit %d: stdout=%s stderr=%s", code, &out, &stderr)
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, starterDependabotPath))
+			switch {
+			case tc.wantGenerated:
+				if err != nil || !bytes.Contains(raw, []byte("package-ecosystem: github-actions")) {
+					t.Fatalf("missing generated config: %s, %v", raw, err)
+				}
+			case tc.existing == starterDependabotPath:
+				if err != nil || string(raw) != existing {
+					t.Fatalf("changed existing config: %s, %v", raw, err)
+				}
+			default:
+				if !os.IsNotExist(err) {
+					t.Fatalf("unexpected generated config: %s, %v", raw, err)
+				}
+			}
+			if tc.existing != "" && tc.existing != starterDependabotPath {
+				if got, err := os.ReadFile(filepath.Join(dir, tc.existing)); err != nil || string(got) != existing {
+					t.Fatalf("changed %s: %s, %v", tc.existing, got, err)
+				}
+			}
+			if slices.Contains(tc.flags, "--ci") {
+				if _, err := os.Stat(filepath.Join(dir, starterWorkflowPath)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
 
 func TestInitWorkflowSelectsPinnedRuntimeAndBranches(t *testing.T) {
 	for _, fixture := range []struct {

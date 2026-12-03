@@ -1,0 +1,58 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/Farzin312/waypost/internal/outdated"
+)
+
+func runOutdated(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("outdated", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "repository root directory")
+	offline := fs.Bool("offline", false, "inspect local policy without running package tools")
+	format := fs.String("format", "text", "output format: text or json")
+	if err := parseCommandFlags(fs, args, stdout); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || (*format != "text" && *format != "json") {
+		return errors.New("expected no positional arguments and --format text or json")
+	}
+	report, err := outdated.Run(*dir, *offline)
+	if report == nil {
+		return err
+	}
+	if *format == "json" {
+		return errors.Join(err, writeJSON(stdout, report))
+	}
+	var output strings.Builder
+	fmt.Fprintf(&output, "Waypost outdated (offline=%t)\n", report.Offline)
+	for _, preset := range report.StalePresets {
+		fmt.Fprintf(&output, "  preset %s -> %s\n", preset.Current, preset.Latest)
+	}
+	for _, crutch := range report.ExpiredCrutches {
+		fmt.Fprintf(&output, "  %s %s review date passed (%s)\n", crutch.Kind, crutch.ID, crutch.ReviewAfter)
+	}
+	for _, pin := range report.PinNotes {
+		fmt.Fprintf(&output, "  pin %s %s (declared=%s, observed=%s)", pin.ID, pin.Status,
+			nonEmpty(pin.Declared, "unknown"), nonEmpty(pin.Observed, "unknown"))
+		if pin.Detail != "" {
+			fmt.Fprintf(&output, " — %s", pin.Detail)
+		}
+		fmt.Fprintln(&output)
+	}
+	for _, pkg := range report.OutdatedPackages {
+		fmt.Fprintf(&output, "  %s %s %s -> %s (%s)\n", pkg.Ecosystem, pkg.Name, nonEmpty(pkg.Current, "unknown"), pkg.Latest, pkg.Kind)
+	}
+	for _, note := range report.ToolNotes {
+		fmt.Fprintf(&output, "  %s: %s\n", note.Tool, note.Detail)
+	}
+	if err == nil && len(report.StalePresets)+len(report.ExpiredCrutches)+len(report.OutdatedPackages)+len(report.PinNotes)+len(report.ToolNotes) == 0 {
+		output.WriteString("  No findings.\n")
+	}
+	_, writeErr := io.WriteString(stdout, output.String())
+	return errors.Join(err, writeErr)
+}

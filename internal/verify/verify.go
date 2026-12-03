@@ -29,6 +29,7 @@ import (
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/shellcmd"
+	"github.com/Farzin312/waypost/internal/uiprovision"
 	"github.com/Farzin312/waypost/internal/version"
 	"github.com/Farzin312/waypost/internal/workstate"
 )
@@ -127,19 +128,21 @@ type ReceiptImpact struct {
 }
 
 type CheckResult struct {
-	Lane             string `json:"lane"`
-	DefinitionSource string `json:"definition_source"`
-	SelectionReason  string `json:"selection_reason,omitempty"`
-	ID               string `json:"id"`
-	Command          string `json:"command"`
-	Workdir          string `json:"workdir,omitempty"`
-	Required         bool   `json:"required"`
-	FromBaseFloor    bool   `json:"from_base_floor,omitempty"`
-	Status           string `json:"status"` // PASS | FAIL | WARN | SKIP
-	ExitCode         int    `json:"exit_code"`
-	DurationMS       int64  `json:"duration_ms"`
-	Reason           string `json:"reason,omitempty"`
-	OutputExcerpt    string `json:"output_excerpt,omitempty"`
+	Lane             string       `json:"lane"`
+	DefinitionSource string       `json:"definition_source"`
+	SelectionReason  string       `json:"selection_reason,omitempty"`
+	ID               string       `json:"id"`
+	Command          string       `json:"command"`
+	Workdir          string       `json:"workdir,omitempty"`
+	Required         bool         `json:"required"`
+	FromBaseFloor    bool         `json:"from_base_floor,omitempty"`
+	Status           string       `json:"status"` // PASS | FAIL | WARN | SKIP
+	ExitCode         int          `json:"exit_code"`
+	DurationMS       int64        `json:"duration_ms"`
+	Reason           string       `json:"reason,omitempty"`
+	OutputExcerpt    string       `json:"output_excerpt,omitempty"`
+	Report           *CheckReport `json:"report,omitempty"`
+	ReportError      string       `json:"report_error,omitempty"`
 }
 
 type ReceiptSummary struct {
@@ -333,7 +336,9 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 		fail(errors.New("frozen lockfile validation failed; aborting before executing commands"))
 	}
 
-	enforce := mode == "ci" && !selfBase && target != nil && target.Config() != nil && config.BoolVal(target.Config().Policy.EnforceBaseFloorInCI, true)
+	enforce := mode == "ci" && !selfBase && target.Config() != nil && config.BoolVal(target.Config().Policy.EnforceBaseFloorInCI, true)
+	governanceFloor := mode == "ci" && !selfBase && target.Config() != nil && target.Config().AgentsPolicy != nil
+	guardFloor := mode == "ci" && !selfBase && guardPolicy(target) != nil
 	var baseBaseline *archgraph.BaselineFile
 	var blockingFloor []string
 	boundaryPreflightOK := len(rec.Policy.PreflightFailures) == 0
@@ -352,8 +357,8 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 			fail(errors.New(item))
 		}
 	}
-	rec.Policy.PolicyFloorEnforced = enforce
-	if enforce && rec.Digests.HeadPolicyDigest != "" && rec.Digests.TargetPolicyDigest != rec.Digests.HeadPolicyDigest {
+	rec.Policy.PolicyFloorEnforced = enforce || governanceFloor || guardFloor
+	if rec.Policy.PolicyFloorEnforced && rec.Digests.HeadPolicyDigest != "" && rec.Digests.TargetPolicyDigest != rec.Digests.HeadPolicyDigest {
 		digest := sha256.Sum256([]byte("waypost-v1-base:" + rec.Digests.TargetPolicyDigest + "\x00head:" + rec.Digests.HeadPolicyDigest))
 		rec.Digests.EffectivePolicyDigest = fmt.Sprintf("%x", digest)
 	}
@@ -380,6 +385,17 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 			plan.Full = obligations.Full
 			plan.TrustHits = merged(plan.TrustHits, obligations.TrustHits)
 			plan.Impact.TriggeredPins = merged(plan.Impact.TriggeredPins, obligations.Impact.TriggeredPins)
+		} else if governanceFloor || guardFloor {
+			trust := changeplan.GovernanceTrustPaths(target.Config(), snap.AffectedPaths)
+			for _, rel := range snap.AffectedPaths {
+				if changeplan.GuardTrustPath(target.Config(), rel) {
+					trust = append(trust, rel)
+				}
+			}
+			if len(trust) > 0 {
+				plan = changeplan.Create(side(prior), side(head), snap.Changes, true, complete, false)
+				plan.TrustHits = merged(plan.TrustHits, trust)
+			}
 		}
 		return plan
 	}
@@ -419,6 +435,28 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 		if mode == "ci" && !scanned {
 			fail(errors.New("CI boundary inventory could not be scanned completely"))
 		}
+	}
+
+	if head != nil && head.Config() != nil && (head.Config().AgentsPolicy != nil || governanceFloor) {
+		var floor *project.Snapshot
+		if governanceFloor {
+			floor = target
+		}
+		check, governanceFailures := checkGovernance(floor, head, prior, mode == "ci", time.Now().UTC())
+		rec.addCheck(check)
+		rec.Policy.PreflightFailures = append(rec.Policy.PreflightFailures, governanceFailures...)
+		rec.Policy.TamperingFindings = append(rec.Policy.TamperingFindings, governanceFailures...)
+	}
+
+	if guardPolicy(head) != nil || guardFloor {
+		var floor *project.Snapshot
+		if guardFloor {
+			floor = target
+		}
+		check, failures := checkGuard(floor, head, prior, snap.Changes)
+		rec.addCheck(check)
+		rec.Policy.PreflightFailures = append(rec.Policy.PreflightFailures, failures...)
+		rec.Policy.TamperingFindings = append(rec.Policy.TamperingFindings, failures...)
 	}
 
 	// A provider is opt-in. CI also requires the same tool and command on the target.
@@ -489,10 +527,24 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 		rec.Summary.Outcome = StatusFail
 		return rec, nil
 	}
+	if mode == "local" && !opts.Offline && ctx.Err() == nil && slices.ContainsFunc(plan.Checks, func(check changeplan.Check) bool {
+		return check.Selected && check.Check.RequiresBin == uiprovision.Binary
+	}) {
+		if _, err := exec.LookPath(uiprovision.Binary); err != nil {
+			result, err := uiprovision.Ensure(uiprovision.Options{Mode: mode, Context: ctx})
+			if err == nil {
+				var cleanup func()
+				input.uiPath, cleanup, err = uiprovision.WithPath(result.Path)
+				defer cleanup()
+			}
+			input.uiError = err
+		}
+	}
 	safe := mode == "local" && !plan.Full && input.file != "" && safeChanges(plan, headView, head.Map)
 	production := slices.ContainsFunc(plan.Changes, func(ch changeplan.Ownership) bool {
 		return project.ProductionFile(ch.Path)
 	})
+	reportBudget := 32 << 10
 	for _, result := range schedule(plan.Checks, jobs, func(check changeplan.Check) CheckResult {
 		if safe && check.Selected && check.Check.LocalCommand != "" &&
 			(!production || explicitTestCommand(check.Check.LocalCommand, check.Check.Workdir, headView)) {
@@ -509,6 +561,7 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 		}
 		return executeCheckContext(ctx, repoDir, check, "full", input)
 	}) {
+		fitReport(&result, &reportBudget)
 		rec.addCheck(result)
 	}
 	if rec.Summary.Passed+rec.Summary.Failed+rec.Summary.Warned == 0 {
@@ -677,10 +730,17 @@ func executeCheckContext(parent context.Context, repoDir string, sc changeplan.C
 		return cr
 	}
 
-	if chk.RequiresBin != "" {
+	uiPath := ""
+	if chk.RequiresBin == uiprovision.Binary {
+		uiPath = input.uiPath
+	}
+	if chk.RequiresBin != "" && uiPath == "" {
 		if _, err := exec.LookPath(chk.RequiresBin); err != nil {
 			cr.ExitCode = 127
 			cr.Reason = fmt.Sprintf("required executable %q not found in PATH", chk.RequiresBin)
+			if chk.RequiresBin == uiprovision.Binary && input.uiError != nil {
+				cr.Reason += ": " + input.uiError.Error()
+			}
 			if req {
 				cr.Status = StatusFail
 			} else {
@@ -703,7 +763,31 @@ func executeCheckContext(parent context.Context, repoDir string, sc changeplan.C
 		workDir = filepath.Join(repoDir, chk.Workdir)
 	}
 	cmd.Dir = workDir
-	cmd.Env = input.env()
+	cmd.Env = slices.DeleteFunc(input.env(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(key, "WAYPOST_REPORT_PATH")
+	})
+	if uiPath != "" {
+		cmd.Env = uiprovision.PrependPath(cmd.Env, uiPath)
+	}
+	var reportRoot *os.Root
+	var reportName string
+	if chk.Report != "" {
+		reportDir, err := os.MkdirTemp("", "waypost-report-")
+		if err == nil {
+			defer os.RemoveAll(reportDir)
+			reportRoot, err = os.OpenRoot(reportDir)
+		}
+		if err != nil {
+			cr.ReportError = "cannot create a private report directory"
+			cr.Status = requiredStatus(req)
+			cr.Reason = cr.ReportError
+			return cr
+		}
+		defer reportRoot.Close()
+		reportName = filepath.Base(chk.Report)
+		cmd.Env = append(cmd.Env, "WAYPOST_REPORT_PATH="+filepath.Join(reportDir, reportName))
+	}
 
 	buf := newCappedBuffer(maxCapturedOutputBytes)
 	cmd.Stdout = buf
@@ -713,6 +797,9 @@ func executeCheckContext(parent context.Context, repoDir string, sc changeplan.C
 	err := shellcmd.Run(cmd)
 	cr.DurationMS = time.Since(start).Milliseconds()
 	cr.OutputExcerpt = RedactAndTrim(buf.String(), maxExcerptBytes)
+	if reportRoot != nil {
+		cr.Report, cr.ReportError = readCheckReport(reportRoot, reportName)
+	}
 
 	if ctx.Err() == nil && (err == nil || errors.Is(err, exec.ErrWaitDelay)) {
 		if errors.Is(err, exec.ErrWaitDelay) {
@@ -720,6 +807,17 @@ func executeCheckContext(parent context.Context, repoDir string, sc changeplan.C
 		}
 		cr.Status = StatusPass
 		cr.ExitCode = 0
+		switch {
+		case cr.ReportError != "":
+			cr.Status = requiredStatus(req)
+			cr.Reason = cr.ReportError
+		case cr.Report != nil && cr.Report.Counts.Error > 0:
+			cr.Status = requiredStatus(req)
+			cr.Reason = fmt.Sprintf("report contains %d error finding(s)", cr.Report.Counts.Error)
+		case cr.Report != nil && cr.Report.Counts.Warning > 0:
+			cr.Status = StatusWarn
+			cr.Reason = fmt.Sprintf("report contains %d warning finding(s)", cr.Report.Counts.Warning)
+		}
 		return cr
 	}
 
@@ -736,11 +834,7 @@ func executeCheckContext(parent context.Context, repoDir string, sc changeplan.C
 		cr.Reason = err.Error()
 	}
 
-	if req {
-		cr.Status = StatusFail
-	} else {
-		cr.Status = StatusWarn
-	}
+	cr.Status = requiredStatus(req)
 	return cr
 }
 

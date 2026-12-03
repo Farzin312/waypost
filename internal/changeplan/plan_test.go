@@ -44,3 +44,12 @@ func TestPlanSeparatesAttributionFromBothPoliciesObligations(t *testing.T) {
 		t.Fatalf("target trust path did not escalate: %+v", plan)
 	}
 }
+
+func TestStructuredReportChangesTheExecutionObligation(t *testing.T) {
+	old := config.Check{ID: "static", Command: "echo ok"}
+	next := old
+	next.Report = "findings.json"
+	if sameExecution(old, next) || !sameExecution(next, next) {
+		t.Fatal("changing the report path must retain both CI obligations")
+	}
+}

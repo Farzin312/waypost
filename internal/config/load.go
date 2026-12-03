@@ -219,12 +219,34 @@ func Load(repoDir string, opts LoadOptions) (*ResolvedConfig, error) {
 		effective.Policy.MaxContextItems = 50
 	}
 
+	effective.AgentsPolicy = effective.AgentsPolicy.withDefaults()
+	if effective.GuardPolicy != nil {
+		p := effective.GuardPolicy.Defaults()
+		effective.GuardPolicy = &p
+	}
+	for i := range effective.Agents {
+		if effective.Agents[i].Trigger == "" {
+			effective.Agents[i].Trigger = "on-demand"
+		}
+	}
 	if err := validateEffective(&effective); err != nil {
 		return nil, err
 	}
 
 	if b := effective.Boundaries; b != nil && (b.Baseline != "" || b.EffectiveMode() == "ratchet") && opts.RepoFileReader == nil {
 		if err := ValidateBaselinePath(absRepo, b.BaselinePath()); err != nil {
+			return nil, err
+		}
+	}
+
+	if p := effective.AgentsPolicy; p != nil && p.Baseline != "" && opts.RepoFileReader == nil {
+		if err := ValidateAgentsBaselineFile(absRepo, p.Baseline); err != nil {
+			return nil, err
+		}
+	}
+
+	if p := effective.GuardPolicy.Defaults(); p.Baseline != "" && opts.RepoFileReader == nil {
+		if err := ValidateGuardBaselineFile(absRepo, p.Baseline); err != nil {
 			return nil, err
 		}
 	}
@@ -395,6 +417,9 @@ func resolveParent(ref, absRepo, baseDir, baseRelDir, mode string, fromRemote bo
 var safeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 func validateSingle(cfg *Config, label string) error {
+	if err := cfg.GuardPolicy.validate(); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
 	if cfg.SchemaVersion != "" && cfg.SchemaVersion != version.SchemaVersion {
 		return fmt.Errorf("%s: unsupported schema_version %q (supported: %q)", label, cfg.SchemaVersion, version.SchemaVersion)
 	}
@@ -491,6 +516,9 @@ func validateSingle(cfg *Config, label string) error {
 		}
 	}
 	if err := checkDuplicateIDs(label, "skill", len(cfg.Skills), func(i int) string { return cfg.Skills[i].ID }); err != nil {
+		return err
+	}
+	if err := validateAgentMetadata(cfg, label); err != nil {
 		return err
 	}
 	for _, s := range cfg.Skills {
@@ -617,6 +645,9 @@ func ValidateBaselinePath(repo, rel string) error {
 }
 
 func validateEffective(cfg *Config) error {
+	if err := cfg.GuardPolicy.validate(); err != nil {
+		return err
+	}
 	for _, c := range cfg.Components {
 		for _, dep := range c.DependsOn {
 			if dep == c.ID {
@@ -626,6 +657,9 @@ func validateEffective(cfg *Config) error {
 	}
 	checkIDs := make(map[string]bool, len(cfg.Checks))
 	for _, c := range cfg.Checks {
+		if c.ID == GuardCheckID && cfg.GuardPolicy != nil {
+			return fmt.Errorf("check ID %q is reserved by guard_policy", c.ID)
+		}
 		checkIDs[c.ID] = true
 	}
 	for _, rule := range cfg.Rules {
@@ -698,6 +732,9 @@ func mergeConfigs(parent, child Config) Config {
 	out.Policy.TrustPaths = mergeUniqueStrings(parent.Policy.TrustPaths, child.Policy.TrustPaths)
 
 	out.Boundaries = mergeBoundaries(parent.Boundaries, child.Boundaries)
+	out.AgentsPolicy = mergeAgentsPolicy(parent.AgentsPolicy, child.AgentsPolicy)
+	out.GuardPolicy = mergeGuardPolicy(parent.GuardPolicy, child.GuardPolicy)
+	out.Agents = mergeByID(parent.Agents, child.Agents, func(a RepoAgent) string { return a.ID })
 
 	out.Rules = mergeByID(parent.Rules, child.Rules, func(r Rule) string { return r.ID })
 	out.Components = mergeByID(parent.Components, child.Components, func(c ComponentConfig) string { return c.ID })
