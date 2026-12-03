@@ -40,7 +40,9 @@ function captionSvg(text: string, width: number, height: number, size = 18): Buf
 export function labelFromFile(file: string): string {
   const base = path.basename(file).replace(/\.png$/i, "");
   const m = /^(.*)@(\d+x\d+)$/.exec(base);
-  return m ? `${m[1]}  ·  ${m[2]!.replace("x", "×")}` : base;
+  // probe captures carry a collision-proof route hash (`foo-bar-1a2b3c4d[-dark]`); it is noise in a label.
+  const name = m ? m[1]!.replace(/-[0-9a-f]{8}(?=$|-(?:light|dark|no-preference)$)/, "") : base;
+  return m ? `${name}  ·  ${m[2]!.replace("x", "×")}` : base;
 }
 
 export async function resolveInputs(inputs: string, cwd = process.cwd()): Promise<string[]> {

@@ -28,12 +28,29 @@ export interface ColorHit {
   /** Normalised literal, e.g. `#fff`, `rgb(0 0 0)`, `oklch(...)`, `red`. */
   value: string;
   kind: "hex" | "function" | "named";
+  /** True when the literal sits inside a function (`color-mix()`, `var()` fallback, gradient, `calc()`…). */
+  nested: boolean;
+}
+
+/** Functions whose arguments are colors by grammar: any named color word inside them IS a color. */
+const COLOR_CONTEXT_FUNCTIONS = /^(?:color-mix|light-dark|(?:repeating-)?(?:linear|radial|conic)-gradient|-webkit-(?:linear|radial)-gradient|drop-shadow)$/i;
+
+interface WalkCtx {
+  named: boolean;
+  nested: boolean;
+}
+
+function significant(nodes: valueParser.Node[]): valueParser.Node[] {
+  return nodes.filter((n) => n.type !== "space" && n.type !== "comment" && !(n.type === "div" && n.value === ","));
 }
 
 /**
- * Find raw color literals in a CSS value using postcss-value-parser.
- * `var(--x)` fallbacks are inspected too (a raw fallback is still a raw color).
- * Named colors are only considered when `allowNamed` is true (i.e. the property is color-bearing).
+ * Find raw color literals in a CSS value by classifying the postcss-value-parser AST.
+ * - hex / color functions (`rgb()`, `oklch()`, `color()`…) are always raw unless their channels are tokens
+ *   (`rgba(var(--rgb), .5)`, `color(display-p3 var(--p3) / .5)`, relative `oklch(from var(--x) l c h)`);
+ * - named colors count where the grammar makes them colors: color-bearing properties (`allowNamed`),
+ *   and ANY position inside `color-mix()`, gradients, `light-dark()` or a relative-color origin;
+ * - `var(--x, <fallback>)` fallbacks are inspected (a raw fallback is still a raw color).
  */
 export function findRawColors(value: string, allowNamed: boolean): ColorHit[] {
   const hits: ColorHit[] = [];
@@ -43,27 +60,73 @@ export function findRawColors(value: string, allowNamed: boolean): ColorHit[] {
   } catch {
     return hits;
   }
-  parsed.walk((node) => {
-    if (node.type === "function") {
-      const name = node.value.toLowerCase();
-      if (COLOR_FUNCTIONS.has(name)) {
-        // `color(...)` with only var() args, or rgb(var(--x)) channel tokens, are token-driven: allow.
-        const inner = valueParser.stringify(node.nodes);
-        if (/^\s*var\(--[^)]+\)\s*(?:\/\s*[\d.]+%?\s*)?$/i.test(inner)) return false;
-        hits.push({ value: valueParser.stringify(node).replace(/\s+/g, " ").toLowerCase(), kind: "function" });
-        return false;
+  const visit = (nodes: valueParser.Node[], ctx: WalkCtx): void => {
+    for (const node of nodes) {
+      if (node.type === "word") {
+        const w = node.value;
+        if (HEX_RE.test(w)) hits.push({ value: w.toLowerCase(), kind: "hex", nested: ctx.nested });
+        else if (ctx.named && NAMED_COLORS.has(w.toLowerCase())) hits.push({ value: w.toLowerCase(), kind: "named", nested: ctx.nested });
+        continue;
       }
-      if (name === "url") return false;
-      return undefined;
+      if (node.type !== "function") continue;
+      const name = node.value.toLowerCase();
+      if (name === "url" || name === "") {
+        if (name === "") visit(node.nodes, ctx); // plain parentheses
+        continue;
+      }
+      if (COLOR_FUNCTIONS.has(name)) {
+        const args = significant(node.nodes);
+        // Relative color syntax: only the origin color can be raw; channel keywords (l c h, r g b) are not literals.
+        if (args[0]?.type === "word" && args[0].value.toLowerCase() === "from") {
+          if (args[1]) visit([args[1]], { named: true, nested: true });
+          continue;
+        }
+        if (isTokenDrivenChannels(name, args)) continue;
+        hits.push({ value: valueParser.stringify(node).replace(/\s+/g, " ").toLowerCase(), kind: "function", nested: ctx.nested });
+        continue;
+      }
+      if (name === "var" || name === "env") {
+        // Only the fallback (after the first comma) can carry a literal.
+        const comma = node.nodes.findIndex((n) => n.type === "div" && n.value === ",");
+        if (comma !== -1) visit(node.nodes.slice(comma + 1), { named: ctx.named, nested: true });
+        continue;
+      }
+      // `color-mix(in oklch, var(--a) 40%, red)`: `oklch` here is a color-space keyword (a word, never a hit),
+      // and every named word is a color by grammar.
+      if (COLOR_CONTEXT_FUNCTIONS.test(name)) {
+        visit(node.nodes, { named: true, nested: true });
+        continue;
+      }
+      visit(node.nodes, { named: ctx.named, nested: true });
     }
-    if (node.type === "word") {
-      const w = node.value;
-      if (HEX_RE.test(w)) hits.push({ value: w.toLowerCase(), kind: "hex" });
-      else if (allowNamed && NAMED_COLORS.has(w.toLowerCase())) hits.push({ value: w.toLowerCase(), kind: "named" });
-    }
-    return undefined;
-  });
+  };
+  visit(parsed.nodes, { named: allowNamed, nested: false });
   return hits;
+}
+
+const NUMERIC_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|deg|rad|grad|turn)?$/i;
+/** Predefined / custom color spaces accepted as the first argument of `color()`. */
+const COLOR_SPACE_RE = /^(?:srgb|srgb-linear|display-p3|display-p3-linear|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65|--[\w-]+)$/i;
+
+/**
+ * A color function whose channels come from custom properties: at least one `var()`/`env()`
+ * argument and at most one numeric literal (the alpha), e.g. `rgba(var(--rgb), 0.5)` or
+ * `color(display-p3 var(--p3) / .5)` (the leading color-space ident of `color()` is not a channel).
+ */
+function isTokenDrivenChannels(fn: string, args: valueParser.Node[]): boolean {
+  let rest = args;
+  if (fn === "color" && rest[0]?.type === "word" && COLOR_SPACE_RE.test(rest[0].value)) rest = rest.slice(1);
+  let vars = 0;
+  let numbers = 0;
+  for (const a of rest) {
+    if (a.type === "function" && /^(var|env)$/i.test(a.value)) vars++;
+    else if (a.type === "div" && a.value === "/") continue;
+    else if (a.type === "word" && NUMERIC_RE.test(a.value)) numbers++;
+    else if (a.type === "word" && a.value.toLowerCase() === "none") continue;
+    else if (a.type === "function" && /^(calc|min|max|clamp)$/i.test(a.value)) numbers++;
+    else return false;
+  }
+  return vars > 0 && numbers <= 1;
 }
 
 export function findGradients(value: string): string[] {
@@ -90,8 +153,22 @@ export function isColorProperty(prop: string): boolean {
   );
 }
 
+/** Decode a Tailwind arbitrary value (`_` is a space, `\\_` a literal underscore). */
+export function decodeArbitrary(v: string): string {
+  return v.replace(/\\_/g, "\u0000").replace(/_/g, " ").replace(/\u0000/g, "_");
+}
+
+/**
+ * Raw color literals inside a Tailwind arbitrary value (`[#f00]`, `[color:var(--x)]`,
+ * `[color-mix(in_srgb,#f00_50%,var(--x))]`). Token-backed values (`var(--brand)`) yield nothing.
+ */
+export function arbitraryColorHits(v: string, prop?: string): ColorHit[] {
+  const value = decodeArbitrary(v.replace(/^color:/i, ""));
+  const single = !/\s/.test(value.trim());
+  return findRawColors(value, prop ? isColorProperty(prop) : single);
+}
+
 /** Classify a Tailwind arbitrary value (the text inside `[...]`). */
 export function isArbitraryColorValue(v: string): boolean {
-  const s = v.replace(/^color:/i, "");
-  return HEX_RE.test(s) || /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i.test(s);
+  return arbitraryColorHits(v).length > 0;
 }

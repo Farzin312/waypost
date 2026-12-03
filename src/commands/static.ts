@@ -4,11 +4,13 @@ import {
   BaselineError,
   liveEntries,
   readBaseline,
+  unparsedPaths,
   updatedEntries,
   writeBaseline,
   type BaselineEntry,
 } from "../core/baseline.js";
-import { ContractError, DEFAULT_CONTRACT_PATH, loadContract, type Contract } from "../core/contract.js";
+import { ContractError, DEFAULT_CONTRACT_PATH, loadContract, todayUtc, type Contract } from "../core/contract.js";
+import { contractDrift } from "../core/drift.js";
 import { buildScope } from "../core/files.js";
 import { applyRuleOverrides, emit } from "../core/report.js";
 import type { Finding } from "../core/types.js";
@@ -27,17 +29,87 @@ export interface StaticOptions {
   allowFloorOverride?: boolean;
   report?: string;
   format?: string;
+  /** Escalate the gentle sync advisories (`ui_unregistered_routes`, `ui_baseline_shrink`) from info to warning. */
+  strictSync?: boolean;
 }
 
-/** Collect raw (pre-baseline) findings for a contract. Exported for programmatic use. */
-export async function collectStaticFindings(root: string, contract: Contract): Promise<Finding[]> {
+/**
+ * Non-blocking growth advisories surfaced in every `static` report so Waypost receipts show
+ * UI drift to agents: unregistered routes, expired crutches, and a shrinkable baseline.
+ * Never `error` by default — valid changes must not fail because the contract lags behind.
+ */
+export function syncAdvisories(
+  root: string,
+  contract: Contract,
+  contractPath: string,
+  opts: { strictSync?: boolean; candidate?: BaselineEntry[]; live?: BaselineEntry[]; preserve?: ReadonlySet<string> },
+): Finding[] {
+  const gentle = opts.strictSync ? "warning" : "info";
+  const out: Finding[] = [];
+  let drift;
+  try {
+    drift = contractDrift(root, contract, todayUtc());
+  } catch (err) {
+    return [{ code: "ui_sync_failed", severity: "info", message: `Could not compute contract drift: ${(err as Error).message}`, path: contractPath }];
+  }
+  const unregistered = drift.items.filter((i) => i.kind === "unregistered_route");
+  if (unregistered.length) {
+    const list = unregistered.map((i) => i.target!);
+    out.push({
+      code: "ui_unregistered_routes",
+      severity: gentle,
+      message: `${list.length} page route(s) are not registered in routes[] (never probed): ${list.slice(0, 8).join(", ")}${list.length > 8 ? `, +${list.length - 8} more` : ""}. Run \`waypost-ui sync --apply\` to register them.`,
+      path: contractPath,
+    });
+  }
+  for (const c of drift.items.filter((i) => i.kind === "expired_ui_crutch")) {
+    out.push({ code: "ui_crutch_expired", severity: "warning", message: c.message, path: contractPath });
+  }
+  if (opts.candidate && opts.live) {
+    const next = updatedEntries(opts.candidate, opts.live, false, opts.preserve);
+    const sum = (xs: BaselineEntry[]) => xs.reduce((n, e) => n + e.count, 0);
+    const before = sum(opts.candidate);
+    const after = sum(next);
+    if (opts.candidate.length && after === 0) {
+      out.push({
+        code: "ui_baseline_shrink",
+        severity: gentle,
+        message: `All ${before} baselined finding(s) are fixed — the baseline can graduate. Run \`waypost-ui sync --apply\` to remove ${contract.baseline}.`,
+        path: contract.baseline,
+      });
+    } else if (after < before) {
+      out.push({
+        code: "ui_baseline_shrink",
+        severity: gentle,
+        message: `Baseline allows ${before} finding(s) but only ${after} remain (${before - after} fixed). Run \`waypost-ui sync --apply\` (or \`static --update-baseline\`) to lock in the improvement.`,
+        path: contract.baseline,
+      });
+    }
+  }
+  return applyRuleOverrides(out, contract.rules);
+}
+
+export interface StaticScan {
+  /** Pre-baseline findings with contract `rules` overrides applied. */
+  findings: Finding[];
+  /** Files that failed to read/parse (judged BEFORE rule overrides, so `css_parse_error: off` cannot hide them). */
+  unparsed: Set<string>;
+}
+
+/** Run every static check once. */
+export async function collectStaticScan(root: string, contract: Contract): Promise<StaticScan> {
   const scope = buildScope(root, contract);
   const findings: Finding[] = [];
   findings.push(...(await checkCss(root, scope, contract)));
   findings.push(...checkScripts(root, scope, contract));
   findings.push(...checkDesignMd(root, contract.design_md));
   findings.push(...(await checkDtcg(root, contract)));
-  return applyRuleOverrides(findings, contract.rules);
+  return { findings: applyRuleOverrides(findings, contract.rules), unparsed: unparsedPaths(findings) };
+}
+
+/** Collect raw (pre-baseline) findings for a contract. Exported for programmatic use. */
+export async function collectStaticFindings(root: string, contract: Contract): Promise<Finding[]> {
+  return (await collectStaticScan(root, contract)).findings;
 }
 
 export async function runStatic(opts: StaticOptions): Promise<number> {
@@ -55,7 +127,8 @@ export async function runStatic(opts: StaticOptions): Promise<number> {
     return 2;
   }
 
-  const raw = await collectStaticFindings(root, contract);
+  const scan = await collectStaticScan(root, contract);
+  const raw = scan.findings;
   const findings: Finding[] = [];
   const log = (msg: string) => process.stderr.write(msg + "\n");
 
@@ -69,7 +142,7 @@ export async function runStatic(opts: StaticOptions): Promise<number> {
 
   if (opts.updateBaseline) {
     const live = [...liveEntries(raw).values()].map((g) => g.entry);
-    const next = updatedEntries(candidate, live, Boolean(opts.acceptNew));
+    const next = updatedEntries(candidate, live, Boolean(opts.acceptNew), scan.unparsed);
     writeBaseline(root, contract.baseline, next);
     log(
       `${candidate ? (opts.acceptNew ? "rewrote" : "shrank") : "wrote"} baseline ${contract.baseline} (${next.length} entr${next.length === 1 ? "y" : "ies"})`,
@@ -78,7 +151,8 @@ export async function runStatic(opts: StaticOptions): Promise<number> {
   }
 
   let allowance = candidate;
-  const baseRef = opts.baseRef || process.env.WAYPOST_BASE_REF;
+  // Waypost CI exports the merge-base commit as WAYPOST_BASE_SHA; WAYPOST_BASE_REF is the legacy/manual spelling.
+  const baseRef = opts.baseRef || process.env.WAYPOST_BASE_SHA || process.env.WAYPOST_BASE_REF;
   if (baseRef) {
     const floor = checkPolicyFloor({
       root,
@@ -102,15 +176,15 @@ export async function runStatic(opts: StaticOptions): Promise<number> {
       path: contract.baseline,
     });
   }
-  if (ratchet.shrinkable.length && !opts.updateBaseline) {
-    const total = ratchet.shrinkable.length;
-    findings.push({
-      code: "baseline_shrinkable",
-      severity: "warning",
-      message: `${total} baseline entr${total === 1 ? "y has" : "ies have"} fewer live findings than allowed. Run \`waypost-ui static --update-baseline\` to lock in the improvement.`,
-      path: contract.baseline,
-    });
-  }
+  findings.push(
+    ...syncAdvisories(root, contract, contractPath, {
+      strictSync: opts.strictSync,
+      // After --update-baseline the file already reflects live counts.
+      candidate: opts.updateBaseline ? undefined : candidate,
+      live: ratchet.live,
+      preserve: scan.unparsed,
+    }),
+  );
   const code = emit(findings, out);
   return code;
 }

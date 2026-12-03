@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Node, Project, ScriptKind, SyntaxKind, type SourceFile } from "ts-morph";
+import { Node, Project, ScriptKind, type SourceFile } from "ts-morph";
 import { fingerprint } from "../core/baseline.js";
-import { findRawColors, isArbitraryColorValue, isColorProperty } from "../core/colors.js";
+import { arbitraryColorHits, findRawColors, isColorProperty } from "../core/colors.js";
 import type { Contract } from "../core/contract.js";
-import { parseSuppressions, type Scope, type Suppressions } from "../core/files.js";
+import { looksGenerated, parseSuppressions, type Scope, type Suppressions } from "../core/files.js";
+import { fileRoute } from "../core/routes.js";
+import { frameworkForFile } from "../core/workspace.js";
 import type { Finding } from "../core/types.js";
 
 const COLOR_UTILS = new Set([
@@ -18,7 +20,10 @@ const SPACING_UTILS = new Set([
 ]);
 const LENGTH_RE = /^-?(?:\d+|\d*\.\d+)(?:px|rem|em|vh|vw|svh|dvh|%|ch|pt)?$/;
 const TW_RE = /(?<![\w\-[])(-?)([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-\[([^\]\s]+)\]/g;
-const TW_PROP_RE = /(?<![\w-])\[(color|background|background-color|border-color|fill|stroke|outline-color):([^\]\s]+)\]/g;
+const TW_PROP_RE = /(?<![\w-])\[(--[\w-]+|[a-z][a-z-]*):([^\]\s]+)\]/g;
+/** Class-name helpers whose (string) arguments are Tailwind class lists. */
+const CLASS_HELPERS = new Set(["clsx", "cn", "cva", "cx", "twMerge", "twJoin", "classNames", "classnames", "tv"]);
+const CLASS_ATTRS = new Set(["className", "class", "tw"]);
 const CONTENT_LANDMARKS = new Set(["article", "section", "aside", "dialog", "form", "figure"]);
 
 /** Tiny route-glob matcher for shell `routes` (supports `*` and `**`). */
@@ -33,26 +38,8 @@ export function routeMatches(pattern: string, route: string): boolean {
 
 /** Map a page source file to its URL route (Next app/pages router, Expo Router); undefined if not a page. */
 export function pageRoute(rel: string, framework: string): string | undefined {
-  const app = /(?:^|\/)app\/((?:.+\/)?)page\.[cm]?[jt]sx?$/.exec(rel);
-  if (app && framework !== "expo") return normalizeRoute(app[1] ?? "");
-  const pages = /(?:^|\/)pages\/(.+)\.[cm]?[jt]sx?$/.exec(rel);
-  if (pages && framework !== "expo") {
-    const p = pages[1] ?? "";
-    if (p.startsWith("api/") || /^_(app|document|error)$/.test(p)) return undefined;
-    return normalizeRoute(p.replace(/(^|\/)index$/, ""));
-  }
-  const expo = /(?:^|\/)app\/(.+)\.[cm]?[jt]sx?$/.exec(rel);
-  if (expo && framework === "expo") {
-    const p = expo[1] ?? "";
-    if (/(^|\/)(_layout|\+[a-z-]+)$/.test(p)) return undefined;
-    return normalizeRoute(p.replace(/(^|\/)index$/, ""));
-  }
-  return undefined;
-}
-
-function normalizeRoute(p: string): string {
-  const segs = p.split("/").filter((s) => s && !/^\(.*\)$/.test(s) && !s.startsWith("@"));
-  return "/" + segs.join("/");
+  if (framework === "expo") return fileRoute(rel, "expo-router");
+  return fileRoute(rel, "next-app") ?? fileRoute(rel, "next-pages");
 }
 
 function literalText(node: Node): string | undefined {
@@ -107,6 +94,8 @@ interface Ctx {
   sup: Suppressions;
   artComponents: Set<string>;
   findings: Finding[];
+  /** Dedupe keys for literals reachable through several paths (shared consts, nested helpers). */
+  reported: Set<string>;
 }
 
 function push(ctx: Ctx, node: Node, f: Omit<Finding, "path" | "line">, pos?: number): void {
@@ -116,22 +105,84 @@ function push(ctx: Ctx, node: Node, f: Omit<Finding, "path" | "line">, pos?: num
   ctx.findings.push({ ...f, path: ctx.rel, line });
 }
 
-function checkStyleObject(ctx: Ctx, obj: Node, code: "tsx_inline_style_color" | "rn_stylesheet_color", trail: string[]): void {
+function unwrapExpr(node: Node | undefined): Node | undefined {
+  let n = node;
+  for (let i = 0; n && i < 8; i++) {
+    if (Node.isParenthesizedExpression(n) || Node.isAsExpression(n) || Node.isSatisfiesExpression(n) || Node.isTypeAssertion(n) || Node.isNonNullExpression(n))
+      n = n.getExpression();
+    else break;
+  }
+  return n;
+}
+
+/**
+ * Conservative lexical lookup of a `const NAME = <init>` visible from `id` (enclosing blocks, then the file).
+ * Only `const` bindings are followed (never `let`/`var`/params, which may be reassigned).
+ */
+function resolveConst(id: Node): Node | undefined {
+  if (!Node.isIdentifier(id)) return undefined;
+  const name = id.getText();
+  for (let n: Node | undefined = id.getParent(); n; n = n.getParent()) {
+    if (!Node.isBlock(n) && !Node.isSourceFile(n) && !Node.isModuleBlock(n)) continue;
+    for (const st of n.getStatements()) {
+      if (!Node.isVariableStatement(st) || st.getDeclarationKind() !== "const") continue;
+      for (const d of st.getDeclarations()) {
+        if (Node.isIdentifier(d.getNameNode()) && d.getName() === name) return unwrapExpr(d.getInitializer());
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Resolve an expression to a style object literal (directly, or via a local `const`). */
+function resolveObject(expr: Node | undefined, seen: Set<Node>): Node | undefined {
+  const e = unwrapExpr(expr);
+  if (!e) return undefined;
+  if (Node.isObjectLiteralExpression(e)) return e;
+  if (Node.isIdentifier(e)) {
+    const init = resolveConst(e);
+    if (init && !seen.has(init)) {
+      seen.add(init);
+      return Node.isObjectLiteralExpression(init) ? init : undefined;
+    }
+  }
+  return undefined;
+}
+
+function checkStyleObject(
+  ctx: Ctx,
+  obj: Node,
+  code: "tsx_inline_style_color" | "rn_stylesheet_color",
+  trail: string[],
+  seen: Set<Node> = new Set([obj]),
+): void {
   if (!Node.isObjectLiteralExpression(obj)) return;
   for (const prop of obj.getProperties()) {
-    if (!Node.isPropertyAssignment(prop)) continue;
-    const key = prop.getName().replace(/^['"`]|['"`]$/g, "");
-    const init = prop.getInitializer();
-    if (!init) continue;
-    if (Node.isObjectLiteralExpression(init)) {
-      checkStyleObject(ctx, init, code, [...trail, key]);
+    // `{ ...base }`: spread a local const style object.
+    if (Node.isSpreadAssignment(prop)) {
+      const target = resolveObject(prop.getExpression(), seen);
+      if (target) checkStyleObject(ctx, target, code, trail, seen);
       continue;
     }
-    const literals = [init, ...init.getDescendants()].filter((n) => literalText(n) !== undefined);
+    if (!Node.isPropertyAssignment(prop)) continue;
+    const key = prop.getName().replace(/^['"`]|['"`]$/g, "");
+    const init = unwrapExpr(prop.getInitializer());
+    if (!init) continue;
+    const nested = resolveObject(init, seen);
+    if (nested) {
+      checkStyleObject(ctx, nested, code, [...trail, key], seen);
+      continue;
+    }
+    // `color: BRAND` where `const BRAND = "#f00"`.
+    const valueNode = Node.isIdentifier(init) ? (resolveConst(init) ?? init) : init;
+    const literals = [valueNode, ...valueNode.getDescendants()].filter((n) => literalText(n) !== undefined);
     for (const lit of literals) {
       const text = literalText(lit) ?? "";
       for (const hit of findRawColors(text, isColorProperty(key))) {
         const where = code === "rn_stylesheet_color" ? `StyleSheet.create ${[...trail, key].join(".")}` : `style={{ ${key} }}`;
+        const dedupe = `${code}\u0000${lit.getPos()}\u0000${hit.value}`;
+        if (ctx.reported.has(dedupe)) continue;
+        ctx.reported.add(dedupe);
         push(ctx, lit, {
           code,
           severity: "error",
@@ -144,12 +195,57 @@ function checkStyleObject(ctx: Ctx, obj: Node, code: "tsx_inline_style_color" | 
   }
 }
 
+/** Object literals inside a style expression: `{…}`, `[styles.a, {…}]`, `cond && {…}`, `a ? {…} : {…}`, local `const` objects. */
+function styleObjects(expr: Node, depth = 0, seen: Set<Node> = new Set()): Node[] {
+  if (depth > 6) return [];
+  const e = unwrapExpr(expr);
+  if (!e) return [];
+  if (Node.isObjectLiteralExpression(e)) return [e];
+  if (Node.isIdentifier(e)) {
+    const obj = resolveObject(e, seen);
+    return obj ? [obj] : [];
+  }
+  if (Node.isArrayLiteralExpression(e)) return e.getElements().flatMap((x) => styleObjects(Node.isSpreadElement(x) ? x.getExpression() : x, depth + 1, seen));
+  if (Node.isConditionalExpression(e)) return [...styleObjects(e.getWhenTrue(), depth + 1, seen), ...styleObjects(e.getWhenFalse(), depth + 1, seen)];
+  if (Node.isBinaryExpression(e)) return [...styleObjects(e.getLeft(), depth + 1, seen), ...styleObjects(e.getRight(), depth + 1, seen)];
+  return [];
+}
+
+/** Literal nodes that hold class lists: strings/templates under a className expression, resolving local consts. */
+function classLiterals(expr: Node | undefined, out: Node[], seen: Set<Node>, depth = 0): void {
+  if (!expr || depth > 4 || seen.has(expr)) return;
+  seen.add(expr);
+  for (const n of [expr, ...expr.getDescendants()]) {
+    if (literalText(n) !== undefined) out.push(n);
+    else if (Node.isIdentifier(n)) {
+      // Skip property names / callee names; follow value identifiers to local consts.
+      const parent = n.getParent();
+      if (parent && (Node.isPropertyAccessExpression(parent) && parent.getNameNode() === n)) continue;
+      if (parent && Node.isPropertyAssignment(parent) && parent.getNameNode() === n) continue;
+      if (parent && Node.isCallExpression(parent) && parent.getExpression() === n) continue;
+      const init = resolveConst(n);
+      if (init) classLiterals(init, out, seen, depth + 1);
+    }
+  }
+}
+
+function calleeName(call: Node): string | undefined {
+  if (!Node.isCallExpression(call)) return undefined;
+  const e = call.getExpression();
+  if (Node.isIdentifier(e)) return e.getText();
+  if (Node.isPropertyAccessExpression(e)) return e.getName();
+  return undefined;
+}
+
 function checkTailwind(ctx: Ctx, node: Node): void {
   const text = literalText(node);
   if (!text || !text.includes("[")) return;
   const base = node.getStart() + 1;
   for (const m of text.matchAll(TW_PROP_RE)) {
     const token = m[0];
+    const prop = m[1] ?? "";
+    // Token-backed arbitrary properties (`[color:var(--brand)]`) are fine; only raw literals are findings.
+    if (!isColorProperty(prop) || !arbitraryColorHits(m[2] ?? "", prop).length) continue;
     push(
       ctx,
       node,
@@ -168,8 +264,7 @@ function checkTailwind(ctx: Ctx, node: Node): void {
     const value = m[3] ?? "";
     const token = m[0];
     const pos = base + (m.index ?? 0);
-    if (/^var\(/.test(value) || /^--/.test(value)) continue;
-    if (COLOR_UTILS.has(util) && isArbitraryColorValue(value)) {
+    if (COLOR_UTILS.has(util) && arbitraryColorHits(value).length) {
       push(ctx, node, {
         code: "tw_arbitrary_color",
         severity: "error",
@@ -177,6 +272,8 @@ function checkTailwind(ctx: Ctx, node: Node): void {
         message: `Tailwind arbitrary color ${token}. Add the color to your token theme and use its utility instead.`,
         fingerprint: fingerprint("tw_arbitrary_color", ctx.rel, token),
       }, pos);
+    } else if (/^var\(/.test(value) || /^--/.test(value)) {
+      continue;
     } else if (util === "text" && (LENGTH_RE.test(value) || value.startsWith("length:") || value.startsWith("clamp("))) {
       push(ctx, node, {
         code: "tw_arbitrary_font_size",
@@ -251,38 +348,76 @@ export function checkScripts(root: string, scope: Scope, contract: Contract): Fi
   for (const rel of scope.scriptFiles) {
     if (scope.artFiles.has(rel)) continue;
     const isToken = scope.tokenFiles.has(rel);
-    const route = contract.shells.length && !shellFiles.has(rel) ? pageRoute(rel, contract.framework) : undefined;
+    const framework = frameworkForFile(root, rel, contract.framework);
+    // React Native has no HTML <header>/<nav> landmarks: shell chrome checks are web-only.
+    const route =
+      contract.shells.length && !shellFiles.has(rel) && framework !== "expo" ? pageRoute(rel, framework) : undefined;
     if (isToken && route === undefined) continue;
-    const text = fs.readFileSync(path.join(root, rel), "utf8");
+    let text: string;
+    try {
+      text = fs.readFileSync(path.join(root, rel), "utf8");
+    } catch (err) {
+      findings.push({ code: "tsx_parse_error", severity: "warning", message: `Could not read ${rel}: ${(err as Error).message}`, path: rel });
+      continue;
+    }
+    if (looksGenerated(text)) continue;
     const sup = parseSuppressions(text);
     if (sup.file) continue;
     const ext = path.extname(rel);
     const kind = /^\.(ts|mts|cts)$/.test(ext) ? ScriptKind.TS : ScriptKind.TSX;
-    const sf = project.createSourceFile(`/${rel}`, text, { overwrite: true, scriptKind: kind });
-    const ctx: Ctx = { rel, sf, sup, artComponents: scope.artComponents, findings };
-    sf.forEachDescendant((node) => {
-      if (!isToken) {
-        if (Node.isJsxAttribute(node) && node.getNameNode().getText() === "style") {
-          const init = node.getInitializer();
-          if (init && Node.isJsxExpression(init)) {
-            const expr = init.getExpression();
-            if (expr) checkStyleObject(ctx, expr, "tsx_inline_style_color", []);
+    let sf: SourceFile;
+    try {
+      sf = project.createSourceFile(`/${rel}`, text, { overwrite: true, scriptKind: kind });
+    } catch (err) {
+      findings.push({ code: "tsx_parse_error", severity: "warning", message: `Could not parse ${rel}: ${(err as Error).message.split("\n")[0]}`, path: rel });
+      continue;
+    }
+    const parseDiagnostics = (sf.compilerNode as unknown as { parseDiagnostics?: Array<{ start?: number; messageText: unknown }> }).parseDiagnostics ?? [];
+    if (parseDiagnostics.length) {
+      const d = parseDiagnostics[0]!;
+      const msg = typeof d.messageText === "string" ? d.messageText : String((d.messageText as { messageText?: string })?.messageText ?? "syntax error");
+      findings.push({
+        code: "tsx_parse_error",
+        severity: "warning",
+        message: `Syntax error in ${rel} (${parseDiagnostics.length} problem(s), e.g. "${msg}"); results for this file may be incomplete.`,
+        path: rel,
+        ...(d.start !== undefined ? { line: sf.getLineAndColumnAtPos(d.start).line } : {}),
+      });
+    }
+    const ctx: Ctx = { rel, sf, sup, artComponents: scope.artComponents, findings, reported: new Set() };
+    const twSeen = new Set<Node>();
+    const twLiterals: Node[] = [];
+    try {
+      sf.forEachDescendant((node) => {
+        if (!isToken) {
+          if (Node.isJsxAttribute(node) && node.getNameNode().getText() === "style") {
+            const init = node.getInitializer();
+            if (init && Node.isJsxExpression(init)) {
+              const expr = init.getExpression();
+              if (expr) for (const obj of styleObjects(expr)) checkStyleObject(ctx, obj, "tsx_inline_style_color", []);
+            }
+          } else if (Node.isCallExpression(node) && /(^|\.)StyleSheet\.create$/.test(node.getExpression().getText())) {
+            const arg = resolveObject(node.getArguments()[0], new Set());
+            if (arg) checkStyleObject(ctx, arg, "rn_stylesheet_color", []);
           }
-        } else if (Node.isCallExpression(node) && /(^|\.)StyleSheet\.create$/.test(node.getExpression().getText())) {
-          const arg = node.getArguments()[0];
-          if (arg) checkStyleObject(ctx, arg, "rn_stylesheet_color", []);
-        } else if (
-          node.getKind() === SyntaxKind.StringLiteral ||
-          node.getKind() === SyntaxKind.NoSubstitutionTemplateLiteral ||
-          Node.isTemplateHead(node) ||
-          Node.isTemplateMiddle(node) ||
-          Node.isTemplateTail(node)
-        ) {
-          checkTailwind(ctx, node);
+          // Tailwind: only class lists — JSX className/class attributes and class-name helpers. Prose strings never count.
+          if (Node.isJsxAttribute(node) && CLASS_ATTRS.has(node.getNameNode().getText())) {
+            classLiterals(node.getInitializer(), twLiterals, twSeen);
+          } else if (Node.isCallExpression(node) && CLASS_HELPERS.has(calleeName(node) ?? "")) {
+            for (const a of node.getArguments()) classLiterals(a, twLiterals, twSeen);
+          }
         }
+        if (route !== undefined) checkShellChrome(ctx, node, contract, route);
+      });
+      const twDone = new Set<Node>();
+      for (const lit of twLiterals) {
+        if (twDone.has(lit)) continue;
+        twDone.add(lit);
+        checkTailwind(ctx, lit);
       }
-      if (route !== undefined) checkShellChrome(ctx, node, contract, route);
-    });
+    } catch (err) {
+      findings.push({ code: "tsx_parse_error", severity: "warning", message: `Could not analyse ${rel}: ${(err as Error).message.split("\n")[0]}`, path: rel });
+    }
     project.removeSourceFile(sf);
   }
   return findings;

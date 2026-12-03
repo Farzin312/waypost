@@ -28,7 +28,7 @@ export interface CliResult {
 }
 
 export function runCli(args: string[], opts: { cwd?: string; env?: Record<string, string | undefined> } = {}): CliResult {
-  const env: Record<string, string | undefined> = { ...process.env, WAYPOST_REPORT_PATH: undefined, WAYPOST_BASE_REF: undefined, ...opts.env };
+  const env: Record<string, string | undefined> = { ...process.env, WAYPOST_REPORT_PATH: undefined, WAYPOST_BASE_REF: undefined, WAYPOST_BASE_SHA: undefined, ...opts.env };
   for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   const res = spawnSync(process.execPath, [CLI, ...args], { cwd: opts.cwd ?? REPO_ROOT, env: env as NodeJS.ProcessEnv, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return { status: res.status ?? -1, stdout: res.stdout, stderr: res.stderr };
@@ -36,7 +36,7 @@ export function runCli(args: string[], opts: { cwd?: string; env?: Record<string
 
 /** Non-blocking variant (needed when the test process itself serves HTTP to the CLI). */
 export function runCliAsync(args: string[], opts: { cwd?: string; env?: Record<string, string | undefined> } = {}): Promise<CliResult> {
-  const env: Record<string, string | undefined> = { ...process.env, WAYPOST_REPORT_PATH: undefined, WAYPOST_BASE_REF: undefined, ...opts.env };
+  const env: Record<string, string | undefined> = { ...process.env, WAYPOST_REPORT_PATH: undefined, WAYPOST_BASE_REF: undefined, WAYPOST_BASE_SHA: undefined, ...opts.env };
   for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI, ...args], { cwd: opts.cwd ?? REPO_ROOT, env: env as NodeJS.ProcessEnv });

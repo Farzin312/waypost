@@ -19,6 +19,11 @@ export interface RouteDef {
   path: string;
   shell?: string;
   viewports?: string[];
+  /**
+   * Served without a file-system page (rewrites, middleware, a proxy, a CMS catch-all…):
+   * never reported as stale and never pruned by `sync --apply`.
+   */
+  custom?: boolean;
 }
 
 export interface Budgets {
@@ -27,13 +32,35 @@ export interface Budgets {
   max_radii: number;
   min_touch_target_px: number;
   min_desktop_target_px: number;
+  /** Runtime scale budget: total DOM elements per rendered route (`probe`). */
+  max_dom_nodes: number;
+  /** Runtime scale budget: HTML document + JS + CSS response bytes per route load, in KB (`probe`). */
+  max_transfer_kb: number;
+}
+
+/** An art slot with optional review metadata (`{ pattern, reason?, review_after? }`). */
+export interface ArtSlotEntry {
+  pattern: string;
+  reason?: string;
+  /** UTC date (YYYY-MM-DD) after which this exemption must be re-reviewed. */
+  review_after?: string;
+}
+
+/** A temporary, dated UI exemption ("crutch") that must be revisited. */
+export interface Crutch {
+  id: string;
+  summary: string;
+  review_after: string;
 }
 
 export interface Contract {
   schema_version: "1";
   framework: Framework;
   tokens: { sources: string[]; dtcg_sources: string[]; css_output: string };
+  /** Art slot patterns / component names (object entries are flattened to their `pattern`). */
   art_slots: string[];
+  /** Full art slot entries, including optional `reason` / `review_after`. */
+  art_slot_entries: ArtSlotEntry[];
   shells: ShellDef[];
   budgets: Budgets;
   routes: RouteDef[];
@@ -41,6 +68,10 @@ export interface Contract {
   /** Optional extensions (all have permissive defaults). */
   forbid_gradients: boolean;
   rules: Record<string, RuleSetting>;
+  /** `review_after` dates for rule overrides written in object form (`code: { severity, review_after }`). */
+  rule_reviews: Record<string, string>;
+  /** Dated temporary exemptions; `waypost-ui sync --check` fails once `review_after` has passed. */
+  crutches: Crutch[];
   ignore: string[];
   css: { strict_properties: string[] };
   design_md: string;
@@ -53,6 +84,8 @@ export const DEFAULT_BUDGETS: Budgets = {
   max_radii: 8,
   min_touch_target_px: 44,
   min_desktop_target_px: 24,
+  max_dom_nodes: 2500,
+  max_transfer_kb: 600,
 };
 
 export const DEFAULT_VIEWPORTS = ["1440x900", "390x844"];
@@ -65,12 +98,15 @@ export function defaultContract(overrides: Partial<Contract> = {}): Contract {
     framework: "unknown",
     tokens: { sources: [], dtcg_sources: [], css_output: "" },
     art_slots: [],
+    art_slot_entries: [],
     shells: [],
     budgets: { ...DEFAULT_BUDGETS },
     routes: [],
     baseline: DEFAULT_BASELINE_PATH,
     forbid_gradients: false,
     rules: {},
+    rule_reviews: {},
+    crutches: [],
     ignore: [],
     css: { strict_properties: [...DEFAULT_STRICT_PROPERTIES] },
     design_md: "DESIGN.md",
@@ -100,6 +136,7 @@ const TOP_LEVEL_KEYS = new Set([
   "baseline",
   "forbid_gradients",
   "rules",
+  "crutches",
   "ignore",
   "css",
   "design_md",
@@ -107,6 +144,32 @@ const TOP_LEVEL_KEYS = new Set([
 ]);
 
 const VIEWPORT_RE = /^\d{2,5}x\d{2,5}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** True for a real calendar date written as YYYY-MM-DD. */
+export function isIsoDate(v: unknown): v is string {
+  if (typeof v !== "string" || !DATE_RE.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+/** Today's UTC date as YYYY-MM-DD (override with $WAYPOST_UI_TODAY for reproducible runs). */
+export function todayUtc(): string {
+  const env = process.env.WAYPOST_UI_TODAY;
+  if (env && isIsoDate(env)) return env;
+  return new Date().toISOString().slice(0, 10);
+}
+
+function reviewDate(v: unknown, where: string, problems: string[]): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  // YAML 1.1 parsers may hand back a Date for unquoted timestamps.
+  const s = v instanceof Date ? v.toISOString().slice(0, 10) : v;
+  if (!isIsoDate(s)) {
+    problems.push(`${where} must be a date written as YYYY-MM-DD`);
+    return undefined;
+  }
+  return s;
+}
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -152,7 +215,30 @@ export function parseContract(text: string, source = DEFAULT_CONTRACT_PATH): Con
       }
     }
   }
-  c.art_slots = strArray(raw.art_slots, "art_slots", problems);
+  if (raw.art_slots !== undefined && raw.art_slots !== null) {
+    if (!Array.isArray(raw.art_slots)) problems.push("art_slots must be a list of globs, component names, or { pattern, reason?, review_after? }");
+    else
+      raw.art_slots.forEach((a, i) => {
+        if (typeof a === "string" && a.trim()) {
+          c.art_slot_entries.push({ pattern: a });
+          return;
+        }
+        if (!isObj(a) || typeof a.pattern !== "string" || !a.pattern.trim()) {
+          problems.push(`art_slots[${i}] must be a non-empty string or { pattern, reason?, review_after? }`);
+          return;
+        }
+        const entry: ArtSlotEntry = { pattern: a.pattern };
+        if (a.reason !== undefined && a.reason !== null) {
+          if (typeof a.reason !== "string") problems.push(`art_slots[${i}].reason must be a string`);
+          else entry.reason = a.reason;
+        }
+        const review = reviewDate(a.review_after, `art_slots[${i}].review_after`, problems);
+        if (review) entry.review_after = review;
+        for (const k of Object.keys(a)) if (!["pattern", "reason", "review_after"].includes(k)) problems.push(`art_slots[${i}]: unknown key "${k}"`);
+        c.art_slot_entries.push(entry);
+      });
+    c.art_slots = c.art_slot_entries.map((e) => e.pattern);
+  }
   c.ignore = strArray(raw.ignore, "ignore", problems);
 
   if (raw.shells !== undefined && raw.shells !== null) {
@@ -201,6 +287,10 @@ export function parseContract(text: string, source = DEFAULT_CONTRACT_PATH): Con
         const def: RouteDef = { path: route.path };
         if (typeof route.shell === "string") def.shell = route.shell;
         if (viewports.length) def.viewports = viewports;
+        if (route.custom !== undefined && route.custom !== null) {
+          if (typeof route.custom !== "boolean") problems.push(`routes[${i}].custom must be true or false`);
+          else if (route.custom) def.custom = true;
+        }
         c.routes.push(def);
       });
     }
@@ -218,9 +308,36 @@ export function parseContract(text: string, source = DEFAULT_CONTRACT_PATH): Con
     if (!isObj(raw.rules)) problems.push("rules must be a mapping of finding code -> error|warning|info|off");
     else
       for (const [k, v] of Object.entries(raw.rules)) {
-        if (!["error", "warning", "info", "off"].includes(String(v))) problems.push(`rules.${k} must be error|warning|info|off`);
-        else c.rules[k] = v as RuleSetting;
+        // Object form: `code: { severity: off, review_after: 2026-06-30, reason?: "..." }`.
+        const severity = isObj(v) ? v.severity : v;
+        if (!["error", "warning", "info", "off"].includes(String(severity))) {
+          problems.push(`rules.${k} must be error|warning|info|off (or { severity, review_after?, reason? })`);
+          continue;
+        }
+        c.rules[k] = severity as RuleSetting;
+        if (isObj(v)) {
+          const review = reviewDate(v.review_after, `rules.${k}.review_after`, problems);
+          if (review) c.rule_reviews[k] = review;
+          for (const key of Object.keys(v)) if (!["severity", "review_after", "reason"].includes(key)) problems.push(`rules.${k}: unknown key "${key}"`);
+        }
       }
+  }
+  if (raw.crutches !== undefined && raw.crutches !== null) {
+    if (!Array.isArray(raw.crutches)) problems.push("crutches must be a list of { id, summary, review_after }");
+    else {
+      const ids = new Set<string>();
+      raw.crutches.forEach((x, i) => {
+        if (!isObj(x) || typeof x.id !== "string" || !x.id.trim() || typeof x.summary !== "string") {
+          problems.push(`crutches[${i}] needs string "id" and "summary"`);
+          return;
+        }
+        if (ids.has(x.id)) problems.push(`crutches[${i}]: duplicate id "${x.id}"`);
+        ids.add(x.id);
+        const review = reviewDate(x.review_after, `crutches[${i}].review_after`, problems);
+        if (x.review_after === undefined || x.review_after === null) problems.push(`crutches[${i}] needs review_after (YYYY-MM-DD)`);
+        if (review) c.crutches.push({ id: x.id, summary: x.summary, review_after: review });
+      });
+    }
   }
   if (raw.css !== undefined && raw.css !== null) {
     if (!isObj(raw.css)) problems.push("css must be a mapping");
@@ -261,14 +378,21 @@ export function serializeContract(c: Contract, header?: string): string {
     schema_version: "1",
     framework: c.framework,
     tokens: c.tokens,
-    art_slots: c.art_slots,
+    art_slots: c.art_slot_entries.length
+      ? c.art_slot_entries.map((e) => (e.reason || e.review_after ? e : e.pattern))
+      : c.art_slots,
     shells: c.shells,
     budgets: c.budgets,
     routes: c.routes,
     baseline: c.baseline,
   };
   if (c.forbid_gradients) doc.forbid_gradients = true;
-  if (Object.keys(c.rules).length) doc.rules = c.rules;
+  if (Object.keys(c.rules).length) {
+    doc.rules = Object.fromEntries(
+      Object.entries(c.rules).map(([k, v]) => [k, c.rule_reviews[k] ? { severity: v, review_after: c.rule_reviews[k] } : v]),
+    );
+  }
+  if (c.crutches.length) doc.crutches = c.crutches;
   if (c.ignore.length) doc.ignore = c.ignore;
   const body = YAML.stringify(doc, { lineWidth: 0 });
   return (header ? header.trimEnd() + "\n" : "") + body;

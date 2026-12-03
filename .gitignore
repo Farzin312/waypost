@@ -1,6 +1,8 @@
 node_modules/
 dist/
 coverage/
+.waypost/
+.waypost.local.yaml
 .waypost-ui/
 *.log
 .DS_Store

@@ -11,7 +11,8 @@ import {
   type ShellDef,
 } from "../core/contract.js";
 import { DEFAULT_IGNORE, TEST_IGNORE } from "../core/files.js";
-import { pageRoute } from "../static/tsx.js";
+import { discoverRoutes } from "../core/routes.js";
+import { listPackages, primaryUiPackage } from "../core/workspace.js";
 
 export interface InitOptions {
   dir?: string;
@@ -33,23 +34,6 @@ export interface Detection {
 
 const ART_DIR_NAMES = ["sims", "sim", "mascot", "mascots", "icons", "illustrations", "illustration", "art", "artwork"];
 
-function readJson(file: string): Record<string, unknown> | undefined {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
-}
-
-function frameworkOf(pkg: Record<string, unknown>): Framework | undefined {
-  const deps = { ...(pkg.dependencies as object), ...(pkg.devDependencies as object), ...(pkg.peerDependencies as object) } as Record<string, string>;
-  if (deps.expo) return "expo";
-  if (deps.next) return "nextjs";
-  if (deps.vite) return "vite";
-  if (deps.react) return "react";
-  return undefined;
-}
-
 function kebab(s: string): string {
   return s
     .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
@@ -61,16 +45,10 @@ function kebab(s: string): string {
 /** Static, read-only repository inspection. */
 export function detect(root: string): Detection {
   const ignore = [...DEFAULT_IGNORE];
-  const packageJsons = fg.sync(["package.json", "apps/*/package.json"], { cwd: root, ignore }).sort((a, b) => a.length - b.length || a.localeCompare(b));
-  let framework: Framework = "unknown";
-  for (const p of packageJsons) {
-    const pkg = readJson(path.join(root, p));
-    const fw = pkg && frameworkOf(pkg);
-    if (fw) {
-      framework = fw;
-      break;
-    }
-  }
+  // Monorepos: a nested app (apps/web, apps/mobile…) wins over a workspace root without UI deps.
+  const packages = listPackages(root);
+  const packageJsons = packages.map((p) => (p.dir ? `${p.dir}/package.json` : "package.json"));
+  let framework: Framework = primaryUiPackage(root)?.framework ?? "unknown";
   if (framework === "unknown" && fs.existsSync(path.join(root, "index.html"))) framework = "html";
 
   const tokenCandidates = fg.sync(
@@ -124,10 +102,7 @@ export function detect(root: string): Detection {
   const dirs = fg.sync(ART_DIR_NAMES.map((n) => `**/${n}`), { cwd: root, ignore, onlyDirectories: true }).sort();
   const artSlots = dirs.filter((d) => !dirs.some((o) => o !== d && d.startsWith(o + "/"))).map((d) => `${d}/**`);
 
-  const pageFiles = fg.sync(["**/app/**/page.{tsx,jsx,js}", "**/pages/**/*.{tsx,jsx}", "**/app/**/*.{tsx,jsx}"], { cwd: root, ignore });
-  const routes = [
-    ...new Set(pageFiles.map((f) => pageRoute(f, framework)).filter((r): r is string => r !== undefined && !/[[\]]/.test(r))),
-  ]
+  const routes = [...new Set(discoverRoutes(root, framework).filter((r) => !r.dynamic).map((r) => r.route))]
     .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))
     .slice(0, 12);
 

@@ -42,7 +42,7 @@ export interface AuditOptions {
   budgets: Budgets;
   artSelectors: string[];
   maxFocusSteps: number;
-  checks?: Partial<Record<"overflow" | "clipped" | "overlap" | "targets" | "focus" | "axe" | "census", boolean>>;
+  checks?: Partial<Record<"overflow" | "clipped" | "overlap" | "targets" | "focus" | "axe" | "census" | "scale", boolean>>;
   /** Restrict axe to these rule ids (e.g. ["color-contrast"]); default = WCAG 2.2 AA tag set. */
   axeRules?: string[];
 }
@@ -55,6 +55,10 @@ interface GeometryResult {
   overlaps: Array<{ a: string; b: string; w: number; h: number }>;
   smallTargets: Array<{ desc: string; w: number; h: number }>;
   census: { colors: string[]; fontSizes: string[]; radii: string[]; sampled: number };
+  /** Total element count in the document (runtime scale budget). */
+  domNodes: number;
+  /** Largest repeated sibling groups (tag + first class) — usually the unpaginated list/map. */
+  domHotspots: string[];
 }
 
 /** Runs inside the page (serialised by Playwright) — must be self-contained. */
@@ -203,7 +207,28 @@ function pageGeometry(args: { artSelectors: string[]; minTarget: number; viewpor
     }
   }
   const byCount = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+
+  // 6. Runtime scale: total DOM size + where it comes from (big sibling groups = unpaginated lists).
+  const all = document.getElementsByTagName("*");
+  const domNodes = all.length;
+  const groups = new Map<Element, Map<string, number>>();
+  if (domNodes > 500) {
+    for (const el of Array.from(all)) {
+      const parent = el.parentElement;
+      if (!parent) continue;
+      const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/)[0] : "";
+      const key = el.tagName.toLowerCase() + (cls ? `.${cls}` : "");
+      let m = groups.get(parent);
+      if (!m) groups.set(parent, (m = new Map()));
+      m.set(key, (m.get(key) ?? 0) + 1);
+    }
+  }
+  const hot: Array<{ desc: string; n: number }> = [];
+  for (const [parent, m] of groups) for (const [k, n] of m) if (n >= 50) hot.push({ desc: `${n}× ${k} in ${describe(parent).slice(0, 48)}`, n });
+  const domHotspots = hot.sort((a, b) => b.n - a.n).slice(0, 3).map((h) => h.desc);
   return {
+    domNodes,
+    domHotspots,
     docOverflow,
     clipped,
     overlaps,
@@ -416,7 +441,95 @@ export async function auditPage(page: Page, opts: AuditOptions): Promise<Finding
     budget("census_font_sizes_over_budget", "font sizes", c.fontSizes, opts.budgets.max_font_sizes);
     budget("census_radii_over_budget", "border radii", c.radii, opts.budgets.max_radii);
   }
+  if (on("scale") && opts.budgets.max_dom_nodes > 0 && geo.domNodes > opts.budgets.max_dom_nodes) {
+    findings.push({
+      ...base,
+      code: "dom_node_budget_exceeded",
+      severity: "error",
+      message: `[${at}] ${geo.domNodes} DOM elements rendered (budget ${opts.budgets.max_dom_nodes}).${
+        geo.domHotspots.length ? ` Largest repeated groups: ${geo.domHotspots.join("; ")}.` : ""
+      } Paginate, virtualise or cluster large lists/maps.`,
+    });
+  }
   return findings;
+}
+
+/** A network response counted toward the transfer budget. */
+export interface TransferEntry {
+  url: string;
+  type: string;
+  bytes: number;
+}
+
+/** Resource types counted by `max_transfer_kb`: the HTML document plus JS/CSS assets. */
+export const TRANSFER_TYPES = new Set(["document", "script", "stylesheet"]);
+
+/** Resolve `p`, or `fallback` once `ms` elapse (the underlying promise is abandoned, never awaited). */
+export function withDeadline<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), Math.max(0, ms));
+  });
+  return Promise.race([p.catch(() => fallback), timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Bytes on the wire for one response: encoded body size from the network layer, falling
+ * back to Content-Length, then the decoded body length. Only a response whose request has
+ * FINISHED is asked for sizes/body (those calls wait for completion, which never comes for
+ * a stalled stream / long-poll); unfinished ones count their Content-Length only.
+ */
+export async function responseBytes(res: import("playwright").Response, finished = true, timeoutMs = 2_000): Promise<number> {
+  const declared = Number(res.headers()["content-length"]);
+  const headerBytes = Number.isFinite(declared) && declared > 0 ? declared : 0;
+  if (!finished) return headerBytes;
+  const sizes = await withDeadline(res.request().sizes(), timeoutMs, undefined);
+  if (sizes && sizes.responseBodySize > 0) return sizes.responseBodySize;
+  if (headerBytes) return headerBytes;
+  const body = await withDeadline(res.body(), timeoutMs, undefined);
+  return body ? body.length : 0;
+}
+
+/**
+ * Transfer entries for every captured response under ONE overall deadline, so a stalled
+ * response can never hang the probe (or keep `finally { context.close() }` from running).
+ */
+export async function collectTransfer(
+  responses: import("playwright").Response[],
+  finished: ReadonlySet<import("playwright").Request>,
+  deadlineMs = 5_000,
+): Promise<{ entries: TransferEntry[]; pending: number }> {
+  const start = Date.now();
+  const entries: TransferEntry[] = [];
+  let pending = 0;
+  await Promise.all(
+    responses.map(async (r) => {
+      const done = finished.has(r.request());
+      if (!done) pending++;
+      const left = deadlineMs - (Date.now() - start);
+      const bytes = await withDeadline(responseBytes(r, done, Math.max(0, left)), Math.max(0, left), 0);
+      entries.push({ url: r.url(), type: r.request().resourceType(), bytes });
+    }),
+  );
+  entries.sort((a, b) => a.url.localeCompare(b.url) || a.type.localeCompare(b.type));
+  return { entries, pending };
+}
+
+export function transferFinding(entries: TransferEntry[], maxKb: number, at: string, base: { path?: string }): Finding | undefined {
+  if (maxKb <= 0) return undefined;
+  const total = entries.reduce((n, e) => n + e.bytes, 0);
+  if (total <= maxKb * 1024) return undefined;
+  const kb = (n: number) => `${Math.round(n / 102.4) / 10}KB`;
+  const top = [...entries]
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, 3)
+    .map((e) => `${e.type} ${e.url.replace(/^https?:\/\/[^/]+/, "").slice(0, 60) || "/"} (${kb(e.bytes)})`);
+  return {
+    ...base,
+    code: "transfer_budget_exceeded",
+    severity: "error",
+    message: `[${at}] Route loaded ${kb(total)} of HTML/JS/CSS across ${entries.length} response(s) (budget ${maxKb}KB). Largest: ${top.join("; ")}. Split the route bundle, lazy-load heavy widgets, or trim dependencies.`,
+  };
 }
 
 export interface CensusSummary {

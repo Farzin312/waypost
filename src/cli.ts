@@ -6,6 +6,8 @@ import { runProbe } from "./commands/probe.js";
 import { runProtoNew, runProtoShoot } from "./commands/proto.js";
 import { runSheet } from "./commands/sheet.js";
 import { runStatic } from "./commands/static.js";
+import { runSync } from "./commands/sync.js";
+import { runUpgrade } from "./commands/upgrade.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 
@@ -43,15 +45,17 @@ program
   .description("static token/shell/Tailwind/DESIGN.md/DTCG checks with a per-finding baseline ratchet")
   .option("--dir <dir>", "project root", ".")
   .option("--contract <path>", "contract path (relative to --dir)", "ui/contract.v1.yaml")
-  .option("--base-ref <ref>", "enforce the CI policy floor against this git ref (or $WAYPOST_BASE_REF)")
+  .option("--base-ref <ref>", "enforce the CI policy floor against this git ref (or $WAYPOST_BASE_SHA, then $WAYPOST_BASE_REF)")
   .option("--update-baseline", "write the initial baseline, or shrink existing entries to live counts")
   .option("--accept-new", "with --update-baseline: also record new findings (explicit, reviewable expansion)")
   .option("--allow-floor-override", "downgrade policy-floor errors to warnings for an intentional, reviewed change")
+  .option("--strict-sync", "escalate sync advisories (ui_unregistered_routes, ui_baseline_shrink) from info to warning")
   .option("--report <path>", "write the Waypost JSON report here (default: $WAYPOST_REPORT_PATH)")
   .addOption(format())
   .action((o) =>
     run(() =>
       runStatic({
+        strictSync: o.strictSync,
         dir: o.dir,
         contract: o.contract,
         baseRef: o.baseRef,
@@ -72,6 +76,8 @@ program
   .option("--url <baseUrl>", "base URL of the running app (or probe.base_url / $WAYPOST_UI_BASE_URL)")
   .option("--routes <list>", "comma-separated routes, e.g. /,/app (default: contract routes)")
   .option("--viewports <list>", "comma-separated viewports, e.g. 1440x900,390x844")
+  .option("--storage-state <path>", "Playwright storageState JSON (cookies/localStorage) for auth-gated routes")
+  .option("--color-schemes <list>", "comma-separated color schemes to audit each route under, e.g. light,dark")
   .option("--sheet <out.png>", "stitch all captures into a labelled contact sheet")
   .option("--out-dir <dir>", "where screenshots + ARIA snapshots go", ".waypost-ui/probe")
   .option("--report <path>", "write the Waypost JSON report here (default: $WAYPOST_REPORT_PATH)")
@@ -84,6 +90,8 @@ program
         url: o.url,
         routes: o.routes,
         viewports: o.viewports,
+        storageState: o.storageState,
+        colorSchemes: o.colorSchemes,
         sheet: o.sheet,
         outDir: o.outDir,
         report: o.report,
@@ -91,6 +99,20 @@ program
       }),
     )(),
   );
+
+program
+  .command("sync")
+  .description(
+    "detect contract/debt drift: unregistered or stale routes (Next.js App/Pages Router, Expo Router, monorepo apps/*), " +
+      "dead token/shell/art-slot entries, expired UI crutches, and a shrinkable/graduatable baseline. " +
+      "Preview by default; --check exits 1 on drift; --apply updates the contract (comments preserved) and tightens the baseline.",
+  )
+  .option("--dir <dir>", "project root", ".")
+  .option("--contract <path>", "contract path (relative to --dir)", "ui/contract.v1.yaml")
+  .addOption(new Option("--check", "exit 1 when actionable drift exists (CI gate)").conflicts("apply"))
+  .addOption(new Option("--apply", "register routes, prune dead entries, tighten/graduate the baseline").conflicts("check"))
+  .addOption(format())
+  .action((o) => run(() => runSync({ dir: o.dir, contract: o.contract, check: o.check, apply: o.apply, format: o.format }))());
 
 program
   .command("sheet")
@@ -119,6 +141,44 @@ proto
   .addOption(format())
   .action((htmlPath: string, o) =>
     run(() => runProtoShoot(htmlPath, { viewports: o.viewports, out: o.out, sheet: o.sheet, report: o.report, format: o.format }))(),
+  );
+
+program
+  .command("upgrade")
+  .description(
+    "zero-LLM upgrades: refresh ui/contract.v1.yaml to the current v1 schema (--contract, default), " +
+      "safe patch/minor UI dependency updates with static verification + automatic rollback (--deps), " +
+      "or waypost-ui's own dependencies (--self). Dry-run by default; --apply to write.",
+  )
+  .option("--dir <dir>", "project root", ".")
+  .option("--contract", "non-destructive contract schema refresh (default scope)")
+  .option("--deps", "patch/minor UI dependency updates via npm outdated (majors are reported, never applied)")
+  .option("--self", "update waypost-ui's own dependencies (source checkout: rebuild + test, rollback on failure)")
+  .addOption(new Option("--dry-run", "show the reviewable plan without changing files (default)").conflicts("apply"))
+  .addOption(new Option("--apply", "apply the plan safely").conflicts("dryRun"))
+  .option("--contract-path <path>", "contract path (relative to --dir)", "ui/contract.v1.yaml")
+  .option("--package-dir <dir>", "--deps: npm package dir relative to --dir (default: auto, e.g. apps/web)")
+  .option("--all-deps", "--deps: also apply non-UI direct dependencies")
+  .option("--verify-script <names>", "--deps: npm scripts to run after install as extra verification, e.g. build,test")
+  .option("--allow-dirty", "allow --apply with uncommitted package.json/lockfile changes")
+  .addOption(format())
+  .action((o) =>
+    run(() =>
+      runUpgrade({
+        dir: o.dir,
+        contract: o.contract,
+        deps: o.deps,
+        self: o.self,
+        apply: o.apply,
+        dryRun: o.dryRun,
+        format: o.format,
+        contractPath: o.contractPath,
+        packageDir: o.packageDir,
+        allDeps: o.allDeps,
+        verifyScript: o.verifyScript,
+        allowDirty: o.allowDirty,
+      }),
+    )(),
   );
 
 try {
