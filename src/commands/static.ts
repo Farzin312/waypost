@@ -17,6 +17,7 @@ import type { Finding } from "../core/types.js";
 import { checkCss } from "../static/css.js";
 import { checkDesignMd } from "../static/designmd.js";
 import { checkDtcg } from "../static/dtcg.js";
+import { checkHtml, unsupportedFiles } from "../static/html.js";
 import { checkPolicyFloor } from "../static/policy.js";
 import { checkScripts } from "../static/tsx.js";
 
@@ -101,7 +102,9 @@ export async function collectStaticScan(root: string, contract: Contract): Promi
   const scope = buildScope(root, contract);
   const findings: Finding[] = [];
   findings.push(...(await checkCss(root, scope, contract)));
+  findings.push(...(await checkHtml(root, scope, contract)));
   findings.push(...checkScripts(root, scope, contract));
+  findings.push(...unsupportedFiles(scope));
   findings.push(...checkDesignMd(root, contract.design_md));
   findings.push(...(await checkDtcg(root, contract)));
   return { findings: applyRuleOverrides(findings, contract.rules), unparsed: unparsedPaths(findings) };

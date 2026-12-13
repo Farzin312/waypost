@@ -12,6 +12,8 @@ const DEFAULTS: Record<string, Severity> = {
   css_strict_value: "error",
   css_parse_error: "warning",
   tsx_inline_style_color: "error",
+  html_inline_style_color: "error",
+  static_unsupported_files: "info",
   rn_stylesheet_color: "error",
   tw_arbitrary_color: "error",
   tw_arbitrary_font_size: "warning",

@@ -11,10 +11,36 @@ import { buildSheet, labelFromFile } from "./sheet.js";
 export interface ProtoNewOptions {
   dir?: string;
   tokens?: string;
+  /** JSON file embedded in the exploration as `#waypost-fixture`. */
+  fixture?: string;
   force?: boolean;
 }
 
-export function protoHtml(name: string, tokensHref: string | undefined): string {
+export interface ProtoFixture {
+  /** Repo-relative path, recorded on the script element for provenance. */
+  source: string;
+  /** Valid JSON text, embedded verbatim apart from `<` escaping. */
+  json: string;
+}
+
+/**
+ * Inert JSON data block plus a `fixture` constant. Embedded rather than fetched because browsers block
+ * `fetch()` from file:// pages. In valid JSON `<` only occurs inside strings, so writing it as \u003c keeps
+ * the parsed value identical while `</script>` and `<!--` can never end or change the script element.
+ */
+function fixtureHtml(fixture: ProtoFixture): string {
+  const source = fixture.source.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  return `  <script id="waypost-fixture" type="application/json" data-source="${source}">
+${fixture.json.replace(/</g, "\\u003c")}
+  </script>
+  <script>
+    // Render from \`fixture\`: real, dense or hostile data beats lorem ipsum.
+    const fixture = JSON.parse(document.getElementById("waypost-fixture").textContent);
+  </script>
+`;
+}
+
+export function protoHtml(name: string, tokensHref: string | undefined, fixture?: ProtoFixture): string {
   const link = tokensHref
     ? `  <!-- Live project tokens: edit them there, this exploration follows. -->\n  <link rel="stylesheet" href="${tokensHref}" />\n`
     : "";
@@ -74,7 +100,7 @@ ${link}  <style>
       <button type="button" class="secondary">Secondary</button>
     </div>
   </main>
-</body>
+${fixture ? fixtureHtml(fixture) : ""}</body>
 </html>
 `;
 }
@@ -88,11 +114,13 @@ export function runProtoNew(name: string, opts: ProtoNewOptions): number {
     return 2;
   }
   let tokensRel = opts.tokens;
-  if (!tokensRel && fs.existsSync(path.join(root, DEFAULT_CONTRACT_PATH))) {
+  if (fs.existsSync(path.join(root, DEFAULT_CONTRACT_PATH))) {
     try {
-      tokensRel = loadContract(root).tokens.sources.find((s) => /\.css$/.test(s) && fs.existsSync(path.join(root, s)));
-    } catch {
-      /* invalid contract: fall back to standalone variables */
+      const { sources } = loadContract(root).tokens;
+      tokensRel ||= sources.find((s) => /\.css$/.test(s) && fs.existsSync(path.join(root, s)));
+    } catch (err) {
+      process.stderr.write(`waypost-ui proto new: invalid contract, nothing written: ${(err as Error).message}\n`);
+      return 2;
     }
   }
   let href: string | undefined;
@@ -104,10 +132,24 @@ export function runProtoNew(name: string, opts: ProtoNewOptions): number {
     }
     href = path.relative(path.dirname(outAbs), tokensAbs).split(path.sep).join("/");
   }
+  let fixture: ProtoFixture | undefined;
+  if (opts.fixture !== undefined) {
+    const fixtureAbs = path.resolve(root, opts.fixture);
+    try {
+      const json = fs.readFileSync(fixtureAbs, "utf8").replace(/^\uFEFF/, "").trim();
+      JSON.parse(json);
+      fixture = { source: path.relative(root, fixtureAbs).split(path.sep).join("/"), json };
+    } catch (err) {
+      const missing = (err as NodeJS.ErrnoException).code === "ENOENT";
+      const why = missing ? "not found" : err instanceof SyntaxError ? `is not valid JSON (${err.message})` : `could not be read (${(err as Error).message})`;
+      process.stderr.write(`waypost-ui proto new: fixture ${why}: ${opts.fixture}\n`);
+      return 2;
+    }
+  }
   fs.mkdirSync(path.dirname(outAbs), { recursive: true });
-  fs.writeFileSync(outAbs, protoHtml(name, href));
+  fs.writeFileSync(outAbs, protoHtml(name, href, fixture));
   process.stdout.write(
-    `✔ wrote ${path.relative(root, outAbs)}${href ? ` (linked to ${href})` : " (standalone variables)"}\n` +
+    `✔ wrote ${path.relative(root, outAbs)}${href ? ` (linked to ${href})` : " (standalone variables)"}${fixture ? ` with fixture ${fixture.source}` : ""}\n` +
       `  preview: open it in a browser / T3 html_render, then: waypost-ui proto shoot ${path.relative(process.cwd(), outAbs)}\n`,
   );
   return 0;

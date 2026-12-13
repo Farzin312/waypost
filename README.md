@@ -4,7 +4,11 @@ Deterministic, **LLM-free** UI quality gate for agent-built (and human-built) fr
 It checks *discipline*, never *taste*: no house palette, no mandated layout or component
 library. Bespoke visuals stay 100% free through `art_slots`.
 
-- **`static`** — raw colors outside tokens (CSS via PostCSS + Stylelint, TS/TSX via ts-morph AST),
+> **Boundary: discipline, never taste.** waypost-ui does not browse, rank or suggest designs. Live web
+> inspiration and vetting belong in your agent workflow *before* `init`; record the outcome in `design/shape.md`.
+
+- **`static`** — raw colors outside tokens (CSS and HTML `<style>` via PostCSS + Stylelint, HTML inline
+  `style`, TS/TSX via ts-morph AST),
   Tailwind arbitrary values, page routes re-creating shell `<header>`/`<nav>` chrome, `DESIGN.md`
   lint (`@google/design.md`), W3C DTCG → CSS parity (Style Dictionary), per-finding baseline
   ratchet, and a CI base-branch policy floor.
@@ -14,7 +18,7 @@ library. Bespoke visuals stay 100% free through `art_slots`.
   ARIA snapshots and a contact sheet.
 - **`sheet`** — stitches PNGs into one labelled contact sheet (sharp), so a human or a vision
   model reviews every route × viewport in a single image.
-- **`proto`** — single-file HTML explorations wired to your live tokens, plus a shooter.
+- **`proto`** — single-file HTML explorations wired to your live tokens (and a JSON fixture), plus a shooter.
 - **`init`** — inspects the repo (incl. monorepo `apps/*`) and writes `ui/contract.v1.yaml`.
 - **`sync`** — keeps the contract honest as the app grows: discovers Next.js App/Pages Router and
   Expo Router routes, flags unregistered/stale routes, dead token/shell/art-slot entries, expired UI
@@ -84,8 +88,8 @@ baseline: .waypost-ui.baseline.json
 | Need | How |
 | --- | --- |
 | A whole folder/file is bespoke art | add a glob or directory to `art_slots` |
-| A component is bespoke art | add its name (`HeroArt`) to `art_slots`, or put `data-waypost-art` on the JSX element |
-| A region inside a file | `/* waypost-ui-art:start */ … /* waypost-ui-art:end */` |
+| A component is bespoke art | add its name (`HeroArt`) to `art_slots`, or put `data-waypost-art` on the JSX/HTML element |
+| A region inside a file | `/* waypost-ui-art:start */ … /* waypost-ui-art:end */` (or the same markers in `<!-- … -->`) |
 | One line | `// waypost-ui-ignore-next-line [code]` or `waypost-ui-ignore-line` |
 | A whole file | `waypost-ui-ignore-file` comment |
 | Page-local nav that isn't app chrome | wrap in `<article>`/`<section>`, or add `data-waypost-allow` |
@@ -106,6 +110,17 @@ baseline: .waypost-ui.baseline.json
   relative colors (`oklch(from var(--accent) l c h / 50%)`), `rgba(var(--rgb), 0.5)`, `currentColor`,
   `transparent`, `inherit` and `none` are allowed. Raw `#hex`, `rgb(255, 0, 0)` and `oklch(0.6 0.2 250)`
   (including inside `color-mix` or as a relative-color origin) are still caught.
+- **HTML** (`*.html`, `*.htm`): `<style>` blocks get the full CSS check with real file line numbers, and inline
+  `style="…"` is checked for raw colors in `color`, `background`, `background-color`, `border-color`, `fill` and
+  `stroke` (`html_inline_style_color`). All escape hatches apply; `data-waypost-art` covers an element's subtree when
+  it has an explicit end tag. `{{ … }}`, `{% … %}` and `<% … %>` are ignored. `design/explore/**` and Playwright
+  reports are never scanned; root `docs/**` and `design/**` are scanned only with `framework: html`. Not checked:
+  other inline properties, SVG attributes (`fill="#fff"`), scripts and Tailwind classes in HTML.
+- **Vue / Svelte** are not parsed. Instead of passing silently, `static` adds one `static_unsupported_files` info
+  notice with the file count and sample paths (it never affects the exit code).
+- **Upgrading from 0.1:** existing contracts and baselines work unchanged, but app HTML that was never checked may
+  surface new findings. Fix them, list the file in `art_slots` / `tokens.sources`, or run
+  `static --update-baseline --accept-new` (the CI policy floor needs `--allow-floor-override` for that reviewed change).
 - **Resilience:** `node_modules`, `.next`, `.expo`, `dist`, `build`, `out`, `coverage`, `*.min.*`,
   `*.generated.*` and files marked `@generated` / `DO NOT EDIT` or obviously minified are skipped.
   Malformed CSS/TSX becomes a `css_parse_error` / `tsx_parse_error` warning instead of a crash.
@@ -122,13 +137,27 @@ waypost-ui probe  [--dir .] [--contract …] [--url <baseUrl>] [--routes /,/app]
                   [--storage-state auth.json] [--color-schemes light,dark]
                   [--sheet <out.png>] [--out-dir <dir>] [--report <path>] [--format text|json]
 waypost-ui sheet  --inputs <globOrDir> --out <out.png> [--columns N] [--title <text>]
-waypost-ui proto new <name> [--dir .] [--tokens <cssPath>] [--force]
+waypost-ui proto new <name> [--dir .] [--tokens <cssPath>] [--fixture <jsonPath>] [--force]
 waypost-ui proto shoot <htmlPath> [--viewports …] [--out <dir>] [--sheet <out.png>] [--report <path>]
 waypost-ui upgrade [--dir .] [--contract] [--deps] [--self] [--dry-run | --apply] [--allow-dirty]
                    [--package-dir apps/web] [--all-deps] [--verify-script build,test] [--format text|json]
 ```
 
 Exit codes: `0` no error findings · `1` error findings · `2` usage/config problem (report still written).
+
+### `init --with-design-docs`
+
+Also scaffolds `design/shape.md`, a one-screen brief for humans and agents (never read as policy). Two sections are
+meant to be filled in before any product code: **References (Borrow / Avoid)**, 3–5 links with one line each on what
+to borrow and what to avoid, and **Riskiest Spike**, the UI/stack assumption to prove or reject first.
+
+### `proto new`
+
+Links the first CSS file in `tokens.sources`. A malformed `ui/contract.v1.yaml` is an error (exit `2`, nothing
+written); with no contract at all the exploration uses standalone variables. `--fixture <jsonPath>` (relative to
+`--dir`) embeds a JSON file as `<script id="waypost-fixture" type="application/json">`, escaped so its content can
+never close the tag, and exposes it to the page as `fixture`. It is a copy: re-run with `--force` after changing the
+JSON (this replaces the exploration). A missing or invalid fixture exits `2`.
 
 ### `sync` (contract & debt drift)
 
@@ -200,10 +229,11 @@ This repo also ships `.github/dependabot.yml` (weekly grouped minor/patch PRs fo
 
 ### Static finding codes
 
-`css_raw_color`, `css_strict_value`, `css_gradient`, `tsx_inline_style_color`, `rn_stylesheet_color`,
+`css_raw_color`, `css_strict_value`, `css_gradient`, `html_inline_style_color`, `tsx_inline_style_color`, `rn_stylesheet_color`,
 `tw_arbitrary_color` (error) · `tw_arbitrary_spacing`, `tw_arbitrary_font_size`, `shell_duplicate_heading`
 (warning) · `shell_chrome_outside_shell` (error) · `design_md_<rule>` · `dtcg_invalid`, `dtcg_css_stale`,
 `dtcg_css_output_missing`, `dtcg_source_rejected` · `css_parse_error`, `tsx_parse_error` (warning) · `policy_floor_*` · `baseline_*` ·
+`static_unsupported_files` (info) ·
 sync advisories `ui_unregistered_routes`, `ui_baseline_shrink` (info) and `ui_crutch_expired` (warning).
 Override any of them via `rules:`.
 
@@ -258,7 +288,7 @@ checks:
   - id: ui-static
     command: "waypost-ui static"
     report: ".waypost/ui-static.findings.json"
-    paths: ["src/**", "app/**", "apps/**", "ui/**", ".waypost-ui.baseline.json"]
+    paths: ["src/**", "app/**", "apps/**", "**/*.html", "ui/**", ".waypost-ui.baseline.json"]
     required: true
     requires_bin: "waypost-ui"
     timeout_seconds: 300
@@ -272,7 +302,7 @@ advisories above. Gate drift in CI with an extra step: `waypost-ui sync --check`
 
 waypost-ui is the deterministic half of a visual loop; an interactive browser agent is the exploratory half.
 
-1. **Explore** — `waypost-ui proto new checkout` → edit `design/explore/checkout.html` (tokens linked live).
+1. **Explore** — `waypost-ui proto new checkout --fixture fixtures/checkout.json` → edit `design/explore/checkout.html` (tokens linked live).
    Preview it in T3 `html_render`, or open it with `agent-browser open file://$PWD/design/explore/checkout.html`.
 2. **Shoot** — `waypost-ui proto shoot design/explore/checkout.html` → desktop + mobile PNGs, overflow and
    contrast findings, and one contact sheet to hand a reviewer or vision model.

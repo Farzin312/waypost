@@ -129,8 +129,9 @@ proto
   .description("create design/explore/<name>.html linked to the project's tokens CSS")
   .option("--dir <dir>", "project root", ".")
   .option("--tokens <cssPath>", "tokens CSS to link (default: first CSS in contract tokens.sources)")
+  .option("--fixture <jsonPath>", "embed a JSON fixture (path relative to --dir) as `fixture` for realistic, dense or hostile data")
   .option("--force", "overwrite an existing exploration")
-  .action((name: string, o) => run(() => runProtoNew(name, { dir: o.dir, tokens: o.tokens, force: o.force }))());
+  .action((name: string, o) => run(() => runProtoNew(name, { dir: o.dir, tokens: o.tokens, fixture: o.fixture, force: o.force }))());
 proto
   .command("shoot <htmlPath>")
   .description("screenshot a prototype at each viewport, check overflow/contrast, and build a contact sheet")

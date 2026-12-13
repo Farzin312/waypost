@@ -2,17 +2,17 @@
 lock_version: "1"
 schema_version: "1"
 resolver_version: "1"
-config_sha256: 287cfe03a1574343abb881c45e75eb49b808c2f2d549f1f65e55c73bb3b5cdbe
-policy_digest: e8a143351853378dd1046126374f003cfb99895096ae436f131cabb39e9bfc95
+config_sha256: a2932d235deebc94f7a172185df339e4b3396d46c7a8f3447ce33e33b4f6e78e
+policy_digest: 3a9b099185a75fdf418e2607e02307771114b3bc627d778838ccb6e1669adec1
 chain:
-    - ref: builtin:base@1.2.0
+    - ref: builtin:base@1.3.0
       source: builtin
-      version: 1.2.0
-      sha256: f705e51f52bbe82b3974fdff65456e8594daf9cf41758a231c547aa04149467d
-    - ref: builtin:app-ts@1.2.0
+      version: 1.3.0
+      sha256: df2464960ed0eadcc910e48ada0d51404be9cd9462dc4fb2c3472ab8aca7b174
+    - ref: builtin:app-ts@1.3.0
       source: builtin
-      version: 1.2.0
-      sha256: 9be7f35aa01f92ecb440028365327485a85bafdbf20167ae236085d7b7c7e5c2
+      version: 1.3.0
+      sha256: a11021d123464b7b6fd238ba1c3d6afab622e9c23686802ec9d6018625e47c29
 skills:
     - id: agents-md-standard
       source: https://agents.md

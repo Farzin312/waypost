@@ -1,56 +1,56 @@
 # Waypost v1 repository contract. See https://github.com/Farzin312/waypost
 schema_version: "1"
 name: waypost-ui
-extends: builtin:app-ts@1.2.0
+extends: builtin:app-ts@1.3.0
 policy:
-    trust_paths:
-        - .agents
-        - .agents/**
-        - .claude
-        - .claude/**
+  trust_paths:
+    - .agents
+    - .agents/**
+    - .claude
+    - .claude/**
 boundaries:
-    enabled: true
-    mode: enforce
-    no_cycles: true
-    enforce_declared_deps: true
+  enabled: true
+  mode: enforce
+  no_cycles: true
+  enforce_declared_deps: true
 components:
-    - id: waypost-ui
-      root: .
-      kind: package
-      language: typescript
-      description: waypost-ui
-      paths:
-        - '**'
+  - id: waypost-ui
+    root: .
+    kind: package
+    language: typescript
+    description: waypost-ui
+    paths:
+      - '**'
 checks:
-    - id: ts-typecheck
-      command: npm run typecheck
-      paths:
-        - '**/*.ts'
-        - '**/*.tsx'
-        - '**/*.mts'
-        - '**/*.cts'
-        - tsconfig*.json
-        - package.json
-      required: true
-      timeout_seconds: 180
-      requires_bin: npm
-    - id: ts-test
-      command: npm test
-      paths:
-        - '**/*.ts'
-        - '**/*.tsx'
-        - '**/*.mts'
-        - '**/*.cts'
-        - tsconfig*.json
-        - package.json
-        - '**/*.js'
-        - '**/*.jsx'
-        - '**/*.mjs'
-        - '**/*.cjs'
-      required: true
-      timeout_seconds: 300
-      requires_bin: npm
+  - id: ts-typecheck
+    command: npm run typecheck
+    paths:
+      - '**/*.ts'
+      - '**/*.tsx'
+      - '**/*.mts'
+      - '**/*.cts'
+      - tsconfig*.json
+      - package.json
+    required: true
+    timeout_seconds: 180
+    requires_bin: npm
+  - id: ts-test
+    command: npm test
+    paths:
+      - '**/*.ts'
+      - '**/*.tsx'
+      - '**/*.mts'
+      - '**/*.cts'
+      - tsconfig*.json
+      - package.json
+      - '**/*.js'
+      - '**/*.jsx'
+      - '**/*.mjs'
+      - '**/*.cjs'
+    required: true
+    timeout_seconds: 300
+    requires_bin: npm
 agents_policy:
-    mode: enforce
+  mode: enforce
 guard_policy:
-    mode: enforce
+  mode: enforce

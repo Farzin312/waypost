@@ -64,7 +64,18 @@ describe("waypost-ui init", () => {
     expect(second.status).toBe(0);
     expect(second.stdout).toContain("already exists");
     expect(fs.readFileSync(file, "utf8")).toContain("# hand edited");
-    expect(fs.existsSync(path.join(dir, "design/shape.md"))).toBe(true);
+    const shape = fs.readFileSync(path.join(dir, "design/shape.md"), "utf8");
+    expect(shape.match(/^## .+$/gm)).toEqual([
+      "## Intent",
+      "## References (Borrow / Avoid)",
+      "## Riskiest Spike",
+      "## Shells",
+      "## Art slots",
+      "## Tokens",
+      "## Explorations",
+    ]);
+    expect(shape.trimEnd().split("\n").length).toBeLessThanOrEqual(45); // stays a one-screen brief
+    expect(shape).toContain("--fixture <data.json>");
 
     expect(runCli(["init", "--dir", dir, "--force"]).status).toBe(0);
     expect(fs.readFileSync(file, "utf8")).not.toContain("# hand edited");

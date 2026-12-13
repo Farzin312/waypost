@@ -139,6 +139,14 @@ const SHAPE_MD = `# Shape
 ## Intent
 - Who is this for, and what should it feel like?
 
+## References (Borrow / Avoid)
+<!-- 3-5 links (21st.dev, Mobbin, domain-native products), one line each. Never copy a whole look. -->
+- [Product](https://…): borrow … / avoid …
+
+## Riskiest Spike
+<!-- 1-3 bullets: the riskiest UI/stack assumption, proved or rejected before wiring product code. -->
+- Assumption … → proved / rejected by …
+
 ## Shells
 - Which shell(s) own navigation, headers, and page headings?
 
@@ -149,14 +157,14 @@ const SHAPE_MD = `# Shape
 - Where do colors, type, spacing, and radii come from?
 
 ## Explorations
-- Prototypes live in \`design/explore/\` (\`waypost-ui proto new <name>\`).
+- Prototypes live in \`design/explore/\` (\`waypost-ui proto new <name> --fixture <data.json>\`).
 `;
 
 export const WAYPOST_SNIPPET = `checks:
   - id: ui-static
     command: "waypost-ui static"
     report: ".waypost/ui-static.findings.json"
-    paths: ["src/**", "app/**", "apps/**", "ui/**", ".waypost-ui.baseline.json"]
+    paths: ["src/**", "app/**", "apps/**", "**/*.html", "ui/**", ".waypost-ui.baseline.json"]
     required: true
     requires_bin: "waypost-ui"
     timeout_seconds: 300`;

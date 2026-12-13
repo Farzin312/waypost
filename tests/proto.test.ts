@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { chromium } from "playwright";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { assertWaypostReport, makeRepo, readJson, runCli, runCliAsync } from "./helpers.js";
@@ -34,6 +36,73 @@ describe("waypost-ui proto", () => {
     const sheet = await sharp(path.join(out, "pricing-page.sheet.png")).metadata();
     expect(sheet.format).toBe("png");
     expect(sheet.height).toBe(48 + 16 + 40 + 540 + 16);
+  });
+
+  it("proto new fails loudly on a broken contract and only falls back when there is none", () => {
+    const tokens = { "src/tokens.css": ":root { --color-bg: #000; }\n" };
+    for (const broken of ['schema_version: "2"\ncolour: red\n', "tokens: [unclosed\n"]) {
+      const dir = makeRepo({ ...tokens, "ui/contract.v1.yaml": broken });
+      // An explicit --tokens must not hide the broken contract either.
+      for (const extra of [[], ["--tokens", "src/tokens.css"]]) {
+        const res = runCli(["proto", "new", "x", "--dir", dir, ...extra]);
+        expect(res.status).toBe(2);
+        expect(res.stderr).toContain("invalid contract");
+        expect(res.stderr).toContain("ui/contract.v1.yaml");
+        expect(res.stdout).toBe("");
+        expect(fs.existsSync(path.join(dir, "design/explore/x.html"))).toBe(false);
+      }
+    }
+    const bare = runCli(["proto", "new", "x", "--dir", makeRepo(tokens)]);
+    expect(bare.status, bare.stderr).toBe(0);
+    expect(bare.stdout).toContain("standalone variables");
+  });
+
+  it("proto new --fixture embeds JSON losslessly, cannot be broken out of, and is readable by the page", async () => {
+    const hostile = '{\n  "title": "</script><script>window.pwned = 1</script>",\n  "note": "<!-- <script> $& $1 & \\"q\\"",\n  "id": 12345678901234567890\n}\n';
+    const dir = makeRepo({ "fixtures/dense & hostile.json": "\uFEFF" + hostile });
+    const res = runCli(["proto", "new", "Feed", "--dir", dir, "--fixture", "fixtures/dense & hostile.json"]);
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout).toContain("with fixture fixtures/dense & hostile.json");
+    const file = path.join(dir, "design/explore/feed.html");
+    const html = fs.readFileSync(file, "utf8");
+    expect(html).toContain('<script id="waypost-fixture" type="application/json" data-source="fixtures/dense &amp; hostile.json">');
+    const body = /<script id="waypost-fixture"[^>]*>([\s\S]*?)<\/script>/.exec(html)![1]!;
+    expect(body).not.toContain("<");
+    expect(body).toContain("12345678901234567890"); // verbatim: big integers are not rounded
+    expect(JSON.parse(body)).toEqual(JSON.parse(hostile));
+
+    // The real browser agrees: same value, nothing injected.
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto(pathToFileURL(file).toString());
+      expect(await page.evaluate("fixture")).toEqual(JSON.parse(hostile));
+      expect(await page.evaluate("window.pwned")).toBeUndefined();
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+
+    // Without --fixture the starter carries no script at all.
+    expect(runCli(["proto", "new", "Plain", "--dir", dir]).status).toBe(0);
+    expect(fs.readFileSync(path.join(dir, "design/explore/plain.html"), "utf8")).not.toContain("<script");
+  });
+
+  it("proto new --fixture rejects missing, unreadable and invalid JSON without writing anything", () => {
+    const dir = makeRepo({ "bad.json": "{ nope", "empty.json": "", "data/x.json": "[]" });
+    for (const [fixture, message] of [
+      ["missing.json", "fixture not found: missing.json"],
+      ["bad.json", "fixture is not valid JSON"],
+      ["empty.json", "fixture is not valid JSON"],
+      ["data", "fixture could not be read"],
+    ] as const) {
+      const res = runCli(["proto", "new", "x", "--dir", dir, "--fixture", fixture]);
+      expect(res.status, fixture).toBe(2);
+      expect(res.stderr).toContain(message);
+      expect(fs.existsSync(path.join(dir, "design/explore/x.html"))).toBe(false);
+    }
   });
 
   it("proto shoot reports overflow and contrast problems in an exploration", async () => {

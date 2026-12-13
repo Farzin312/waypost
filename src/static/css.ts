@@ -7,7 +7,7 @@ import strictValuePlugin from "stylelint-declaration-strict-value";
 import { findGradients, findRawColors, isColorProperty } from "../core/colors.js";
 import type { Contract } from "../core/contract.js";
 import { fingerprint } from "../core/baseline.js";
-import { looksGenerated, parseSuppressions, type Scope } from "../core/files.js";
+import { looksGenerated, parseSuppressions, type Scope, type Suppressions } from "../core/files.js";
 import type { Finding } from "../core/types.js";
 
 export const RAW_COLOR_RULE = "waypost-ui/no-raw-color";
@@ -154,10 +154,9 @@ export async function checkCss(root: string, scope: Scope, contract: Contract): 
   const findings: Finding[] = [];
   const targets = scope.cssFiles.filter((f) => !scope.tokenFiles.has(f) && !scope.artFiles.has(f));
   for (const rel of targets) {
-    const abs = path.join(root, rel);
     let code: string;
     try {
-      code = fs.readFileSync(abs, "utf8");
+      code = fs.readFileSync(path.join(root, rel), "utf8");
     } catch (err) {
       findings.push({ code: "css_parse_error", severity: "warning", message: `Could not read CSS: ${(err as Error).message}`, path: rel });
       continue;
@@ -165,80 +164,91 @@ export async function checkCss(root: string, scope: Scope, contract: Contract): 
     if (looksGenerated(code)) continue; // minified / generated output is never hand-authored UI
     const sup = parseSuppressions(code);
     if (sup.file) continue;
-    let results: stylelint.LintResult[];
-    try {
-      ({ results } = await stylelint.lint({
-        code,
-        codeFilename: abs,
-        config,
-        configBasedir: root,
-        quietDeprecationWarnings: true,
-        // Repository files must not be able to switch the gate off: no ambient `.stylelintignore`
-        // (an empty ignore file is used instead of the cwd default), no default ignores, and
-        // `/* stylelint-disable */` comments are ignored (waypost-ui has its own audited suppressions).
-        ignorePath: EMPTY_IGNORE,
-        disableDefaultIgnores: true,
-        ignoreDisables: true,
-        allowEmptyInput: true,
-      }));
-    } catch (err) {
-      findings.push({
-        code: "css_parse_error",
-        severity: "warning",
-        message: `Could not lint CSS (skipped): ${(err as Error).message.split("\n")[0]}`,
-        path: rel,
-      });
+    findings.push(...(await lintCss(root, rel, code, config, sup)));
+  }
+  return findings;
+}
+
+/**
+ * Lint one CSS source belonging to `rel`. `code` must be positioned like the file itself (callers
+ * extracting a `<style>` block pad it), so reported lines are file lines. `sup` covers the whole file.
+ */
+export async function lintCss(root: string, rel: string, code: string, config: stylelint.Config, sup: Suppressions): Promise<Finding[]> {
+  const abs = path.join(root, rel);
+  const findings: Finding[] = [];
+  let results: stylelint.LintResult[];
+  try {
+    ({ results } = await stylelint.lint({
+      code,
+      codeFilename: abs,
+      config,
+      configBasedir: root,
+      quietDeprecationWarnings: true,
+      // Repository files must not be able to switch the gate off: no ambient `.stylelintignore`
+      // (an empty ignore file is used instead of the cwd default), no default ignores, and
+      // `/* stylelint-disable */` comments are ignored (waypost-ui has its own audited suppressions).
+      ignorePath: EMPTY_IGNORE,
+      disableDefaultIgnores: true,
+      ignoreDisables: true,
+      allowEmptyInput: true,
+    }));
+  } catch (err) {
+    findings.push({
+      code: "css_parse_error",
+      severity: "warning",
+      message: `Could not lint CSS (skipped): ${(err as Error).message.split("\n")[0]}`,
+      path: rel,
+    });
+    return findings;
+  }
+  const themed = tokenRanges(code, abs);
+  const inTheme = (line: number, column: number) => themed.some(([a, b]) => before(a, [line, column]) && before([line, column], b));
+  for (const result of results) {
+    if ((result as { ignored?: boolean }).ignored) {
+      findings.push({ code: "css_parse_error", severity: "warning", message: "stylelint reported this file as ignored; it was NOT checked.", path: rel });
       continue;
     }
-    const themed = tokenRanges(code, abs);
-    const inTheme = (line: number, column: number) => themed.some(([a, b]) => before(a, [line, column]) && before([line, column], b));
-    for (const result of results) {
-      if ((result as { ignored?: boolean }).ignored) {
-        findings.push({ code: "css_parse_error", severity: "warning", message: "stylelint reported this file as ignored; it was NOT checked.", path: rel });
-        continue;
+    if (result.parseErrors?.length && !result.warnings.some((w) => w.rule === "CssSyntaxError")) {
+      for (const e of result.parseErrors) {
+        findings.push({ code: "css_parse_error", severity: "warning", message: `Could not parse CSS: ${e.text}`, path: rel, ...(e.line ? { line: e.line } : {}) });
       }
-      if (result.parseErrors?.length && !result.warnings.some((w) => w.rule === "CssSyntaxError")) {
-        for (const e of result.parseErrors) {
-          findings.push({ code: "css_parse_error", severity: "warning", message: `Could not parse CSS: ${e.text}`, path: rel, ...(e.line ? { line: e.line } : {}) });
-        }
+    }
+    for (const w of result.warnings) {
+      const line = w.line;
+      // Our own rule skips @theme via the AST already; third-party warnings are filtered by exact position.
+      if (w.rule === STRICT_RULE && inTheme(line, w.column)) continue;
+      let m: RegExpExecArray | null;
+      let f: Finding | undefined;
+      if (w.rule === RAW_COLOR_RULE && (m = RAW_RE.exec(w.text))) {
+        const [, value, prop] = m;
+        f = {
+          code: "css_raw_color",
+          severity: "error",
+          message: `Raw color ${value} in \`${prop}\`. Use a token (var(--…)) from tokens.sources, or list this file/region in art_slots if it is bespoke art.`,
+          fingerprint: fingerprint("css_raw_color", rel, `${prop}:${value}`),
+        };
+      } else if (w.rule === RAW_COLOR_RULE && (m = GRAD_RE.exec(w.text))) {
+        const [, value, prop] = m;
+        f = {
+          code: "css_gradient",
+          severity: "error",
+          message: `Gradient ${value}() in \`${prop}\` while the contract sets forbid_gradients: true. Move it to a token or an art slot.`,
+          fingerprint: fingerprint("css_gradient", rel, `${prop}:${value}`),
+        };
+      } else if (w.rule === STRICT_RULE && (m = STRICT_RE.exec(w.text))) {
+        const [, value, prop] = m;
+        f = {
+          code: "css_strict_value",
+          severity: "error",
+          message: `Hard-coded value "${value}" in \`${prop}\` (css.strict_properties). Use a token variable instead.`,
+          fingerprint: fingerprint("css_strict_value", rel, `${prop}:${value}`),
+        };
+      } else if (w.rule === "CssSyntaxError") {
+        f = { code: "css_parse_error", severity: "warning", message: `Could not parse CSS: ${w.text}` };
       }
-      for (const w of result.warnings) {
-        const line = w.line;
-        // Our own rule skips @theme via the AST already; third-party warnings are filtered by exact position.
-        if (w.rule === STRICT_RULE && inTheme(line, w.column)) continue;
-        let m: RegExpExecArray | null;
-        let f: Finding | undefined;
-        if (w.rule === RAW_COLOR_RULE && (m = RAW_RE.exec(w.text))) {
-          const [, value, prop] = m;
-          f = {
-            code: "css_raw_color",
-            severity: "error",
-            message: `Raw color ${value} in \`${prop}\`. Use a token (var(--…)) from tokens.sources, or list this file/region in art_slots if it is bespoke art.`,
-            fingerprint: fingerprint("css_raw_color", rel, `${prop}:${value}`),
-          };
-        } else if (w.rule === RAW_COLOR_RULE && (m = GRAD_RE.exec(w.text))) {
-          const [, value, prop] = m;
-          f = {
-            code: "css_gradient",
-            severity: "error",
-            message: `Gradient ${value}() in \`${prop}\` while the contract sets forbid_gradients: true. Move it to a token or an art slot.`,
-            fingerprint: fingerprint("css_gradient", rel, `${prop}:${value}`),
-          };
-        } else if (w.rule === STRICT_RULE && (m = STRICT_RE.exec(w.text))) {
-          const [, value, prop] = m;
-          f = {
-            code: "css_strict_value",
-            severity: "error",
-            message: `Hard-coded value "${value}" in \`${prop}\` (css.strict_properties). Use a token variable instead.`,
-            fingerprint: fingerprint("css_strict_value", rel, `${prop}:${value}`),
-          };
-        } else if (w.rule === "CssSyntaxError") {
-          f = { code: "css_parse_error", severity: "warning", message: `Could not parse CSS: ${w.text}` };
-        }
-        if (!f) continue;
-        if (sup.isSuppressed(line, f.code)) continue;
-        findings.push({ ...f, path: rel, line, ratchetable: f.code !== "css_parse_error" });
-      }
+      if (!f) continue;
+      if (sup.isSuppressed(line, f.code)) continue;
+      findings.push({ ...f, path: rel, line, ratchetable: f.code !== "css_parse_error" });
     }
   }
   return findings;
