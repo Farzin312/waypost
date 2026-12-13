@@ -56,8 +56,9 @@ Starter checks use declared package scripts, Go and Cargo manifests, and Python
 test and Ruff configuration. A complete source scan seeds `enforce` when clean
 or `ratchet` with a tracked baseline when it finds existing violations.
 `--ci` generates a read-only workflow with detected branch filters and runtime
-setup. It installs Waypost once, runs `sync --check --offline --ref HEAD` before
-dependency installation, then runs `doctor --offline` before frozen verification.
+setup. It installs Waypost once (SHA-256 verified before `doctor --offline` and
+frozen verification), runs `sync --check --offline --ref HEAD` before dependency
+installation, and pins `waypost-ui` by commit SHA when UI checks are wired.
 Existing workflows are preserved unless you supply `--force`.
 It also configures weekly Dependabot updates for detected manifests and GitHub
 Actions. Dependabot groups minor and patch updates and opens separate PRs for
