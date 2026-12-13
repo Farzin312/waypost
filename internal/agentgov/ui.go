@@ -58,8 +58,14 @@ func UIChecks(view *repoview.View, packages []Package, force bool) (checks []con
 }
 
 var uiChangeGlobs = compmap.CompileGlobs([]string{
-	"**/*.tsx", "**/*.jsx", "**/*.css", "ui/**", "tokens/**", "DESIGN.md", UIBaselinePath, "**/" + UIBaselinePath,
+	"**/*.tsx", "**/*.jsx", "**/*.css", "**/*.scss", "**/*.vue", "**/*.svelte", "**/*.html",
+	"ui/**", "**/" + UIContractPath, "tokens/**", "DESIGN.md", UIBaselinePath, "**/" + UIBaselinePath,
 })
+
+func IsUICheck(c config.Check) bool {
+	return c.ID == UIStaticCheckID || c.RequiresBin == "waypost-ui" || c.Report == config.UIStaticReportPath ||
+		strings.HasPrefix(strings.TrimSpace(c.Command), "waypost-ui static")
+}
 
 func UIChanged(rel string) bool {
 	return compmap.MatchCompiled(uiChangeGlobs, rel)

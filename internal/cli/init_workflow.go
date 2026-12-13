@@ -29,7 +29,39 @@ const (
 	nodeAction            = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
 	pythonAction          = "actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405"
 	bunAction             = "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"
+	waypostUIGitRepo      = "https://github.com/Farzin312/waypost-ui.git"
+	waypostUIPinnedCommit = "f28b5801ca937e9ec4d6bb53a69013a00c92a83f"
 )
+
+func choosePreset(view *repoview.View, cm *compmap.Map) string {
+	var hasCPP, hasTS, hasPython bool
+	for _, c := range cm.Components {
+		switch c.Language {
+		case "cpp":
+			hasCPP = true
+		case "python":
+			hasPython = true
+		case "typescript", "javascript":
+			hasTS = true
+		}
+	}
+	if hasCPP || hasPython && hasDirectory(view, "tools") {
+		return "polyglot-native"
+	}
+	for rel, file := range view.Files {
+		if file.Regular() && (path.Base(rel) == "CMakeLists.txt" || path.Ext(rel) == ".uproject") &&
+			compmap.StaticComponentInput(path.Join(path.Dir(rel), "package.json")) {
+			return "polyglot-native"
+		}
+	}
+	if hasTS {
+		scripts := starterScripts(view, "package.json")
+		if typecheckScript(scripts) != "" && scripts["test"] != "" {
+			return "app-ts"
+		}
+	}
+	return "base"
+}
 
 func deployTrustPaths(view *repoview.View) []string {
 	literalGlob := strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]")
@@ -212,9 +244,12 @@ jobs:
       - uses: %[2]s
         with: { fetch-depth: 0, persist-credentials: false }
       - name: Validate committed Waypost policy
+        id: waypost
         run: |
-          WP="$(mktemp -d)"; trap 'rm -rf "$WP"' EXIT
+          WP="$RUNNER_TEMP/waypost-bin"
           GOBIN="$WP" CGO_ENABLED=0 GOENV=off GOWORK=off GOTOOLCHAIN=auto go install github.com/Farzin312/waypost/cmd/waypost@v%[3]s
+          echo "$WP" >> "$GITHUB_PATH"
+          echo "sha=$(sha256sum "$WP/waypost" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
           "$WP/waypost" sync --check --offline --ref HEAD
 `, branches, checkoutAction, version.CLIVersion)
 
@@ -321,22 +356,24 @@ jobs:
 
 	if needsUI {
 		fmt.Fprintf(&w, `      - name: Install pinned waypost-ui
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
         run: |
           UI_TOOLS="$(mktemp -d "$RUNNER_TEMP/waypost-ui.XXXXXX")"
-          cd "$UI_TOOLS"
-          npm install --prefix "$UI_TOOLS" --no-audit --no-fund --ignore-scripts %s
-          "$UI_TOOLS/node_modules/.bin/waypost-ui" --version
-          echo "$UI_TOOLS/node_modules/.bin" >> "$GITHUB_PATH"
-`, uiprovision.PinnedSpec)
+          git -C "$UI_TOOLS" init --quiet && git -C "$UI_TOOLS" fetch --quiet --depth=1 %s %s && git -C "$UI_TOOLS" checkout --quiet --detach FETCH_HEAD
+          npm --prefix "$UI_TOOLS" ci --include=dev --ignore-scripts --no-audit --no-fund && npm --prefix "$UI_TOOLS" run build
+          mkdir -p "$UI_TOOLS/bin" && ln -s "$UI_TOOLS/dist/cli.js" "$UI_TOOLS/bin/waypost-ui"
+          test "$("$UI_TOOLS/bin/waypost-ui" --version)" = "%s" && echo "$UI_TOOLS/bin" >> "$GITHUB_PATH"
+`, waypostUIGitRepo, waypostUIPinnedCommit, uiprovision.PinnedVersion)
 	}
 
-	fmt.Fprintf(&w, `      - name: Verify Waypost policy
+	w.WriteString(`      - name: Verify Waypost policy
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           unset WAYPOST_CI_BASE
-          WP="$(mktemp -d)"; trap 'rm -rf "$WP"' EXIT
-          GOBIN="$WP" CGO_ENABLED=0 GOENV=off GOWORK=off GOTOOLCHAIN=auto go install github.com/Farzin312/waypost/cmd/waypost@v%s
+          WP="$RUNNER_TEMP/waypost-bin"
+          echo "${{ steps.waypost.outputs.sha }}  $WP/waypost" | /usr/bin/sha256sum -c -
+          "$WP/waypost" doctor --offline
           [[ "$EVENT_BASE" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
           BASE="$EVENT_BASE"
           if [[ ! "$BASE" =~ ^(0{40}|0{64})$ ]]; then
@@ -345,7 +382,7 @@ jobs:
             BASE=refs/waypost/base
           fi
           "$WP/waypost" verify --mode ci --frozen --offline --allow-bootstrap --base "$BASE" --receipt "$RUNNER_TEMP/receipt.v1.json"
-`, version.CLIVersion)
+`)
 	return []byte(w.String())
 }
 

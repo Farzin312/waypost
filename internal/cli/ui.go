@@ -33,7 +33,10 @@ func runUI(args []string, w io.Writer) error {
 	if *format == "json" {
 		return writeJSON(w, result)
 	}
-	fmt.Fprintf(w, "%s (%s)\n", result.Path, result.Source)
+	fmt.Fprintf(w, "%s (%s) %s\n", result.Path, result.Source, result.Version)
+	if result.Outdated {
+		fmt.Fprintf(w, "WARN waypost-ui %s is older than the pinned %s\n", result.Version, uiprovision.PinnedVersion)
+	}
 	return nil
 }
 

@@ -34,7 +34,7 @@ func TestVerifyFallbackUIPathIsLocalOnly(t *testing.T) {
 	t.Setenv("WAYPOST_UI_SPEC", "")
 	sum := sha256.Sum256([]byte(uiprovision.PinnedSpec))
 	bin := filepath.Join("tools", uiprovision.Binary, fmt.Sprintf("%s-%x", uiprovision.PinnedVersion, sum[:6]), "node_modules", ".bin", uiprovision.Binary)
-	writeBoundaryFixture(t, cache, bin, "#!/bin/sh\nexit 0\n")
+	writeBoundaryFixture(t, cache, bin, "#!/bin/sh\necho 0.1.0\n")
 	if err := os.Chmod(filepath.Join(cache, bin), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -66,5 +66,15 @@ checks:
 	}
 	if _, err := exec.LookPath("waypost-ui"); err == nil {
 		t.Fatal("verify changed the process PATH")
+	}
+	// The command above succeeds for any executable on PATH. Verification
+	// must reject a broken shim even when the check itself only looks it up.
+	writeBoundaryFixture(t, bins, uiprovision.Binary, "#!/bin/sh\necho broken\n")
+	if err := os.Chmod(filepath.Join(bins, uiprovision.Binary), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Run(dir, Options{Mode: "ci", All: true, Base: "main", Frozen: true})
+	if err != nil || len(r.Checks) != 1 || r.Checks[0].Status != StatusFail {
+		t.Fatalf("broken shim: %+v %v", r, err)
 	}
 }

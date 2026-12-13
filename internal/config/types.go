@@ -139,6 +139,7 @@ type SkillRef struct {
 	ID           string   `yaml:"id" json:"id"`
 	Source       string   `yaml:"source" json:"source"`
 	Version      string   `yaml:"version,omitempty" json:"version,omitempty"`
+	SHA256       string   `yaml:"sha256,omitempty" json:"sha256,omitempty"`
 	Kind         string   `yaml:"kind,omitempty" json:"kind,omitempty"` // "invariant" | "crutch"
 	Authorized   bool     `yaml:"authorized,omitempty" json:"authorized,omitempty"`
 	Description  string   `yaml:"description,omitempty" json:"description,omitempty"`

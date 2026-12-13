@@ -1,0 +1,125 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/Farzin312/waypost/internal/agentgov"
+	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/lockfile"
+)
+
+func frozenFixture(t *testing.T, dir, policy string) {
+	t.Helper()
+	mustWriteFile(t, filepath.Join(dir, config.ConfigFileName), "schema_version: '1'\n"+policy)
+	cfg, err := config.Load(dir, config.LoadOptions{Mode: "ci", Offline: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockfile.Write(dir, lockfile.Generate(cfg)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkDoctor(t *testing.T, dir, status, needle string) {
+	t.Helper()
+	exit := 0
+	if status == "FAIL" {
+		exit = 1
+	}
+	data := command(t, exit, "doctor", "--dir", dir, "--offline", "--format", "json")
+	var r doctorReport
+	if err := json.Unmarshal(data, &r); err != nil || r.Status != status || !strings.Contains(string(data), needle) {
+		t.Fatalf("doctor = %s (%v)", data, err)
+	}
+}
+
+func TestDoctorPreflight(t *testing.T) {
+	dir := t.TempDir()
+	checkDoctor(t, dir, "FAIL", "missing .waypost.yaml")
+	mustWriteFile(t, filepath.Join(dir, config.ConfigFileName), "schema_version: '1'\n")
+	checkDoctor(t, dir, "FAIL", "missing .waypost.lock")
+	mustWriteFile(t, filepath.Join(dir, config.LocalConfigFileName), "invalid: [")
+	frozenFixture(t, dir, `checks:
+ - {id: skip, command: 'touch executed', requires_bin: missing-waypost-optional-bin, required: false}
+ - {id: go, command: 'touch executed', requires_bin: go}
+`)
+	checkDoctor(t, dir, "PASS", "requires_bin")
+	if _, err := os.Stat(filepath.Join(dir, "executed")); !os.IsNotExist(err) {
+		t.Fatalf("ran repository command: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(dir, config.ConfigFileName), "schema_version: '1'\nname: changed\n")
+	checkDoctor(t, dir, "FAIL", "sha256 mismatch")
+	mustWriteFile(t, filepath.Join(dir, lockfile.LockFileName), "lock: [")
+	checkDoctor(t, dir, "FAIL", "parse lockfile")
+	frozenFixture(t, dir, "checks: [{id: missing, command: 'touch executed', requires_bin: missing-waypost-required-bin}]\n")
+	checkDoctor(t, dir, "FAIL", "missing-waypost-required-bin")
+	frozenFixture(t, dir, "guard_policy: {mode: ratchet}\n")
+	checkDoctor(t, dir, "FAIL", "guard_baseline")
+	mustWriteFile(t, filepath.Join(dir, "package.json"), `{"dependencies":{"phaser":"1"}}`)
+	frozenFixture(t, dir, "")
+	checkDoctor(t, dir, "WARN", "ui_unwired")
+	frozenFixture(t, dir, "disable_checks: [ui-static]\n")
+	checkDoctor(t, dir, "PASS", "config")
+	for _, mode := range []string{"warn", "enforce", "ratchet"} {
+		frozenFixture(t, dir, "agents_policy: {mode: "+mode+"}\nskills: [{id: old, source: repo, kind: crutch, review_after: '2001-01-01'}]\n")
+		status := "FAIL"
+		if mode == "warn" {
+			status = "WARN"
+		}
+		checkDoctor(t, dir, status, "expired_crutch")
+	}
+}
+
+func TestDoctorUIAndForcedScaffold(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX test shim")
+	}
+	dir, bin := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("WAYPOST_UI_SPEC", "")
+	shim := filepath.Join(bin, "waypost-ui")
+	mustWriteFile(t, shim, `#!/bin/sh
+case "$1" in
+ --version) echo "$TEST_UI_VERSION";;
+ init) mkdir -p ui && echo "schema_version: '1'" > ui/contract.v1.yaml;;
+ *) exit 3;;
+esac
+`)
+	if err := os.Chmod(shim, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_UI_VERSION", "0.1.0")
+	command(t, 0, "init", "--dir", dir, "--ui", "on")
+	checkDoctor(t, dir, "WARN", "0.1.0")
+	t.Setenv("TEST_UI_VERSION", "0.2.0")
+	checkDoctor(t, dir, "PASS", "ui_contract")
+	if got := command(t, 0, "doctor", "--dir", dir); !strings.Contains(string(got), "Waypost doctor PASS") {
+		t.Fatal(string(got))
+	}
+	t.Setenv("TEST_UI_VERSION", "broken")
+	checkDoctor(t, dir, "FAIL", "semantic version")
+	t.Setenv("TEST_UI_VERSION", "0.2.0")
+	contract := filepath.Join(dir, agentgov.UIContractPath)
+	if err := os.Remove(contract); err != nil {
+		t.Fatal(err)
+	}
+	checkDoctor(t, dir, "FAIL", "ui_contract")
+	if _, err := os.Stat(contract); !os.IsNotExist(err) {
+		t.Fatalf("doctor scaffolded contract: %v", err)
+	}
+}
+
+func TestDoctorExpiredPolicyAndOptionalUI(t *testing.T) {
+	dir := t.TempDir()
+	frozenFixture(t, dir, "agents_policy: {mode: enforce}\nskills: [{id: old, source: example, kind: crutch, review_after: '2020-01-01'}]\n")
+	checkDoctor(t, dir, "FAIL", "skill:old")
+	frozenFixture(t, dir, "agents_policy: {mode: warn}\nrules: [{id: old, summary: Review, kind: crutch, review_after: '2020-01-01'}]\n")
+	checkDoctor(t, dir, "WARN", "rule:old")
+	frozenFixture(t, dir, "checks: [{id: ui-static, command: 'echo check', required: false}]\n")
+	checkDoctor(t, dir, "WARN", "ui_contract")
+}

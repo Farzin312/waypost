@@ -20,10 +20,14 @@ import (
 )
 
 func runSkills(args []string, stdout, stderr io.Writer) int {
-	baseline := len(args) > 0 && args[0] == "baseline"
 	run := runSkillsInventory
-	if baseline {
-		run, args = runSkillsBaseline, args[1:]
+	if len(args) > 0 {
+		switch args[0] {
+		case "baseline":
+			run, args = runSkillsBaseline, args[1:]
+		case "vet", "fetch":
+			run = runSkillIntake
+		}
 	}
 	exit, err := run(args, stdout)
 	if errors.Is(err, flag.ErrHelp) {

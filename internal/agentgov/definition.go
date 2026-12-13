@@ -2,6 +2,7 @@ package agentgov
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ type definition struct {
 	lines, descriptionChars, colorCount, prohibitionCount int
 	unknown, tools, skills, invalidReferences             []string
 	err                                                   string
+	digest                                                string
 }
 
 var skillFields = map[string]string{
@@ -43,6 +45,7 @@ var (
 )
 
 func (d *definition) parse(raw []byte, view *repoview.View) {
+	d.digest = fmt.Sprintf("%x", sha256.Sum256(raw))
 	d.lines = bytes.Count(raw, []byte{'\n'})
 	if len(raw) != 0 && raw[len(raw)-1] != '\n' {
 		d.lines++
@@ -120,6 +123,9 @@ func (d *definition) parseHeader(header string) error {
 		}
 		switch k {
 		case "name":
+			if d.ID == "" {
+				d.ID = v.Value
+			}
 			if !config.ValidDefinitionID(v.Value) || v.Value != d.ID {
 				invalid = append(invalid, k)
 			}
@@ -223,7 +229,17 @@ func values(node *yaml.Node) []string {
 }
 
 func invalidReferences(body, root string, view *repoview.View) []string {
-	var invalid []string
+	refs, invalid := skillLinks(body)
+	for _, rel := range refs {
+		if !view.Files[path.Join(root, rel)].Regular() {
+			invalid = append(invalid, rel)
+		}
+	}
+	slices.Sort(invalid)
+	return slices.Compact(invalid)
+}
+
+func skillLinks(body string) (refs, invalid []string) {
 	for _, pattern := range []*regexp.Regexp{inlineLink, referenceLink} {
 		for _, match := range pattern.FindAllStringSubmatch(body, -1) {
 			dest := strings.Trim(match[1], "<>")
@@ -235,12 +251,13 @@ func invalidReferences(body, root string, view *repoview.View) []string {
 				!strings.HasPrefix(rel, "./references/") && !strings.HasPrefix(candidate, "../references/") {
 				continue
 			}
-			if err != nil || !strings.HasPrefix(candidate, "references/") || !repopath.Valid(candidate) ||
-				!view.Files[path.Join(root, candidate)].Regular() {
+			if err != nil || !strings.HasPrefix(candidate, "references/") || !repopath.Valid(candidate) {
 				invalid = append(invalid, dest)
+			} else {
+				refs = append(refs, candidate)
 			}
 		}
 	}
-	slices.Sort(invalid)
-	return slices.Compact(invalid)
+	slices.Sort(refs)
+	return slices.Compact(refs), invalid
 }

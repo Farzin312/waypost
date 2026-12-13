@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -45,5 +46,43 @@ func TestTransactionRollsBackEveryPublishFailure(t *testing.T) {
 				t.Fatalf("journal was not recovered %v", err)
 			}
 		})
+	}
+}
+
+func TestSkillTransactionRollsBackReferencesAndMirror(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires symlink privilege")
+	}
+	repo := t.TempDir()
+	tx, close, err := Acquire(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer close()
+	mirror := Mutation{Path: ".claude/skills/example", New: []byte("../../.agents/skills/example"), SkillMirror: true}
+	bad := mirror
+	bad.New = []byte("../../other")
+	if err := tx.Commit(bad); err == nil {
+		t.Fatal("accepted unrelated symlink")
+	}
+	edits := []Mutation{{Path: ".agents/skills/example/SKILL.md", New: []byte("skill")}}
+	for n := 0; n < 7; n++ {
+		edits = append(edits, Mutation{Path: fmt.Sprintf(".agents/skills/example/references/%d.md", n), New: []byte("reference")})
+	}
+	edits = append(edits, mirror, Mutation{Path: ".waypost.yaml", New: []byte("policy")}, Mutation{Path: ".waypost.lock", New: []byte("lock")})
+	injected := errors.New("lock publication failed")
+	tx.publishFile = func(src, dest string) error {
+		if dest == ".waypost.lock" {
+			return injected
+		}
+		return tx.root.Rename(src, dest)
+	}
+	if err := tx.Commit(edits...); !errors.Is(err, injected) {
+		t.Fatalf("failed before last publication: %v", err)
+	}
+	for _, item := range edits {
+		if _, err := tx.root.Lstat(item.Path); !os.IsNotExist(err) {
+			t.Errorf("left %s behind: %v", item.Path, err)
+		}
 	}
 }

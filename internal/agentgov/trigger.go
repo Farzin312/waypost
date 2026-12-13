@@ -98,10 +98,8 @@ func (r *Report) compareTriggers(entries []triggerEntry, work *int) {
 			if !auto && (a.Trigger == "auto" || b.Trigger == "auto") {
 				continue
 			}
-			common := intersection(a.tokens, b.tokens)
-			union := len(a.tokens) + len(b.tokens) - common
-			identical := union > 0 && common == union
-			if !(auto && identical || common >= 4 && common*4 >= union*3) {
+			common := triggerOverlap(a.tokens, b.tokens, auto)
+			if common == 0 {
 				continue
 			}
 			first, second := key(a.Category, a.ID), key(b.Category, b.ID)
@@ -120,6 +118,15 @@ func (r *Report) compareTriggers(entries []triggerEntry, work *int) {
 			}
 		}
 	}
+}
+
+func triggerOverlap(a, b map[string]bool, matchExact bool) int {
+	common := intersection(a, b)
+	union := len(a) + len(b) - common
+	if matchExact && common == union || common >= 4 && common*4 >= union*3 {
+		return common
+	}
+	return 0
 }
 
 func intersection(a, b map[string]bool) int {

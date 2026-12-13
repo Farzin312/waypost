@@ -16,6 +16,7 @@ import (
 
 func TestOfflineInspectsEffectivePolicyAndPinsWithoutTools(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("PATH", dir) // Isolate the separate shadowed-binary probe.
 	writeFixture(t, dir, config.ConfigFileName, `schema_version: '1'
 extends: 'builtin:base@1.1.0'
 rules:
@@ -42,7 +43,7 @@ pins:
 	if err != nil || !report.Offline || report.SchemaVersion != "1" {
 		t.Fatalf("report: %+v, %v", report, err)
 	}
-	if !slices.Equal(report.StalePresets, []StalePreset{{"builtin:base@1.1.0", "builtin:base@1.2.0"}}) {
+	if !slices.Equal(report.StalePresets, []StalePreset{{"builtin:base@1.1.0", "builtin:base@1.3.0"}}) {
 		t.Errorf("stale presets: %+v", report.StalePresets)
 	}
 	want := []Crutch{{"rule", "old-rule", "2025-03-31"}, {"skill", "old-skill", "2025-03-31"}, {"agent", "old-agent", "2025-03-31"}}
@@ -105,6 +106,7 @@ func TestSemverUpdateKinds(t *testing.T) {
 
 func TestNativeChecksKeepPartialResultsAndSkipUnavailablePip(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("PATH", dir)
 	for _, name := range []string{"go.mod", "package.json", "requirements.txt", "ui/contract.v1.yaml"} {
 		writeFixture(t, dir, name, "{}")
 	}
@@ -154,9 +156,11 @@ func writeFixture(t *testing.T, dir, rel, raw string) {
 }
 
 func TestOutdatedPipIgnoresRepositoryModule(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
+	python, err := exec.LookPath("python3")
+	if err != nil {
 		t.Skip("python3 is unavailable")
 	}
+	t.Setenv("PATH", filepath.Dir(python))
 	dir := t.TempDir()
 	writeFixture(t, dir, "requirements.txt", "")
 	writeFixture(t, dir, "pip.py", "# Deliberately empty local module.\n")

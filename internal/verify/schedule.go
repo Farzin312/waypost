@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,20 +9,31 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"github.com/Farzin312/waypost/internal/repoview"
-	"github.com/Farzin312/waypost/internal/shellcmd"
 	"sync"
 
 	"github.com/Farzin312/waypost/internal/changeplan"
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/gitdiff"
+	"github.com/Farzin312/waypost/internal/repoview"
+	"github.com/Farzin312/waypost/internal/shellcmd"
+	"github.com/Farzin312/waypost/internal/uiprovision"
 )
 
 type handoff struct {
 	file, base, head string
 	uiPath           string
 	uiError          error
+}
+
+func (h *handoff) resolveUI(ctx context.Context) func() {
+	result, err := uiprovision.Ensure(uiprovision.Options{Mode: "local", Context: ctx})
+	if err != nil {
+		h.uiError = err
+		return func() {}
+	}
+	var cleanup func()
+	h.uiPath, cleanup, h.uiError = uiprovision.WithPath(result.Path)
+	return cleanup
 }
 
 func handoffFile(snap *gitdiff.Snapshot) (handoff, func(), error) {

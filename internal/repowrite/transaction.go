@@ -17,13 +17,16 @@ import (
 )
 
 const journalName = "sync-transaction.json"
+const maxJournalBytes = 34 << 20
+const maxMutations = 11 // Eight skill files, mirror, config, lock.
 
 type Mutation struct {
-	Path  string
-	Old   []byte
-	New   []byte
-	Mode  fs.FileMode
-	Stage string
+	Path        string
+	Old         []byte
+	New         []byte
+	Mode        fs.FileMode
+	Stage       string
+	SkillMirror bool `json:",omitempty"`
 }
 
 type Transaction struct {
@@ -125,9 +128,33 @@ func Read(repo, rel string) ([]byte, error) {
 
 func Same(a, b []byte) bool { return (a == nil) == (b == nil) && bytes.Equal(a, b) }
 
+// Mirrors are create-only. The journal can never redirect a policy write
+// through a link or install a target outside the canonical skill directory.
+func (m Mutation) valid() bool {
+	if !repopath.Valid(m.Path) || strings.EqualFold(m.Path, ".waypost.local.yaml") {
+		return false
+	}
+	if !m.SkillMirror {
+		return true
+	}
+	id := filepath.Base(m.Path)
+	return m.Old == nil && m.Stage == "" && m.Path == ".claude/skills/"+id && string(m.New) == "../../.agents/skills/"+id
+}
+
+func (t *Transaction) current(item Mutation) ([]byte, error) {
+	if item.SkillMirror {
+		if target, err := t.root.Readlink(item.Path); err == nil {
+			return []byte(filepath.ToSlash(target)), nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return Read(t.repo, item.Path)
+}
+
 func (t *Transaction) expect() error {
 	for _, item := range t.mutations {
-		live, err := Read(t.repo, item.Path)
+		live, err := t.current(item)
 		if err != nil {
 			return err
 		}
@@ -140,7 +167,7 @@ func (t *Transaction) expect() error {
 
 func (t *Transaction) recover() error {
 	file := filepath.Join(t.meta, journalName)
-	raw, err := repopath.Read(t.meta, journalName, 34<<20)
+	raw, err := repopath.Read(t.meta, journalName, maxJournalBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -151,18 +178,18 @@ func (t *Transaction) recover() error {
 	if err = json.Unmarshal(raw, &mutations); err != nil {
 		return fmt.Errorf("read sync journal: %w", err)
 	}
-	if len(mutations) == 0 || len(mutations) > 3 {
+	if len(mutations) == 0 || len(mutations) > maxMutations {
 		return errors.New("invalid sync journal")
 	}
 	seen := make(map[string]bool)
 	for _, item := range mutations {
-		if !repopath.Valid(item.Path) || seen[item.Path] || strings.EqualFold(item.Path, ".waypost.local.yaml") ||
+		if !item.valid() || seen[item.Path] ||
 			(item.Stage != "" && (!repopath.Valid(item.Stage) || filepath.Dir(item.Stage) != filepath.Dir(item.Path) ||
 				!strings.HasPrefix(filepath.Base(item.Stage), ".waypost-stage-"))) {
 			return fmt.Errorf("invalid sync recovery path %q", item.Path)
 		}
 		seen[item.Path] = true
-		live, err := Read(t.repo, item.Path)
+		live, err := t.current(item)
 		if err != nil {
 			return err
 		}
@@ -172,7 +199,7 @@ func (t *Transaction) recover() error {
 	}
 	for i := len(mutations) - 1; i >= 0; i-- {
 		item := mutations[i]
-		live, err := Read(t.repo, item.Path)
+		live, err := t.current(item)
 		if err != nil {
 			return err
 		}
@@ -223,12 +250,12 @@ func (t *Transaction) commit() error {
 	if len(t.mutations) == 0 {
 		return nil
 	}
-	if len(t.mutations) > 3 {
+	if len(t.mutations) > maxMutations {
 		return errors.New("too many policy files in one transaction")
 	}
 	seen := make(map[string]bool)
 	for _, item := range t.mutations {
-		if !repopath.Valid(item.Path) || seen[item.Path] || strings.EqualFold(item.Path, ".waypost.local.yaml") || len(item.New) > repopath.MaxPolicyBytes {
+		if !item.valid() || seen[item.Path] || len(item.New) > repopath.MaxPolicyBytes {
 			return fmt.Errorf("invalid policy publication %q", item.Path)
 		}
 		seen[item.Path] = true
@@ -246,7 +273,7 @@ func (t *Transaction) commit() error {
 			}
 			item.Mode = info.Mode().Perm()
 		}
-		if item.New != nil {
+		if item.New != nil && !item.SkillMirror {
 			item.Stage = filepath.ToSlash(filepath.Join(filepath.Dir(item.Path), ".waypost-stage-"+rand.Text()))
 		}
 	}
@@ -254,6 +281,9 @@ func (t *Transaction) commit() error {
 	raw, err := json.Marshal(t.mutations)
 	if err != nil {
 		return err
+	}
+	if len(raw) > maxJournalBytes {
+		return errors.New("transaction exceeds journal limit")
 	}
 	journal, err := stage(t.meta, raw, 0o600)
 	if err != nil {
@@ -281,11 +311,15 @@ func (t *Transaction) commit() error {
 		return errors.Join(err, t.recover())
 	}
 	for _, item := range t.mutations {
-		live, err := Read(t.repo, item.Path)
+		live, err := t.current(item)
 		if err == nil && !Same(live, item.Old) {
 			err = fmt.Errorf("%s changed before publication", item.Path)
 		}
-		if err == nil && item.New == nil {
+		if err == nil && item.SkillMirror {
+			if err = t.root.MkdirAll(filepath.Dir(item.Path), 0o755); err == nil {
+				err = t.root.Symlink(string(item.New), item.Path)
+			}
+		} else if err == nil && item.New == nil {
 			err = t.root.Remove(item.Path)
 		} else if err == nil {
 			err = t.publishFile(item.Stage, item.Path)

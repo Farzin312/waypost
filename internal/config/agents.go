@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Farzin312/waypost/internal/remote"
 	"github.com/Farzin312/waypost/internal/repopath"
 	"gopkg.in/yaml.v3"
 )
@@ -60,7 +61,7 @@ func (a *RepoAgent) UnmarshalYAML(node *yaml.Node) error {
 func (s *SkillRef) UnmarshalYAML(node *yaml.Node) error {
 	// Empty tags retain the v0.3 decoder behavior for existing fields.
 	if err := validateMetadataYAML(node, "skill", map[string]string{
-		"id": "", "source": "", "version": "", "kind": "", "authorized": "", "description": "",
+		"id": "", "source": "", "version": "", "kind": "", "authorized": "", "description": "", "sha256": "!!str",
 	}); err != nil {
 		return err
 	}
@@ -78,6 +79,9 @@ func validateMetadataYAML(node *yaml.Node, category string, fields map[string]st
 	}
 	for key, value := range values {
 		n := unalias(&value)
+		if key == "sha256" && !remote.IsValidSHA256Hex(n.Value) {
+			return fmt.Errorf("line %d: invalid skill sha256", value.Line)
+		}
 		if tag, ok := fields[key]; ok {
 			if tag == "" || n.ShortTag() == tag {
 				continue

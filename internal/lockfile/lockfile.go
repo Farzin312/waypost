@@ -38,6 +38,7 @@ type LockedSkill struct {
 	ID         string `yaml:"id" json:"id"`
 	Source     string `yaml:"source" json:"source"`
 	Version    string `yaml:"version,omitempty" json:"version,omitempty"`
+	SHA256     string `yaml:"sha256,omitempty" json:"sha256,omitempty"`
 	Kind       string `yaml:"kind,omitempty" json:"kind,omitempty"`
 	Authorized bool   `yaml:"authorized" json:"authorized"`
 }
@@ -74,6 +75,7 @@ func Generate(res *config.ResolvedConfig) Lockfile {
 			ID:         s.ID,
 			Source:     s.Source,
 			Version:    s.Version,
+			SHA256:     s.SHA256,
 			Kind:       s.Kind,
 			Authorized: s.Authorized,
 		})
@@ -190,7 +192,7 @@ func VerifyParsed(lf *Lockfile, digest string, canonicalRes *config.ResolvedConf
 	}
 	for _, s := range canonicalRes.Effective.Skills {
 		prev, ok := lockedSkills[s.ID]
-		if s.Authorized && (!ok || !prev.Authorized || prev.Source != s.Source || prev.Version != s.Version) {
+		if s.Authorized && (!ok || !prev.Authorized || prev.Source != s.Source || prev.Version != s.Version || prev.SHA256 != s.SHA256) {
 			res.AuthorizationEscalation = append(res.AuthorizationEscalation,
 				fmt.Sprintf("skill %q newly authorized or source/version changed (%s@%s)", s.ID, s.Source, s.Version))
 		}
@@ -244,6 +246,11 @@ func ParseBytes(b []byte) (*Lockfile, string, error) {
 	}
 	if err := dec.Decode(new(yaml.Node)); err != io.EOF {
 		return nil, "", fmt.Errorf("parse lockfile: expected one YAML document")
+	}
+	for _, skill := range lf.Skills {
+		if skill.SHA256 != "" && !remote.IsValidSHA256Hex(skill.SHA256) {
+			return nil, "", fmt.Errorf("invalid locked skill sha256 for %q", skill.ID)
+		}
 	}
 	return &lf, sha256Hex(b), nil
 }

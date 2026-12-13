@@ -19,15 +19,14 @@ const (
 )
 
 type Inventory struct {
-	view                                  *repoview.View
-	definitions                           map[string]definition
-	findings                              []Finding
-	dirs                                  map[string]bool
-	paths                                 []string
-	incomplete                            bool
-	remaining                             int
-	stackScanned, stackComplete, supabase bool
-	ui                                    []Package
+	view        *repoview.View
+	definitions map[string]definition
+	findings    []Finding
+	dirs        map[string]bool
+	paths       []string
+	incomplete  bool
+	remaining   int
+	stack       *stack
 }
 
 type definitionRoot struct {

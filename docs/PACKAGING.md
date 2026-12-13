@@ -26,4 +26,13 @@ Fetching or referencing an external preset, skill, or provider **never auto-exec
 
 ## Repository governance and UI checks
 
+Skill intake downloads only the pinned `SKILL.md` and directly linked
+`references/*.md` over HTTPS. The total limit is eight files and 512 KiB.
+It never runs scripts or hooks. The optional `sha256` pins the installed
+`SKILL.md`, and `version` records the source repository and short commit ID.
+
+New installations and generated CI use `waypost-ui@0.2.0`. A working
+`--version` of at least 0.1.0 remains supported. `waypost doctor` warns
+about older supported versions without installing tools.
+
 Waypost's governance scanner, mirror validation, and report parser are part of the pure-Go binary. For repositories that use the `app-ui` preset, the generated policy invokes `waypost:ui` through the project's package manager or invokes the separate `waypost-ui` executable. Provision the declared check executable in the CI environment. The check writes its v1 JSON report to the private `WAYPOST_REPORT_PATH` supplied on each attempt. Verification includes bounded findings in the ordinary v1 receipt.

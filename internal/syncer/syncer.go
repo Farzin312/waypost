@@ -73,7 +73,7 @@ type inspection struct {
 func (s *inspection) add(kind, subject, detail, hint string) {
 	severity := "blocking"
 	switch kind {
-	case "unwired_script", "empty_component", "expired_crutch", "script_unknown", "boundary_violation", "preset_outdated":
+	case "unwired_script", "ui_unwired", "empty_component", "expired_crutch", "script_unknown", "boundary_violation", "preset_outdated":
 		severity = "advisory"
 	}
 	s.Items = append(s.Items, Item{Kind: kind, Subject: subject, Detail: detail, Hint: hint, Severity: severity, Fixable: hint == applyHint})
@@ -592,19 +592,22 @@ func (s *inspection) inspectGovernance(cfg *config.Config, cm *compmap.Map, now 
 }
 
 func (s *inspection) inspectUIChecks(cfg *config.Config) {
-	if !slices.Contains(cfg.Policy.TrustPaths, "ui/**") || slices.Contains(cfg.DisableChecks, agentgov.UIStaticCheckID) {
+	if slices.Contains(cfg.DisableChecks, agentgov.UIStaticCheckID) {
 		return
 	}
 	if slices.ContainsFunc(cfg.Checks, func(c config.Check) bool {
-		return c.ID == agentgov.UIStaticCheckID && c.Workdir == "" && c.RequiresBin == "waypost-ui"
+		return (c.Workdir == "" || c.Workdir == ".") && agentgov.IsUICheck(c)
 	}) {
 		return
 	}
-	checks, _ := agentgov.UIChecks(s.view, agentgov.UIPackages(s.view), false)
+	checks, needsSetup := agentgov.UIChecks(s.view, agentgov.UIPackages(s.view), false)
+	if needsSetup && len(checks) == 0 && !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck) {
+		s.add("ui_unwired", agentgov.UIStaticCheckID, "UI detected without a contract or check", "run: waypost-ui init && waypost sync --apply")
+	}
 	s.uiChecks = make(map[string]config.Check)
 	for _, check := range checks {
 		if slices.Contains(cfg.DisableChecks, check.ID) || slices.ContainsFunc(cfg.Checks, func(c config.Check) bool {
-			return c.ID == check.ID || c.Workdir == check.Workdir && c.Report == config.UIStaticReportPath
+			return c.ID == check.ID || c.Workdir == check.Workdir && agentgov.IsUICheck(c)
 		}) {
 			continue
 		}

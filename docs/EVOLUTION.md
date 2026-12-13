@@ -1,5 +1,12 @@
 # Growing With Newer AI Models & Agents
 
+## v0.5.0
+
+Preset 1.3.0 adds preflight guidance. New commands include `doctor`, `skills vet`
+and `skills fetch`. UI discovery now covers greenfield, HTML and mixed native
+projects. Schema and resolver versions stay at 1. The optional skill `sha256`
+is omitted when unset, preserving older locks and all prior preset bytes.
+
 ## v0.4.0
 
 Preset 1.2.0 adds the `app-ui` preset and guidance for durable checks, skill consolidation, and crutch pruning. Agents and skills can be governed by an opt-in v1 policy. Warn mode helps with adoption, ratchet mode permits a committed and shrinking inventory of findings, and enforce mode requires live compliance. CI uses the target branch policy and allowances. Structured check reports add bounded diagnostics to v1 receipts.

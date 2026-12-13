@@ -113,3 +113,31 @@ func (d configDocument) graduate() bool {
 	}
 	return b.Kind == yaml.MappingNode && b.Anchor == "" && setString(b, "mode", "enforce")
 }
+
+// RegisterSkill edits only the skill entry, retaining comments and unrelated
+// settings. Resolve and lock the returned document before publishing it.
+func RegisterSkill(raw []byte, skill config.SkillRef) ([]byte, error) {
+	doc, err := parseDocument(raw)
+	if err != nil {
+		return nil, err
+	}
+	seq, ok := doc.sequence("skills")
+	if !ok {
+		return nil, errors.New("skills must be an editable list")
+	}
+	var node yaml.Node
+	if err := node.Encode(skill); err != nil {
+		return nil, err
+	}
+	for i, item := range seq.Content {
+		if field := findField(item, "id"); field != nil && field.Value == skill.ID {
+			if item.Anchor != "" {
+				return nil, errors.New("cannot replace an anchored skill")
+			}
+			seq.Content[i] = &node
+			return doc.marshal()
+		}
+	}
+	seq.Content = append(seq.Content, &node)
+	return doc.marshal()
+}

@@ -59,7 +59,7 @@ func TestResolutionAndDisabledInstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cache, "tools")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("disabled install created cache: %v", err)
 	}
-	const script = "#!/bin/sh\nexit 0\n"
+	const script = "#!/bin/sh\necho 0.1.0\n"
 	local := filepath.Join(home, Binary, "dist", "cli.js")
 	put(t, local, script, 0o755)
 	legacy := filepath.Join(cache, "tools", Binary, PinnedVersion, "node_modules", ".bin", Binary)
@@ -70,7 +70,7 @@ func TestResolutionAndDisabledInstall(t *testing.T) {
 	cacheBin := cacheExecutable(cache, PinnedVersion, PinnedSpec)
 	put(t, cacheBin, script, 0o755)
 	pathBin := filepath.Join(bins, Binary)
-	for _, want := range []Result{{cacheBin, "cache"}, {pathBin, "path"}} {
+	for _, want := range []Result{{cacheBin, "cache", "0.1.0", true}, {pathBin, "path", "0.1.0", true}} {
 		if want.Source == "path" {
 			put(t, pathBin, script, 0o755)
 		}
@@ -97,7 +97,7 @@ for last; do :; done
 [ "$last" = "$TEST_NPM_SPEC" ]
 printf '%s\n' "$3" >> "$TEST_NPM_CALLS"
 mkdir -p "$3/node_modules/.bin"
-printf '#!/bin/sh\n[ "$1" = --version ]\n' > "$3/node_modules/.bin/waypost-ui"
+printf '#!/bin/sh\n[ "$1" = --version ] && echo 0.2.0\n' > "$3/node_modules/.bin/waypost-ui"
 chmod +x "$3/node_modules/.bin/waypost-ui"
 `, 0o755)
 	cacheBin := cacheExecutable(cache, PinnedVersion, PinnedSpec)
@@ -207,5 +207,45 @@ func TestRealNPMInstallsOverrideWithoutChangingPackage(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(pkg, "node_modules")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("source node_modules: %v", err)
+	}
+}
+
+func TestPathRequiresSupportedVersion(t *testing.T) {
+	isolated(t)
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for _, tc := range []struct {
+		command, version string
+		outdated         bool
+	}{
+		{"echo waypost-ui v0.1.0", "0.1.0", true},
+		{"echo 0.2.0-rc.1", "0.2.0-rc.1", true},
+		{"echo 0.2.0+build.7", "0.2.0+build.7", false},
+		{"echo 0.10.0", "0.10.0", false},
+		{"echo 0.1.0-rc.1", "", false},
+		{"echo 0.0.99", "", false},
+		{"echo 0.2.0-01", "", false},
+		{"echo 0.2", "", false},
+		{"echo 01.2.3", "", false},
+		{"echo broken", "", false},
+		{"exit 0", "", false},
+		{"echo 0.2.0; exit 1", "", false},
+	} {
+		put(t, filepath.Join(dir, Binary), "#!/bin/sh\n"+tc.command+"\n", 0o755)
+		got, err := Ensure(Options{Offline: true})
+		if (err != nil) != (tc.version == "") || got.Version != tc.version || got.Outdated != tc.outdated {
+			t.Errorf("%s: %+v %v", tc.command, got, err)
+		}
+	}
+}
+
+func TestOfflineAllowsPreviousKeyedCache(t *testing.T) {
+	_, cache := isolated(t)
+	t.Setenv("PATH", t.TempDir())
+	legacy := cacheExecutable(cache, "0.1.0", "waypost-ui@0.1.0")
+	put(t, legacy, "#!/bin/sh\necho 0.1.0\n", 0o755)
+	got, err := ensure(Options{Offline: true}, nil)
+	if err != nil || got.Path != legacy || !got.Outdated {
+		t.Fatalf("previous version: %+v %v", got, err)
 	}
 }

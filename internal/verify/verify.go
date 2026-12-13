@@ -527,17 +527,14 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 		rec.Summary.Outcome = StatusFail
 		return rec, nil
 	}
-	if mode == "local" && !opts.Offline && ctx.Err() == nil && slices.ContainsFunc(plan.Checks, func(check changeplan.Check) bool {
+	if ctx.Err() == nil && slices.ContainsFunc(plan.Checks, func(check changeplan.Check) bool {
 		return check.Selected && check.Check.RequiresBin == uiprovision.Binary
 	}) {
-		if _, err := exec.LookPath(uiprovision.Binary); err != nil {
-			result, err := uiprovision.Ensure(uiprovision.Options{Mode: mode, Context: ctx})
-			if err == nil {
-				var cleanup func()
-				input.uiPath, cleanup, err = uiprovision.WithPath(result.Path)
-				defer cleanup()
-			}
-			input.uiError = err
+		if bin, err := exec.LookPath(uiprovision.Binary); err == nil {
+			_, _, input.uiError = uiprovision.CheckVersion(ctx, bin)
+		} else if mode == "local" && !opts.Offline {
+			cleanup := input.resolveUI(ctx)
+			defer cleanup()
 		}
 	}
 	safe := mode == "local" && !plan.Full && input.file != "" && safeChanges(plan, headView, head.Map)
@@ -735,11 +732,11 @@ func executeCheckContext(parent context.Context, repoDir string, sc changeplan.C
 		uiPath = input.uiPath
 	}
 	if chk.RequiresBin != "" && uiPath == "" {
-		if _, err := exec.LookPath(chk.RequiresBin); err != nil {
+		if _, err := exec.LookPath(chk.RequiresBin); err != nil || chk.RequiresBin == uiprovision.Binary && input.uiError != nil {
 			cr.ExitCode = 127
 			cr.Reason = fmt.Sprintf("required executable %q not found in PATH", chk.RequiresBin)
 			if chk.RequiresBin == uiprovision.Binary && input.uiError != nil {
-				cr.Reason += ": " + input.uiError.Error()
+				cr.Reason = input.uiError.Error()
 			}
 			if req {
 				cr.Status = StatusFail

@@ -197,15 +197,14 @@ func TestInitWorkflowSelectsPinnedRuntimeAndBranches(t *testing.T) {
 			if fixture.install != "" && strings.Index(body, fixture.install) < preflight {
 				t.Fatalf("missing or premature install %q: %s", fixture.install, body)
 			}
-			for _, needle := range []string{"permissions: { contents: read }", "fetch-depth: 0", "persist-credentials: false", "git update-ref refs/waypost/base", "github.run_id", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "unset WAYPOST_CI_BASE", "mktemp -d"} {
+			for _, needle := range []string{"permissions: { contents: read }", "fetch-depth: 0", "persist-credentials: false", "git update-ref refs/waypost/base", "github.run_id", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "unset WAYPOST_CI_BASE", "$RUNNER_TEMP/waypost-bin", "$GITHUB_PATH", "sha256sum -c -", "doctor --offline"} {
 				if !strings.Contains(body, needle) {
 					t.Fatalf("missing %q: %s", needle, body)
 				}
 			}
-			for _, forbidden := range []string{"GITHUB_ENV", "$RUNNER_TEMP/waypost"} {
-				if strings.Contains(body, forbidden) {
-					t.Fatalf("workflow must not trust install-writable state %q: %s", forbidden, body)
-				}
+			if strings.Count(body, "go install ") != 1 || strings.Contains(body, "GITHUB_ENV") ||
+				strings.Index(body, "sha256sum -c -") > strings.Index(body, "doctor --offline") {
+				t.Fatalf("expected a single, integrity-checked install: %s", body)
 			}
 			if len(strings.Split(body, "\n")) > 52 {
 				t.Fatalf("workflow exceeded 51 lines: %s", body)

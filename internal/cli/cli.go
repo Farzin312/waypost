@@ -63,6 +63,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runGraph(rest, stdout, stderr)
 	case "skills":
 		return runSkills(rest, stdout, stderr)
+	case "doctor":
+		return runDoctor(rest, stdout, stderr)
 	case "guard":
 		return runGuard(rest, stdout, stderr)
 	case "ui":
@@ -118,7 +120,10 @@ Usage:
   waypost context [--changed] [--base <ref>] [--recent N] [--offline] [--providers] [--format text|json] [--dir .]
   waypost graph   [--changed] [--base <ref>] [--check-boundaries] [--update-baseline] [--mermaid] [--offline] [--format text|json] [--dir .]
   waypost verify  [--mode local|ci] [--base <ref>] [--frozen] [--offline] [--all] [--jobs N] [--allow-bootstrap] [--providers] [--receipt <path>] [--markdown <path>] [--format text|json] [--dir .]
+  waypost doctor  [--dir .] [--offline] [--format text|json]
   waypost skills  [--ref REF] [--offline] [--format text|json] [--check] [--dir .]
+  waypost skills vet <path|github:owner/repo/path/SKILL.md@SHA> [--dir .] [--offline] [--format text|json]
+  waypost skills fetch <github:owner/repo/path/SKILL.md@SHA> [--id ID] [--register] [--kind crutch|invariant] [--review-after YYYY-MM-DD] [--trigger on-demand|auto] [--claude-mirror] [--force] [--dir .] [--format text|json]
   waypost skills baseline --write [--offline] [--dir .]
   waypost guard   [--ref REF] [--base REF] [--offline] [--format text|json] [--check] [--dir .]
   waypost guard baseline --write [--offline] [--dir .]
@@ -204,7 +209,7 @@ func runInit(args []string, stdout io.Writer) error {
 	chosen := *presetName
 	if chosen == "" || chosen == "auto" {
 		chosen = choosePreset(view, inferredMap)
-		if len(uiPackages) != 0 {
+		if chosen != "polyglot-native" && (*uiMode == "on" || len(uiPackages) != 0) {
 			chosen = "app-ui"
 		}
 	}
@@ -221,7 +226,8 @@ func runInit(args []string, stdout io.Writer) error {
 	}
 
 	initCfg.Policy.TrustPaths = []string{".agents", ".agents/**", ".claude", ".claude/**"}
-	if len(uiPackages) > 0 || chosen == "app-ui" {
+	hasUI := *uiMode == "on" || len(uiPackages) > 0 || chosen == "app-ui"
+	if hasUI {
 		initCfg.Policy.TrustPaths = append(initCfg.Policy.TrustPaths, agentgov.UIContractPath, "**/"+agentgov.UIContractPath,
 			agentgov.UIBaselinePath, "**/"+agentgov.UIBaselinePath)
 	}
@@ -277,8 +283,8 @@ func runInit(args []string, stdout io.Writer) error {
 		}
 	}
 	initCfg.Checks = inferStarterChecks(view, inferredMap)
-	wireUI := *uiMode != "off" && len(uiPackages) > 0
-	if *uiMode == "off" && (len(uiPackages) > 0 || chosen == "app-ui") {
+	wireUI := *uiMode != "off" && hasUI
+	if *uiMode == "off" {
 		initCfg.DisableChecks = append(initCfg.DisableChecks, agentgov.UIStaticCheckID)
 	} else if wireUI {
 		initCfg.Checks = append(initCfg.Checks, agentgov.RootUIStaticCheck())
@@ -476,30 +482,6 @@ func runInit(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "  CLAUDE.md:  %s\n", claudeNote)
 	}
 	return nil
-}
-
-func choosePreset(view *repoview.View, cm *compmap.Map) string {
-	var hasCPP, hasTS, hasPython bool
-	for _, c := range cm.Components {
-		switch c.Language {
-		case "cpp":
-			hasCPP = true
-		case "python":
-			hasPython = true
-		case "typescript", "javascript":
-			hasTS = true
-		}
-	}
-	if hasCPP || hasPython && hasDirectory(view, "tools") {
-		return "polyglot-native"
-	}
-	if hasTS {
-		scripts := starterScripts(view, "package.json")
-		if typecheckScript(scripts) != "" && scripts["test"] != "" {
-			return "app-ts"
-		}
-	}
-	return "base"
 }
 
 func starterScripts(view *repoview.View, name string) map[string]string {

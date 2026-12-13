@@ -36,6 +36,24 @@ Start with `on-demand`. An `auto` description needs explicit **Use when** and **
 
 The defaults allow eight skills, four agents, four automatic entries in total, and 320 description characters. Skills have a 160-line default cap with an advisory above 120 lines. Agents have a 120-line cap.
 
+## Review a third-party skill
+
+`waypost skills vet PATH` reads a directory or Markdown file. It also accepts
+`github:owner/repo/path/SKILL.md@<40-hex-commit>`. Use `--offline` with local
+files. The verdict includes a SHA-256 digest, frontmatter and size checks,
+trigger collisions, and warnings about scripts, repeated prohibitions, styling
+literals and stack mismatches. It writes nothing.
+
+`waypost skills fetch REF` vets a pinned GitHub skill before installing it under
+`.agents/skills/<id>/`. Use `--id` to rename the skill and its frontmatter,
+`--claude-mirror` for a relative symlink, and `--register` to record the version
+and installed `SKILL.md` digest in policy and refresh the lock. Registration defaults
+to an on-demand invariant. Give a crutch `--kind crutch --review-after YYYY-MM-DD`.
+Use `--trigger auto` only with explicit trigger bounds and add scope in policy.
+`--force` accepts blocking vet findings or an existing skill while preserving
+the failure verdict. File and network limits always apply. Preview with
+`--apply=false`.
+
 ## Prune and ratchet
 
 `warn` provides diagnostics during adoption. `enforce` treats violations as blocking. `ratchet` permits recorded findings while rejecting new or larger violations. Start a ratchet with `waypost init --agents-policy ratchet` or set the mode and run `waypost skills baseline --write`. Commit `.waypost.agents-baseline.json` with policy. CI checks allowances against the target branch baseline. As debt decreases, rerun the write command to tighten or remove entries. `waypost sync` highlights opportunities to shrink the baseline or promote to enforce.
@@ -44,9 +62,20 @@ A crutch expires on the UTC day after `review_after` and blocks both `ratchet` a
 
 ## UI checks and structured reports
 
-`waypost init --ui auto` recognizes Next.js, Expo, Vite with a supported UI framework, and React with React DOM in root and workspace manifests. It scaffolds `ui/contract.v1.yaml` when the tool is available and wires the required `ui-static` check. Use `--ui off` to opt out. Run `waypost-ui sync` as routes and tokens change.
+`waypost init --ui auto` recognizes UI contracts, root `index.html`, Next.js, Expo,
+React Native, React with React DOM, Vite with a UI framework, Three.js, Phaser,
+PixiJS and Babylon.js. Native projects keep their native policy alongside UI
+checks. Use `--ui on` before adding a manifest. `--ui off` persists
+`disable_checks: [ui-static]`.
 
-Local verification resolves `waypost-ui` from PATH, standard locations, the versioned cache, or the local Waypost UI checkout. It can install the pinned package under `WAYPOST_CACHE_DIR` (default `~/.cache/waypost`). Set `WAYPOST_UI_SPEC` to use an alternate npm package spec. Use `waypost ui ensure --offline` to inspect an installation. Offline verification and CI require the tool on PATH. Generated CI workflows install the pinned npm release before offline verification.
+`sync --apply` can wire an existing contract or `waypost:ui` package script.
+Without either, `ui_unwired` advises running `waypost-ui init` first.
+Run `waypost-ui sync` as routes and tokens change.
+
+`waypost ui ensure --offline` checks PATH, standard locations and the versioned
+cache. Local verification can install the pinned package under
+`WAYPOST_CACHE_DIR` (default `~/.cache/waypost`). Set `WAYPOST_UI_SPEC` for
+a custom package. Offline verification and CI need a working executable on PATH.
 
 A check with `report` receives a fresh private file path through `WAYPOST_REPORT_PATH`. The report must be a JSON object with `schema_version: "1"` and an array of `findings`. Each finding includes `code`, `severity` (`error`, `warning`, or `info`), and `message`, with optional repository-relative `path` and integer `line`. Use the supplied path to write the report. The receipt contains severity totals and bounded, redacted findings.
 

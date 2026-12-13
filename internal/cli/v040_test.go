@@ -112,7 +112,7 @@ func TestInitUIWiringModes(t *testing.T) {
 			}
 			out := string(command(t, 0, args...))
 			cfg := effectiveConfig(t, dir)
-			if cfg.Extends != "builtin:"+tc.wantPreset+"@1.2.0" || cfg.AgentsPolicy.Mode != "enforce" ||
+			if cfg.Extends != "builtin:"+tc.wantPreset+"@1.3.0" || cfg.AgentsPolicy.Mode != "enforce" ||
 				!slices.Contains(cfg.Policy.TrustPaths, ".agents") || !slices.Contains(cfg.Policy.TrustPaths, ".claude/**") {
 				t.Fatalf("init configuration: %+v\n%s", cfg, out)
 			}

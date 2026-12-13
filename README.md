@@ -51,17 +51,25 @@ waypost init
 waypost init --ci --claude-md
 ```
 
-`waypost init` inspects your manifests, lockfiles (`pnpm`/`bun`/`yarn`/`npm`), `package.json` scripts, `.bounds/manifests/`, and `.agents/skills/` statically. It selects an exact 1.2.0 preset (`base`, `app-ts`, `app-ui`, or `polyglot-native`), writes `.waypost.yaml` and `.waypost.lock`, and inserts a compact pointer block into `AGENTS.md` (preserving your existing instructions).
+`waypost init` inspects your manifests, lockfiles (`pnpm`/`bun`/`yarn`/`npm`), `package.json` scripts, `.bounds/manifests/`, and `.agents/skills/` statically. It selects an exact 1.3.0 preset (`base`, `app-ts`, `app-ui`, or `polyglot-native`), writes `.waypost.yaml` and `.waypost.lock`, and inserts a compact pointer block into `AGENTS.md` (preserving your existing instructions).
 Starter checks use declared package scripts, Go and Cargo manifests, and Python
 test and Ruff configuration. A complete source scan seeds `enforce` when clean
 or `ratchet` with a tracked baseline when it finds existing violations.
 `--ci` generates a read-only workflow with detected branch filters and runtime
-setup. It installs the Waypost release, runs committed preflight before dependency
-installation, and preserves an existing workflow unless `--force` is supplied.
+setup. It installs Waypost once, runs `sync --check --offline --ref HEAD` before
+dependency installation, then runs `doctor --offline` before frozen verification.
+Existing workflows are preserved unless you supply `--force`.
 It also configures weekly Dependabot updates for detected manifests and GitHub
 Actions. Dependabot groups minor and patch updates and opens separate PRs for
 major updates. Existing Dependabot or Renovate configuration is respected unless
 `--force` is supplied. Use `--no-dependabot` to skip generation.
+
+### Check readiness
+
+Run `waypost doctor --offline` before coding. It checks the canonical config,
+lock, required tools, UI contracts, governance and guards without installing
+anything or running repository checks. Use `--format json` for automation.
+`PASS` and `WARN` exit 0. A blocking `FAIL` exits 1.
 
 ### Orient any AI agent ("what builds on what") & enforce architecture boundaries
 
@@ -161,8 +169,8 @@ recorded in their locks. CI and historical reads resolve file parents inside
 the selected repository snapshot.
 
 ```bash
-waypost upgrade --to builtin:app-ts@1.2.0 --dry-run
-waypost upgrade --to builtin:app-ts@1.2.0 --apply
+waypost upgrade --to builtin:app-ts@1.3.0 --dry-run
+waypost upgrade --to builtin:app-ts@1.3.0 --apply
 ```
 
 Remote presets are cached content-addressed under `$WAYPOST_CACHE_DIR` (or `~/.cache/waypost/presets/<sha256>.yaml`), strictly verified against `.waypost.lock` in `--mode ci`, `--frozen`, or `--offline`, and prohibited from extending local filesystem paths.
@@ -190,7 +198,14 @@ package tools. Findings exit successfully and operational errors exit with code 
 
 `waypost skills --check` statically audits registered definitions, Claude mirrors, automatic trigger overlap, and crutch review dates. `waypost context --changed` surfaces eligible automatic entries for changed paths and components. `init --agents-policy auto` selects enforce for an empty inventory and warn when definitions already exist. For CI ratcheting, commit the generated baseline and tighten it with `waypost skills baseline --write`.
 
-For detected UI projects, `waypost init` scaffolds a root UI contract with `waypost-ui` when available and wires a required static check. Detection includes workspace apps. Local verification can provision the pinned tool in the Waypost cache. Generated CI workflows install it before offline verification. Run `waypost ui ensure` to find or install it directly.
+Review a local skill with `waypost skills vet ./candidate --offline`. For GitHub intake, use a full 40-hex commit SHA.
+
+```bash
+waypost skills vet "github:owner/repo/tool/SKILL.md@$SHA"
+waypost skills fetch "github:owner/repo/tool/SKILL.md@$SHA" --register
+```
+
+`waypost init` detects UI projects, including workspace apps and standalone HTML. Use `--ui on` before adding a manifest or `--ui off` to opt out. For an unwired project, run `waypost-ui init && waypost sync --apply`.
 
 `waypost guard --check` applies deterministic security, migration, and module-size rules from `guard_policy`. Init enables enforce mode for clean projects and seeds a ratchet for existing findings. Commit the baseline and use `waypost guard baseline --write` as debt decreases.
 

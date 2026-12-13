@@ -47,6 +47,7 @@ type Report struct {
 
 type metadata struct {
 	kind, purpose, review, trigger string
+	digest                         string
 	readOnly                       bool
 	paths, components, superseded  []string
 }
@@ -62,7 +63,7 @@ func definitionMetadata(cfg *config.Config) map[string]metadata {
 	}
 	for _, s := range cfg.Skills {
 		if s.Source == "repo" {
-			out[key("skill", s.ID)] = metadata{kind: s.Kind, review: s.ReviewAfter, trigger: s.Trigger,
+			out[key("skill", s.ID)] = metadata{kind: s.Kind, review: s.ReviewAfter, trigger: s.Trigger, digest: s.SHA256,
 				paths: s.Paths, components: s.Components, superseded: s.SupersededBy}
 		}
 	}
@@ -249,6 +250,9 @@ func activeProofs(cfg *config.Config) map[string]bool {
 }
 
 func (r *Report) checkDefinition(name string, d definition, m metadata, managed bool, limits config.AgentsPolicyConfig) {
+	if m.digest != "" && d.digest != m.digest {
+		r.add("skill_digest_mismatch", name, "", "SKILL.md differs from its registered sha256", 1, false)
+	}
 	if !managed {
 		r.add("missing_metadata", name, "", "register the canonical definition and give it a kind", 1, false)
 	}

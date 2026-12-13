@@ -101,13 +101,14 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	for _, rule := range plan.Invariants {
 		result.Invariants = append(result.Invariants, contextRule{clip(rule.ID, 96), clip(rule.Summary, 220)})
 	}
-	if slices.ContainsFunc(snap.AffectedPaths, agentgov.UIChanged) {
-		result.UIGuidance = uiGuidance
+	if cfg := p.Config(); slices.ContainsFunc(snap.AffectedPaths, agentgov.UIChanged) && (cfg == nil ||
+		!slices.Contains(cfg.DisableChecks, agentgov.UIStaticCheckID) && !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck)) {
+		result.UIGuidance = "UI files changed without a wired waypost-ui check — run waypost-ui init and waypost sync --apply (or disable_checks: [ui-static] to opt out)"
 	}
 	for _, check := range plan.Checks {
 		if check.Selected {
 			result.SelectedChecks = append(result.SelectedChecks, check.Check.ID)
-			if check.Check.RequiresBin == "waypost-ui" {
+			if check.Check.RequiresBin == "waypost-ui" || strings.HasPrefix(strings.TrimSpace(check.Check.Command), "waypost-ui static") {
 				result.UIGuidance = uiGuidance
 			}
 		}

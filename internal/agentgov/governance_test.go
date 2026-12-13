@@ -380,3 +380,24 @@ func TestMirrorIgnoresHelperDirectoriesWithoutSkillDefinitions(t *testing.T) {
 		}
 	}
 }
+
+func TestStackFamilies(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{}
+	for _, id := range []string{"frontend-ui", "frontend-design", "impeccable", "tailwind-css", "react-native", "nextjs-router", "supabase-auth", "postgres-index", "threejs-scene", "r3f-ui", "blender-materials", "unreal-build"} {
+		cfg.Skills = append(cfg.Skills, config.SkillRef{ID: id, Source: "example"})
+	}
+	before, _ := Inspect(worktree(t, root), cfg, nil, time.Now())
+	for _, s := range cfg.Skills {
+		if !has(before, "possible_stack_mismatch", "skill:"+s.ID) {
+			t.Errorf("missed %s", s.ID)
+		}
+	}
+	put(t, root, "apps/web/package.json", `{"dependencies":{"three":"1","pg":"1"}}`)
+	put(t, root, "assets/scene.blend", "")
+	put(t, root, "game/Engine.uproject", "{}")
+	after, _ := Inspect(worktree(t, root), cfg, nil, time.Now())
+	if has(after, "possible_stack_mismatch", "") {
+		t.Fatalf("unexpected mismatch: %+v", after)
+	}
+}

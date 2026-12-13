@@ -24,6 +24,7 @@ func TestInitMonorepoUIAndDatabaseTrust(t *testing.T) {
 	shim := filepath.Join(bin, "waypost-ui")
 	mustWriteFile(t, shim, `#!/bin/sh
 set -eu
+if [ "$1" = --version ]; then echo 0.1.0; exit; fi
 [ "$1" = init ] && [ "$2" = --dir ] && [ "$3" = "$PWD" ]
 mkdir -p "$3/ui"
 printf 'schema_version: "1"\n' > "$3/ui/contract.v1.yaml"
@@ -37,7 +38,7 @@ printf 'schema_version: "1"\n' > "$3/ui/contract.v1.yaml"
 	mustWriteFile(t, filepath.Join(dir, "apps/api/migrations/0001.sql"), "CREATE TABLE items (id int);\n")
 	command(t, 0, "init", "--dir", dir, "--ci")
 	cfg := effectiveConfig(t, dir)
-	if cfg.Extends != "builtin:app-ui@1.2.0" || cfg.GuardPolicy.Mode != "enforce" {
+	if cfg.Extends != "builtin:app-ui@1.3.0" || cfg.GuardPolicy.Mode != "enforce" {
 		t.Fatalf("unexpected starter policy: %+v", cfg)
 	}
 	for _, trust := range []string{"ui/contract.v1.yaml", "**/ui/contract.v1.yaml", ".waypost-ui.baseline.json", "**/.waypost-ui.baseline.json", "apps/api/migrations/**"} {
@@ -63,8 +64,8 @@ printf 'schema_version: "1"\n' > "$3/ui/contract.v1.yaml"
 		t.Fatal(err)
 	}
 	workflow := string(raw)
-	install, verify := strings.Index(workflow, "npm install --prefix"), strings.Index(workflow, "verify --mode ci --frozen --offline")
-	if install < 0 || verify < install || !strings.Contains(workflow, "--ignore-scripts waypost-ui@0.1.0") || !strings.Contains(workflow, "$GITHUB_PATH") {
+	install, verify := strings.Index(workflow, waypostUIPinnedCommit), strings.Index(workflow, "verify --mode ci --frozen --offline")
+	if install < 0 || verify < install || !strings.Contains(workflow, "--ignore-scripts") || !strings.Contains(workflow, "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD") || !strings.Contains(workflow, `= "0.2.0"`) || !strings.Contains(workflow, "$GITHUB_PATH") {
 		t.Fatalf("workflow is missing isolated UI provisioning:\n%s", raw)
 	}
 	mustGit(t, dir, "add", ".")
