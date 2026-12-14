@@ -1,5 +1,13 @@
 # Growing With Newer AI Models & Agents
 
+## v0.6.3
+
+Release builds stage all five binaries outside the checkout. Each binary
+must report the tagged commit and a clean source tree before publication.
+In 0.6.2 the first output made Go mark later builds as modified. The source
+and the checksums were correct. This patch keeps UI 0.3.1 and recognizes
+unchanged 0.6.2 starter workflows when a project later needs new checks.
+
 ## v0.6.2
 
 - Preparing before the first manifest now works across later changes. A

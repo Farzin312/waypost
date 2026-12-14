@@ -87,12 +87,20 @@ esac
 		t.Fatal("incomplete setup")
 	}
 	currentUI := read(starterWorkflowPath)
-	for _, pin := range []string{"0.6.0", "0.6.1"} {
+	for _, pair := range []struct{ pin, ui, mismatch string }{
+		{"0.6.0", "0.3.0", "0.3.1"},
+		{"0.6.1", "0.3.0", "0.3.1"},
+		{"0.6.2", "0.3.1", "0.3.0"},
+	} {
+		pin := pair.pin
 		previous := strings.Replace(currentUI, "waypost@v"+version.CLIVersion, "waypost@v"+pin, 1)
-		if sameStarter([]byte(previous), []byte(currentUI)) {
+		withUI := func(ui string) string {
+			return strings.Replace(previous, `= "`+uiprovision.PinnedVersion+`"`, `= "`+ui+`"`, 1)
+		}
+		if sameStarter([]byte(withUI(pair.mismatch)), []byte(currentUI)) {
 			t.Fatalf("accepted a mismatched UI version for %s", pin)
 		}
-		previous = strings.Replace(previous, `= "`+uiprovision.PinnedVersion+`"`, `= "0.3.0"`, 1)
+		previous = withUI(pair.ui)
 		if !sameStarter([]byte(previous), []byte(currentUI)) || sameStarter([]byte(previous+"# custom\n"), []byte(currentUI)) {
 			t.Fatalf("starter detection lost the exact %s workflow", pin)
 		}

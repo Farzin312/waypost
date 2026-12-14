@@ -27,17 +27,27 @@ jobs:
           TAG: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
         run: |
-          mkdir -p release
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test -z "$(git status --porcelain)"
+          # Go records untracked build outputs in the next binary's VCS stamp.
+          stage="$(mktemp -d "$RUNNER_TEMP/waypost-release.XXXXXXXX")"
           LDFLAGS="-s -w -X github.com/Farzin312/waypost/internal/version.CLIVersion=${TAG#v} -X github.com/Farzin312/waypost/internal/version.Commit=${COMMIT}"
           for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do
             GOOS="${target%/*}"
             GOARCH="${target#*/}"
             EXT=""
             if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
+            binary="$stage/waypost-${GOOS}-${GOARCH}${EXT}"
             CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
-              go build -trimpath -ldflags "$LDFLAGS" -o "release/waypost-${GOOS}-${GOARCH}${EXT}" ./cmd/waypost
+              go build -mod=readonly -trimpath -ldflags "$LDFLAGS" -o "$binary" ./cmd/waypost
+            metadata="$(go version -m "$binary")"
+            grep -F "vcs.revision=$COMMIT" <<< "$metadata"
+            grep -F 'vcs.modified=false' <<< "$metadata"
           done
-          (cd release && sha256sum waypost-* > SHA256SUMS.txt)
+          test -z "$(git status --porcelain)"
+          (cd "$stage" && sha256sum waypost-* > SHA256SUMS.txt)
+          mv "$stage" release
           ls -lh release/
 
       - name: Create GitHub Release

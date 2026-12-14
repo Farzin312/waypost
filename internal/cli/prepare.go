@@ -344,13 +344,17 @@ func sameStarter(old, current []byte) bool {
 		return true
 	}
 	const source = "github.com/Farzin312/waypost/cmd/waypost@v"
-	for _, previous := range []string{"0.6.0", "0.6.1"} {
-		pin := []byte(source + previous + "\n")
+	for _, previous := range []struct{ cli, ui string }{
+		{"0.6.0", "0.3.0"},
+		{"0.6.1", "0.3.0"},
+		{"0.6.2", "0.3.1"},
+	} {
+		pin := []byte(source + previous.cli + "\n")
 		if !bytes.Contains(old, pin) {
 			continue
 		}
 		prior := bytes.Replace(current, []byte(source+version.CLIVersion+"\n"), pin, 1)
-		prior = bytes.Replace(prior, []byte(`--version)" = "`+uiprovision.PinnedVersion+`"`), []byte(`--version)" = "0.3.0"`), 1)
+		prior = bytes.Replace(prior, []byte(`--version)" = "`+uiprovision.PinnedVersion+`"`), []byte(`--version)" = "`+previous.ui+`"`), 1)
 		return bytes.Equal(old, prior)
 	}
 	return false
