@@ -121,3 +121,43 @@ components:
 		t.Fatal(report)
 	}
 }
+
+func TestReuseInferredDependencyAndMarkdown(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-b", "main")
+	for name, body := range map[string]string{
+		"app/package.json":    `{"name":"app","dependencies":{"shared":"workspace:*"}}`,
+		"shared/package.json": `{"name":"shared","main":"./index.js"}`,
+		"shared/index.js":     "export const value = 1",
+		"app/main.js":         "",
+	} {
+		mustWriteFile(t, filepath.Join(dir, name), body)
+	}
+	mustGit(t, dir, "add", ".")
+	mustGit(t, dir, "commit", "-m", "base")
+	if got := string(command(t, 0, "prepare", "--dir", dir)); !strings.Contains(got, "spec --component") {
+		t.Errorf("no pre-edit lookup: %s", got)
+	}
+	mustWriteFile(t, filepath.Join(dir, "app/main.js"), "import 'shared'")
+	for _, args := range [][]string{{"context", "--changed"}, {"prepare"}, {"spec", "--component", "app"}} {
+		if got := string(command(t, 0, append(args, "--dir", dir)...)); !strings.Contains(got, "shared/index.js") {
+			t.Errorf("missing inferred entry: %s", got)
+		}
+	}
+	mustWriteFile(t, filepath.Join(dir, ".waypost.yaml"), `schema_version: "1"
+components:
+  - {id: app, root: app}
+  - id: shared
+    root: shared
+    description: "[click](https://example.invalid) *italics*"
+    entrypoints: [shared/index.js]
+`)
+	got := string(command(t, 0, "spec", "--component", "app", "--dir", dir, "--format", "markdown"))
+	if !strings.Contains(got, `"\[click\](https://example.invalid) \*italics\*"`) {
+		t.Errorf("active Markdown or missing dependency: %s", got)
+	}
+	mustWriteFile(t, filepath.Join(dir, "shared/index.js"), "export const value = 2")
+	if got := string(command(t, 0, "context", "--changed", "--dir", dir, "--format", "json")); strings.Contains(got, `"reuse"`) {
+		t.Error("suggested a changed source", got)
+	}
+}

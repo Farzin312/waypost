@@ -82,7 +82,7 @@ func Build(p *project.Snapshot, filter string) (Report, error) {
 		return out, fmt.Errorf("unknown component %q", filter)
 	}
 	if filter != "" {
-		out.Reuse = ReuseFor(p, []string{filter})
+		out.Reuse = ReuseFor(p, []string{filter}, nil)
 	}
 	cfg := p.Config()
 	if cfg == nil {

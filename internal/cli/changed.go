@@ -97,7 +97,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	side := changeplan.Side{Map: p.Map, Config: p.Config()}
 	plan := changeplan.Create(old, side, snap.Changes, false, result.PlanComplete, false)
 	result.Impact = plan.Impact
-	result.Reuse = spec.ReuseFor(p, plan.Impact.DirectComponents)
+	result.Reuse = spec.ReuseFor(p, plan.Impact.DirectComponents, snap.AffectedPaths)
 	result.Preparation = preparationTrigger(p, snap.AffectedPaths, plan.Impact.DirectComponents)
 	result.FailClosedWouldEscalate = plan.Full
 	if len(plan.Review) > 0 {

@@ -37,7 +37,8 @@ problem. Keep its useful constraints, such as timing, accessibility or a data
 contract. Make something original when the audience, story or technical needs
 call for it. This is advice. Verification never scores reuse.
 
-Use an existing component's `entrypoints` for concrete repository-relative
+Waypost uses entrypoints and dependencies it already sees in manifests.
+Use an existing component's `entrypoints` for additional repository-relative
 source files. If a project has its own query, include a short usage example in
 the component's `description`. For instance, a film project could declare
 
@@ -52,8 +53,8 @@ components:
 
 `context --changed` and `prepare` use the owners of changed paths. Before
 editing, use `spec --component sets` to select a starting point. Waypost shows
-up to two components, owners first and then direct dependencies, with up to
-two existing regular files apiece. The optional JSON field is `reuse`.
+up to two components with two existing regular files apiece. It favors an
+owner and a direct dependency and skips files already in the change. The optional JSON field is `reuse`.
 Missing paths, glob patterns and symlinks are skipped. The selected Git
 snapshot supplies the facts, including for `spec --ref`.
 

@@ -3,7 +3,7 @@
 ## v0.6.1
 
 Changed context, preparation and scoped specs suggest existing project sources
-from declared entrypoints and descriptions. These hints never run commands or
+from the existing component map. These hints never run commands or
 affect verification. The UI bundle, policy, presets and lock format are unchanged.
 
 ## v0.6.0

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/history"
 	"github.com/Farzin312/waypost/internal/project"
 )
@@ -20,17 +20,28 @@ type ReuseHint struct {
 // ReuseFor prefers directly touched owners, then their immediate dependencies.
 // Only literal, present repository files qualify. Do not crawl asset trees or
 // expand wildcard entrypoints into arbitrary samples.
-func ReuseFor(p *project.Snapshot, ids []string) []ReuseHint {
-	cfg := p.Config()
-	if cfg == nil || len(ids) == 0 {
+func ReuseFor(p *project.Snapshot, ids, changed []string) []ReuseHint {
+	if len(ids) == 0 {
 		return nil
 	}
-	byID := make(map[string]config.ComponentConfig, len(cfg.Components))
-	for _, c := range cfg.Components {
+	byID := make(map[string]compmap.Component, len(p.Map.Components))
+	for _, c := range p.Map.Components {
 		byID[c.ID] = c
+	}
+	// The merged map sorts entrypoints. Retain project preference when supplied.
+	if cfg := p.Config(); cfg != nil {
+		for _, declared := range cfg.Components {
+			if c, ok := byID[declared.ID]; ok && len(declared.Entrypoints) > 0 {
+				c.Entrypoints = declared.Entrypoints
+				byID[c.ID] = c
+			}
+		}
 	}
 	seen := map[string]bool{}
 	files := map[string]bool{}
+	for _, name := range changed {
+		files[name] = true
+	}
 	var hints []ReuseHint
 	add := func(id string) {
 		if seen[id] || len(hints) >= 2 {
@@ -53,15 +64,25 @@ func ReuseFor(p *project.Snapshot, ids []string) []ReuseHint {
 			hints = append(hints, ReuseHint{bounded(id, 96), bounded(c.Description, 180), paths})
 		}
 	}
+	// Reserve the second slot for a shared source when available.
 	for _, id := range ids {
 		add(id)
-	}
-	for _, id := range ids {
-		if len(hints) == 2 {
+		if len(hints) > 0 {
 			break
 		}
+	}
+	for _, id := range ids {
 		for _, dep := range byID[id].DependsOn {
 			add(dep)
+			if len(hints) == 2 {
+				return hints
+			}
+		}
+	}
+	for _, id := range ids {
+		add(id)
+		if len(hints) == 2 {
+			break
 		}
 	}
 	return hints

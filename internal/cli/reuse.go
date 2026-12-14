@@ -6,22 +6,27 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/gitdiff"
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/spec"
 )
 
-func preparationReuse(p *project.Snapshot) []spec.ReuseHint {
-	cfg := p.Config()
-	if cfg == nil || p.View.GitDir == "" || !slices.ContainsFunc(cfg.Components, func(c config.ComponentConfig) bool { return len(c.Entrypoints) > 0 }) {
-		return nil
+func (r *preparation) findReuse(p *project.Snapshot) {
+	if !slices.ContainsFunc(p.Map.Components, func(c compmap.Component) bool { return len(c.Entrypoints) > 0 }) {
+		return
 	}
-	changes, err := gitdiff.InspectWorktree(p.View.Repo, "", "local", p.View.SHA)
-	if err != nil {
-		return nil
+	if p.View.GitDir != "" {
+		changes, err := gitdiff.InspectWorktree(p.View.Repo, "", "local", p.View.SHA)
+		if err != nil {
+			r.Warnings = append(r.Warnings, "Cannot scope reusable sources to Git changes. "+clip(err.Error(), 160))
+		} else {
+			r.Reuse = spec.ReuseFor(p, p.Map.ImpactedByPaths(changes.AffectedPaths).DirectComponents, changes.AffectedPaths)
+		}
 	}
-	return spec.ReuseFor(p, p.Map.ImpactedByPaths(changes.AffectedPaths).DirectComponents)
+	if len(r.Reuse) == 0 {
+		r.Steps = append(r.Steps, "Before building, check waypost spec --component ID for nearby sources. Reuse what fits or choose an original approach.")
+	}
 }
 
 func renderReuse(w io.Writer, hints []spec.ReuseHint, markdown bool) {
@@ -32,7 +37,7 @@ func renderReuse(w io.Writer, hints []spec.ReuseHint, markdown bool) {
 	for _, hint := range hints {
 		fmt.Fprintf(w, "- %s · %s", safeText(hint.Component, markdown), safeText(strings.Join(hint.Entrypoints, ", "), markdown))
 		if hint.Description != "" {
-			fmt.Fprintf(w, " · project note %q", safeText(hint.Description, markdown))
+			fmt.Fprintf(w, ` · project note "%s"`, safeText(hint.Description, markdown))
 		}
 		fmt.Fprintln(w)
 	}

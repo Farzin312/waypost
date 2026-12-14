@@ -82,8 +82,14 @@ esac
 		t.Fatal(p)
 	}
 	cfg := effectiveConfig(t, dir)
-	if !slices.Contains(cfg.Policy.TrustPaths, agentgov.UIContractPath) || !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck) || !strings.Contains(read("design/shape.md"), "--story") || !strings.Contains(read(starterWorkflowPath), "ui ensure --bundled") {
+	if !slices.Contains(cfg.Policy.TrustPaths, agentgov.UIContractPath) || !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck) || !strings.Contains(read("design/shape.md"), "--story") || !strings.Contains(read(starterWorkflowPath), "waypost@v"+version.CLIVersion+"\n") || !strings.Contains(read(starterWorkflowPath), "ui ensure --bundled") {
 		t.Fatal("incomplete setup")
+	}
+	custom := old + "# project change\n"
+	mustWriteFile(t, filepath.Join(dir, starterWorkflowPath), custom)
+	check("--apply")
+	if read(starterWorkflowPath) != custom {
+		t.Fatal("rewrote custom v0.6.0 CI")
 	}
 	raw := read(config.ConfigFileName)
 	mustWriteFile(t, filepath.Join(dir, "design/shape.md"), "custom")

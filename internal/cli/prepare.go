@@ -95,7 +95,7 @@ func runPrepare(args []string, w io.Writer) error {
 	} else if plan.UI && plan.Preset != "polyglot-native" {
 		plan.Preset = "app-ui"
 	}
-	plan.Reuse = preparationReuse(p)
+	plan.findReuse(p)
 	plan.steps(packages, stack)
 	if *apply {
 		if err := plan.apply(p, *offline, *ci, *ui); err != nil {
