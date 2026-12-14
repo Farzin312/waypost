@@ -49,7 +49,7 @@ dirname "$UI" >> "$GITHUB_PATH"
 
 `--bundled` ignores PATH tools, legacy caches and custom package overrides.
 Ordinary resolution supports existing executables from 0.1.0 for compatible
-commands. Use the current bundle for the full UX and interactive story briefs.
+commands. With the pinned Waypost GitHub Action, set `bundled-ui: "true"` after setting up Node to reuse its verifier in the same step. Use the current bundle for the full UX and interactive story briefs.
 `waypost ui --offline static` can reuse the cache. Offline verification and CI
 require the tool on PATH. `WAYPOST_NO_AUTO_DOWNLOAD=1` disables automatic
 installation. An explicit browser probe can still reach the specified app.

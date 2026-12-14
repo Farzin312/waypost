@@ -18,7 +18,7 @@ import (
 
 // Inspect capabilities without running tools, downloading dependencies or
 // following instructions from the working tree.
-func (r *preparation) inspect(p *project.Snapshot) error {
+func (r *preparation) inspect(p *project.Snapshot, offline bool) error {
 	cfg := p.Config()
 	if cfg == nil {
 		cfg = &config.Config{Checks: inferStarterChecks(p.View, p.Map)}
@@ -49,7 +49,7 @@ func (r *preparation) inspect(p *project.Snapshot) error {
 	if r.UI {
 		add("node")
 		add(uiprovision.Binary)
-		if _, err := exec.LookPath(uiprovision.Binary); err != nil && !uiprovision.Cached() {
+		if _, err := exec.LookPath(uiprovision.Binary); err != nil && !uiprovision.Cached(offline) {
 			add("npm")
 		}
 	}
@@ -101,7 +101,7 @@ func (r *preparation) inspect(p *project.Snapshot) error {
 		if strings.Contains(s, "/cmd/waypost@v") && !strings.Contains(s, "/cmd/waypost@v"+version.CLIVersion) {
 			r.Warnings = append(r.Warnings, clip(rel, 160)+" uses a different Waypost version. Review its pin.")
 		}
-		if r.UI && !strings.Contains(s, "waypost-ui") && !strings.Contains(s, "waypost ui ensure") {
+		if r.UI && !strings.Contains(s, "waypost-ui") && !strings.Contains(s, "waypost ui ensure") && !strings.Contains(s, "bundled-ui:") {
 			r.Warnings = append(r.Warnings, clip(rel, 160)+" has no visible UI install. Check custom tooling before frozen verification.")
 		} else if r.UI && strings.Contains(s, "github.com/Farzin312/waypost-ui.git") {
 			r.Warnings = append(r.Warnings, clip(rel, 160)+" still fetches the legacy UI repo. Use waypost ui ensure --bundled.")

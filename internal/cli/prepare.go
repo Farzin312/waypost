@@ -13,6 +13,7 @@ import (
 
 	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/gitdiff"
 	"github.com/Farzin312/waypost/internal/lockfile"
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repoview"
@@ -57,10 +58,8 @@ func runPrepare(args []string, w io.Writer) error {
 	if f.NArg() != 0 || !slices.Contains([]string{"auto", "on", "off"}, *ui) || !slices.Contains([]string{"text", "json"}, *format) {
 		return errors.New("invalid prepare arguments")
 	}
-	if *apply {
-		if err := checkPreparationRoot(*dir); err != nil {
-			return err
-		}
+	if err := checkPreparationRoot(*dir); err != nil {
+		return err
 	}
 	p, err := preflightSnapshot(*dir, !*apply || *offline)
 	if err != nil {
@@ -106,7 +105,7 @@ func runPrepare(args []string, w io.Writer) error {
 		plan.Preset = p.Config().Extends
 		plan.Wired = slices.ContainsFunc(p.Config().Checks, agentgov.IsUICheck)
 	}
-	if err := plan.inspect(p); err != nil {
+	if err := plan.inspect(p, *offline); err != nil {
 		return err
 	}
 	if *format == "json" {
@@ -179,6 +178,10 @@ func (r *preparation) apply(p *project.Snapshot, offline, ci bool, ui string) er
 	if err != nil {
 		return err
 	}
+	_, pointers, err := planAgentsPointer(repo, true)
+	if err != nil {
+		return err
+	}
 	if p.Config() == nil {
 		if r.UI {
 			if err := initDesign(repo, offline, r.Story); err != nil {
@@ -206,6 +209,13 @@ func (r *preparation) apply(p *project.Snapshot, offline, ci bool, ui string) er
 			return c.RequiresBin == uiprovision.Binary && (c.Workdir == "" || c.Workdir == ".")
 		}) {
 			if !r.Wired {
+				raw, err := repowrite.Read(repo, config.ConfigFileName)
+				if err != nil {
+					return err
+				}
+				if err := syncer.CheckUIEdit(raw, p.Config().Policy.TrustPaths); err != nil {
+					return err
+				}
 				for _, pkg := range agentgov.UIPackages(p.View) {
 					if strings.TrimSpace(pkg.Scripts["waypost:ui"]) != "" || pkg.Dir != "." && p.View.Files[pkg.Dir+"/"+agentgov.UIContractPath].Regular() {
 						return errors.New("review the existing workspace UI contract or waypost:ui script with waypost sync before applying")
@@ -241,19 +251,16 @@ func (r *preparation) apply(p *project.Snapshot, offline, ci bool, ui string) er
 			return err
 		}
 	}
-	if len(files) > 0 || r.Phase == "existing" {
+	if r.Phase == "existing" {
+		files = append(files, pointers...)
+	}
+	if len(files) > 0 {
 		tx, close, err := repowrite.Acquire(repo)
 		if err != nil {
 			return err
 		}
 		defer close()
-		if err := tx.Commit(files...); err != nil {
-			return err
-		}
-		if r.Phase == "existing" {
-			_, err = ensureAgentsPointer(repo, tx, true)
-		}
-		return err
+		return tx.Commit(files...)
 	}
 	return nil
 }
@@ -297,7 +304,17 @@ func matchesStarter(old []byte, view *repoview.View, checks, without []config.Ch
 	if view.GitDir != "" {
 		store := repoview.NewStore(view.Repo)
 		defer store.Close()
-		if head, err := store.Commit("HEAD"); err == nil {
+		refs := []string{"HEAD"}
+		if last, err := gitdiff.Git(view.Repo, "rev-list", "-1", "HEAD", "--", starterWorkflowPath); err == nil {
+			if sha := strings.TrimSpace(string(last)); gitdiff.ValidSHA(sha) && sha != view.SHA {
+				refs = append(refs, sha)
+			}
+		}
+		for _, ref := range refs {
+			head, err := store.Commit(ref)
+			if err != nil {
+				continue
+			}
 			head.GitDir = view.GitDir
 			if bytes.Equal(old, starterWorkflow(head, checks)) || bytes.Equal(old, starterWorkflow(head, without)) {
 				return true

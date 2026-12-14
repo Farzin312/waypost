@@ -102,7 +102,7 @@ func ensure(opts Options, standard []string) (Result, error) {
 
 // Cached reports whether the current source has a local cache entry. It does
 // not run the executable or validate its version.
-func Cached() bool {
+func Cached(offline bool) bool {
 	root, err := cacheRoot()
 	if err != nil || root == "" {
 		return false
@@ -115,7 +115,7 @@ func Cached() bool {
 	if err == nil && cachedBin(filepath.Join(root, key)) != "" {
 		return true
 	}
-	return custom == "" && legacyCachedBin(root) != ""
+	return (offline || os.Getenv("WAYPOST_NO_AUTO_DOWNLOAD") == "1") && custom == "" && legacyCachedBin(root) != ""
 }
 
 func customSpec() (string, error) {

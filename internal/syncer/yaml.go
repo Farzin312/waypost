@@ -201,3 +201,12 @@ func (d configDocument) wireUI(check config.Check, trusted []string) error {
 	checks.Content = append(checks.Content, &node)
 	return nil
 }
+
+// CheckUIEdit validates the intended edit in memory before creating design files.
+func CheckUIEdit(raw []byte, trusted []string) error {
+	doc, err := parseDocument(raw)
+	if err != nil {
+		return err
+	}
+	return doc.wireUI(agentgov.RootUIStaticCheck(), trusted)
+}

@@ -267,28 +267,29 @@ func TestCachedIsPassiveAndRespectsOverride(t *testing.T) {
 	const script = "#!/bin/sh\nprintf called > \"$TEST_UI_MARKER\"\nexit 42\n"
 	put(t, filepath.Join(bins, Binary), script, 0o755)
 	put(t, filepath.Join(bins, "npm"), script, 0o755)
-	if Cached() {
+	if Cached(false) {
 		t.Fatal("PATH executable counted as a cache")
 	}
 	legacy := cacheExecutable(cache, "0.2.0", Binary+"@0.2.0")
 	put(t, legacy, script, 0o755)
-	if !Cached() {
-		t.Fatal("legacy cache is missing")
+	t.Setenv("WAYPOST_NO_AUTO_DOWNLOAD", "")
+	if !Cached(true) || Cached(false) {
+		t.Fatal("legacy cache must be offline only")
 	}
 	if err := os.Remove(legacy); err != nil {
 		t.Fatal(err)
 	}
 	put(t, bundleExecutable(t, cache), script, 0o755)
-	if !Cached() {
+	if !Cached(false) {
 		t.Fatal("bundled cache is missing")
 	}
 	spec := Binary + "@0.1.0"
 	t.Setenv("WAYPOST_UI_SPEC", spec)
-	if Cached() {
+	if Cached(false) {
 		t.Fatal("bundled cache counted for an override")
 	}
 	put(t, cacheExecutable(cache, "custom", spec), script, 0o755)
-	if !Cached() {
+	if !Cached(false) {
 		t.Fatal("custom cache is missing")
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {

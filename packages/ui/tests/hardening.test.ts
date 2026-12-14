@@ -96,7 +96,7 @@ describe("Blocker 1: WAYPOST_BASE_SHA activates the CI policy floor", () => {
 
 describe("Blocker 2: dtcg_sources can never execute repository code", () => {
   it("rejects .js/.mjs/.ts token modules, escaping symlinks and invalid JSON without importing anything", () => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "wpui-outside-"));
+    const outside = makeRepo({}, "wpui-outside-");
     fs.writeFileSync(path.join(outside, "secret.json"), JSON.stringify({ color: { $type: "color", $value: "#000000" } }));
     const marker = path.join(outside, "PWNED");
     const payload = `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker)}, "executed");\nexport default { color: { brand: { value: "#ff0000" } } };\n`;

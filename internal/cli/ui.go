@@ -36,7 +36,7 @@ func runUI(args []string, w, stderr io.Writer) error {
 		args = args[1:]
 	}
 	if len(args) > 0 && slices.Contains([]string{"init", "sync", "static", "proto", "probe", "sheet", "upgrade"}, args[0]) {
-		result, err := uiprovision.Ensure(uiprovision.Options{Offline: localOnly})
+		result, err := uiTool(localOnly, args[0] == "init" && slices.Contains(args, "--story"))
 		if err != nil {
 			return err
 		}
@@ -115,15 +115,9 @@ func initDesign(repo string, offline, story bool) error {
 	if complete {
 		return nil
 	}
-	result, err := uiprovision.Ensure(uiprovision.Options{Offline: offline})
+	result, err := uiTool(offline, story)
 	if err != nil {
 		return err
-	}
-	if result.Outdated && os.Getenv("WAYPOST_UI_SPEC") == "" && story {
-		result, err = uiprovision.Ensure(uiprovision.Options{Offline: offline, Bundled: true})
-		if err != nil {
-			return fmt.Errorf("design briefs need a newer UI tool. Run waypost ui ensure --bundled: %w", err)
-		}
 	}
 	args := []string{"init", "--dir", repo, "--with-design-docs"}
 	if story {
@@ -140,4 +134,12 @@ func initDesign(repo string, offline, story bool) error {
 		}
 	}
 	return nil
+}
+
+func uiTool(offline, story bool) (uiprovision.Result, error) {
+	result, err := uiprovision.Ensure(uiprovision.Options{Offline: offline})
+	if err == nil && story && result.Outdated && os.Getenv("WAYPOST_UI_SPEC") == "" {
+		return uiprovision.Ensure(uiprovision.Options{Offline: offline, Bundled: true})
+	}
+	return result, err
 }

@@ -113,21 +113,6 @@ func parseCommandFlags(f *flag.FlagSet, args []string, help io.Writer) error {
 	return f.Parse(args)
 }
 
-func runVersion(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("version", flag.ContinueOnError)
-	format := fs.String("format", "text", "output format: text or json")
-	if err := parseCommandFlags(fs, args, stdout); err != nil {
-		return err
-	}
-	info := version.Current()
-	if *format == "json" {
-		return writeJSON(stdout, info)
-	}
-	fmt.Fprintf(stdout, "waypost %s (commit %s)\nschema_version: %s\nresolver_version: %s\ngo: %s (%s)\n",
-		info.CLIVersion, info.Commit, info.SchemaVersion, info.ResolverVersion, info.GoVersion, info.Platform)
-	return nil
-}
-
 func runInit(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "repository root directory")
@@ -152,6 +137,9 @@ func runInit(args []string, stdout io.Writer) error {
 		return errors.New("invalid init arguments")
 	}
 
+	if err := checkPreparationRoot(*dir); err != nil {
+		return err
+	}
 	absDir, err := filepath.Abs(*dir)
 	if err != nil {
 		return err
@@ -387,16 +375,13 @@ func runInit(args []string, stdout io.Writer) error {
 			return err
 		}
 	}
-	if err := tx.Commit(mutations...); err != nil {
-		return err
-	}
-	if err := tx.Commit(ciFiles...); err != nil {
-		return err
-	}
-
-	// Update or create compact AGENTS.md pointer block.
-	agentsUpdated, err := ensureAgentsPointer(absDir, tx, !*force)
+	agentsUpdated, pointers, err := planAgentsPointer(absDir, !*force)
 	if err != nil {
+		return err
+	}
+	mutations = append(mutations, ciFiles...)
+	mutations = append(mutations, pointers...)
+	if err := tx.Commit(mutations...); err != nil {
 		return err
 	}
 	claudeNote := ""

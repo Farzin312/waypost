@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"flag"
 	"fmt"
 	"io"
+
+	"github.com/Farzin312/waypost/internal/version"
 )
 
 func printUsage(w io.Writer) {
@@ -33,4 +36,19 @@ Usage:
   waypost version [--format text|json]
 
 Docs & schemas: https://github.com/Farzin312/waypost`)
+}
+
+func runVersion(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	format := fs.String("format", "text", "output format: text or json")
+	if err := parseCommandFlags(fs, args, stdout); err != nil {
+		return err
+	}
+	info := version.Current()
+	if *format == "json" {
+		return writeJSON(stdout, info)
+	}
+	fmt.Fprintf(stdout, "waypost %s (commit %s)\nschema_version: %s\nresolver_version: %s\ngo: %s (%s)\n",
+		info.CLIVersion, info.Commit, info.SchemaVersion, info.ResolverVersion, info.GoVersion, info.Platform)
+	return nil
 }

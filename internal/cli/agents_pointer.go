@@ -9,7 +9,7 @@ import (
 
 const preparationPointer = "- In this project only, choose flags from the brief and run `waypost prepare --apply` once before a new build, major phase, first UI or tooling change. Use `--ui on` for a planned interface, `--story` for narrative, `--episode slug` for video and `--ci` for new GitHub CI. Review tools, skills and checks with `waypost doctor`. Skip setup for routine fixes, questions and planning."
 
-func ensureAgentsPointer(repo string, tx *repowrite.Transaction, preserve bool) (string, error) {
+func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation, error) {
 	const file = "AGENTS.md"
 	block := strings.Join([]string{
 		agentsBeginMarker,
@@ -25,7 +25,7 @@ func ensureAgentsPointer(repo string, tx *repowrite.Transaction, preserve bool) 
 	}, "\n")
 	existing, err := repowrite.Read(repo, file)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	text := string(existing)
 	start, end := strings.Index(text, agentsBeginMarker), strings.Index(text, agentsEndMarker)
@@ -38,17 +38,17 @@ func ensureAgentsPointer(repo string, tx *repowrite.Transaction, preserve bool) 
 	case start < 0 && end < 0:
 		updated = strings.TrimRight(text, "\n") + "\n\n" + block + "\n"
 	case start < 0 || end <= start || strings.Count(text, agentsBeginMarker) != 1 || strings.Count(text, agentsEndMarker) != 1:
-		return "", errors.New("ambiguous Waypost markers in AGENTS.md")
+		return "", nil, errors.New("ambiguous Waypost markers in AGENTS.md")
 	case preserve:
 		if strings.Contains(text[start:end], "waypost prepare") {
-			return "unchanged", nil
+			return "unchanged", nil, nil
 		}
 		updated = text[:end] + preparationPointer + "\n" + text[end:]
 	default:
 		updated = text[:start] + block + text[end+len(agentsEndMarker):]
 	}
 	if updated == text {
-		return "unchanged", nil
+		return "unchanged", nil, nil
 	}
-	return status, tx.Commit(repowrite.Mutation{Path: file, Old: existing, New: []byte(updated)})
+	return status, []repowrite.Mutation{{Path: file, Old: existing, New: []byte(updated)}}, nil
 }

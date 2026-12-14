@@ -296,3 +296,55 @@ func TestPrepareStaysInTheProject(t *testing.T) {
 	mustGit(t, child, "init", "-b", "main")
 	command(t, 0, "prepare", "--apply", "--dir", child)
 }
+
+func TestPrepareChecksEditabilityBeforeScaffolding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shim")
+	}
+	bin := t.TempDir()
+	t.Setenv("WAYPOST_UI_SPEC", "")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	shim := filepath.Join(bin, "waypost-ui")
+	mustWriteFile(t, shim, `#!/bin/sh
+if [ "$1" = --version ]; then echo 0.3.0; exit; fi
+mkdir -p ui design
+touch ui/contract.v1.yaml design/shape.md
+`)
+	if err := os.Chmod(shim, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, existing := range []bool{false, true} {
+		dir := t.TempDir()
+		if existing {
+			frozenFixture(t, dir, "checks: &shared []\n")
+		} else {
+			mustWriteFile(t, filepath.Join(dir, "AGENTS.md"), agentsBeginMarker)
+		}
+		command(t, 1, "prepare", "--dir", dir, "--apply", "--offline", "--ui", "on")
+		for _, rel := range []string{"ui", "design"} {
+			if _, err := os.Stat(filepath.Join(dir, rel)); !os.IsNotExist(err) {
+				t.Fatal("created", rel)
+			}
+		}
+		if !existing {
+			if _, err := os.Stat(filepath.Join(dir, ".waypost.yaml")); !os.IsNotExist(err) {
+				t.Fatal("wrote policy")
+			}
+		}
+	}
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-b", "main")
+	mustWriteFile(t, filepath.Join(dir, "go.mod"), "module example.org/app\n\ngo 1.26\n")
+	command(t, 0, "prepare", "--dir", dir, "--apply", "--offline", "--ci")
+	mustGit(t, dir, "add", ".")
+	mustGit(t, dir, "commit", "-m", "backend")
+	mustGit(t, dir, "checkout", "-b", "feature")
+	mustWriteFile(t, filepath.Join(dir, "package.json"), `{"dependencies":{"next":"15"}}`)
+	mustGit(t, dir, "add", ".")
+	mustGit(t, dir, "commit", "-m", "new interface")
+	command(t, 0, "prepare", "--dir", dir, "--apply", "--offline")
+	raw, err := os.ReadFile(filepath.Join(dir, starterWorkflowPath))
+	if err != nil || !strings.Contains(string(raw), "ui ensure --bundled") || !strings.Contains(string(raw), "setup-go") {
+		t.Fatal(err, string(raw))
+	}
+}

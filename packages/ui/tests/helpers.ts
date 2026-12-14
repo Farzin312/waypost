@@ -1,3 +1,4 @@
+import { afterEach } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,8 +8,16 @@ import { fileURLToPath } from "node:url";
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const CLI = path.join(REPO_ROOT, "dist/cli.js");
 
+// A parallel suite or another checkout may own other wpui-* directories.
+const fixtures = new Set<string>();
+afterEach(() => {
+  for (const dir of fixtures) fs.rmSync(dir, { recursive: true, force: true });
+  fixtures.clear();
+});
+
 export function makeRepo(files: Record<string, string>, prefix = "wpui-"): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  fixtures.add(dir);
   writeFiles(dir, files);
   return dir;
 }

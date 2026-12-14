@@ -11,6 +11,9 @@ inputs:
   all:
     description: Run all repository checks.
     default: "false"
+  bundled-ui:
+    description: Build the bundled UI tool with the runner's Node and npm after sync succeeds.
+    default: "false"
   allow-bootstrap:
     description: Authorize a first-adoption commit whose target has no Waypost policy.
     default: "false"
@@ -98,6 +101,7 @@ runs:
         INPUT_BASE: ${{ inputs.base }}
         INPUT_ALL: ${{ inputs.all }}
         INPUT_FROZEN: ${{ inputs.frozen }}
+        INPUT_UI: ${{ inputs.bundled-ui }}
         INPUT_BOOTSTRAP: ${{ inputs.allow-bootstrap }}
         INPUT_SYNC_CHECK: ${{ inputs.sync-check }}
         RECEIPT_NAME: ${{ inputs.receipt-path }}
@@ -155,6 +159,12 @@ runs:
         IDENTITY="$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$BIN")"
         STAGE=sync
         "$BIN" sync --check --offline --ref "$HEAD"
+        if [[ "${INPUT_UI:-false}" == true ]]; then
+          STAGE=ui
+          UI="$(WAYPOST_CACHE_DIR="$OUTPUT_DIR/cache" "$BIN" ui ensure --bundled --format path)"
+          [[ -x "$UI" ]]
+          export PATH="$(dirname "$UI"):$PATH"
+        fi
         STAGE=verify
         unset WAYPOST_CI_BASE
         EXIT=0

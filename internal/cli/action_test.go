@@ -109,6 +109,8 @@ func TestActionUsesPinnedBuildAndRunsSyncBeforeChecks(t *testing.T) {
 			const stub = `#!/bin/sh
 printf '%s\n' "$*" >> "$TEST_LOG"
 if [ "$1" = sync ]; then exit "$SYNC_CODE"; fi
+if [ "$1" = ui ]; then echo "$BIN"; exit 0; fi
+if [ "$INPUT_UI" = true ] && [ "${PATH%%:*}" != "$OUTPUT_DIR" ]; then exit 3; fi
 while [ "$1" != --receipt ]; do shift; done
 printf '{"receipt_version":"1","authority":"ci","verifier":{"binary_sha256":"%s"},"git":{"head_sha":"%s","target_sha":"%s"},"summary":{"outcome":"%s"},"plan_complete":true}\n' "$TEST_IDENTITY" "$TEST_HEAD" "$EVENT_BASE" "$TEST_OUTCOME" > "$2"
 exit "$VERIFY_CODE"
@@ -123,7 +125,11 @@ exit "$VERIFY_CODE"
 			output, log := filepath.Join(tmp, "outputs"), filepath.Join(tmp, "commands")
 			cmd := exec.Command(bash, "--noprofile", "--norc", "-c", gate)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "BIN="+bin, "OUTPUT_DIR="+tmp, "INPUT_BASE="+fixture.alias, "INPUT_ALL=true", "INPUT_FROZEN=true",
+			ui := "false"
+			if fixture.event == "pull_request" {
+				ui = "true"
+			}
+			cmd.Env = append(os.Environ(), "INPUT_UI="+ui, "BIN="+bin, "OUTPUT_DIR="+tmp, "INPUT_BASE="+fixture.alias, "INPUT_ALL=true", "INPUT_FROZEN=true",
 				"INPUT_SYNC_CHECK="+fixture.syncCheck, "EVENT_KIND="+fixture.event, "PR_BASE="+base, "PUSH_BASE="+base, "INPUT_BOOTSTRAP=false", "RECEIPT_NAME=receipt.json", "MARKDOWN_NAME=receipt.md", "EVENT_BASE="+base,
 				"GITHUB_OUTPUT="+output, "TEST_HEAD="+head, "TEST_LOG="+log, "TEST_OUTCOME="+outcome, "TEST_IDENTITY="+identity,
 				"SYNC_CODE="+fixture.syncCode, "VERIFY_CODE="+fixture.verifyCode)
@@ -141,6 +147,9 @@ exit "$VERIFY_CODE"
 					t.Fatalf("executed before valid preflight: %s", calls)
 				}
 				return
+			}
+			if strings.Contains(string(calls), "ui ensure --bundled --format path") != (ui == "true" && fixture.syncCode == "0") {
+				t.Fatalf("unexpected UI setup: %s", calls)
 			}
 			if !strings.HasPrefix(string(calls), "sync --check --offline --ref "+head+"\n") || (strings.Contains(string(calls), "verify") != (fixture.syncCode == "0")) {
 				t.Fatalf("unexpected check order: %s", calls)
