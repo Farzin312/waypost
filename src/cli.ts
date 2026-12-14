@@ -37,8 +37,9 @@ program
   .description("inspect the repo and write ui/contract.v1.yaml (never overwrites without --force)")
   .option("--dir <dir>", "project root", ".")
   .option("--force", "overwrite existing files")
-  .option("--with-design-docs", "also scaffold design/shape.md")
-  .action((o) => run(() => runInit({ dir: o.dir, force: o.force, withDesignDocs: o.withDesignDocs }))());
+  .option("--with-design-docs", "also scaffold design/shape.md, a compact UX brief (an existing one is kept)")
+  .option("--story", "also scaffold design/story.md for narrative, brand or game work (implies --with-design-docs)")
+  .action((o) => run(() => runInit({ dir: o.dir, force: o.force, withDesignDocs: o.withDesignDocs, story: o.story }))());
 
 program
   .command("static")

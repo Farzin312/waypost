@@ -19,7 +19,8 @@ library. Bespoke visuals stay 100% free through `art_slots`.
 - **`sheet`** — stitches PNGs into one labelled contact sheet (sharp), so a human or a vision
   model reviews every route × viewport in a single image.
 - **`proto`** — single-file HTML explorations wired to your live tokens (and a JSON fixture), plus a shooter.
-- **`init`** — inspects the repo (incl. monorepo `apps/*`) and writes `ui/contract.v1.yaml`.
+- **`init`** — inspects the repo (incl. monorepo `apps/*`) and writes `ui/contract.v1.yaml`, plus optional UX and
+  story briefs to fill in before building.
 - **`sync`** — keeps the contract honest as the app grows: discovers Next.js App/Pages Router and
   Expo Router routes, flags unregistered/stale routes, dead token/shell/art-slot entries, expired UI
   crutches and a shrinkable baseline; `--apply` fixes the mechanical drift (comments preserved).
@@ -29,7 +30,13 @@ Zero API keys, zero network calls besides the pages you probe. Same input → sa
 ## Install
 
 ```sh
-npm install -g waypost-ui          # or: npm install -g /path/to/waypost-ui
+# With Waypost 0.6 or newer, resolve the pinned tool on demand
+waypost ui ensure
+
+# For a standalone install from this checkout
+npm ci --ignore-scripts
+npm run build
+npm install -g . --ignore-scripts
 npx playwright install chromium    # once, for probe / proto shoot
 waypost-ui --help
 ```
@@ -129,7 +136,7 @@ baseline: .waypost-ui.baseline.json
 ## Commands
 
 ```text
-waypost-ui init   [--dir .] [--force] [--with-design-docs]
+waypost-ui init   [--dir .] [--force] [--with-design-docs] [--story]
 waypost-ui static [--dir .] [--contract ui/contract.v1.yaml] [--base-ref <ref>] [--update-baseline]
                   [--accept-new] [--allow-floor-override] [--strict-sync] [--report <path>] [--format text|json]
 waypost-ui sync   [--dir .] [--contract ui/contract.v1.yaml] [--check | --apply] [--format text|json]
@@ -145,11 +152,20 @@ waypost-ui upgrade [--dir .] [--contract] [--deps] [--self] [--dry-run | --apply
 
 Exit codes: `0` no error findings · `1` error findings · `2` usage/config problem (report still written).
 
-### `init --with-design-docs`
+### Design briefs (`init --with-design-docs`, `init --story`)
 
-Also scaffolds `design/shape.md`, a one-screen brief for humans and agents (never read as policy). Two sections are
-meant to be filled in before any product code: **References (Borrow / Avoid)**, 3–5 links with one line each on what
-to borrow and what to avoid, and **Riskiest Spike**, the UI/stack assumption to prove or reject first.
+`--with-design-docs` also scaffolds `design/shape.md`, a compact UX brief to fill in **before** product code: users and
+jobs, success, navigation and flows, states, scale and fixtures, the hard screen, references (borrow / avoid), the
+riskiest spike, and a verification checklist.
+
+`--story` adds `design/story.md` for narrative, brand or game work: premise, beats, pacing, interaction, motion with a
+reduced-motion equivalent, and audio with alternatives. It implies `--with-design-docs`, so one flag gives you both.
+
+- The templates ask questions and contain no style advice. waypost-ui never reads either file as policy.
+- Existing files are kept byte for byte, so re-running is safe, and `--story` can be added to a project that already has
+  a brief. Only an explicit `--force` replaces them, and it replaces **all** of `init`'s files: commit your brief first.
+- `init` never writes outside `--dir`: if a file it needs to write sits behind a dangling symlink, or one that leaves
+  the project, it exits `2` and writes nothing. Symlinks within the project work.
 
 ### `proto new`
 
@@ -267,6 +283,21 @@ allowance (the **base** baseline is the ratchet cap); and an unreadable or malfo
 (fail closed). `--allow-floor-override` downgrades floor errors to warnings for an intentional, reviewed change.
 
 ## Waypost integration
+
+### Getting started with Waypost 0.6
+
+Run `waypost prepare` to see the plan without writing files. Add `--ui on` before a project has a manifest.
+On a new project, applying the plan also initializes Waypost. Existing projects keep their own policy.
+
+| Unified command | UI setup it requests | Use it for |
+| --- | --- | --- |
+| `waypost prepare --apply` | `waypost-ui init --with-design-docs` when UI is detected | Apps, tools, dashboards |
+| `waypost prepare --apply --story` | `waypost-ui init --story` | Narrative sites, brand pages, games |
+
+Waypost preserves existing briefs. Run `waypost ui proto new <name>` or `waypost ui probe --url <url>`
+through the same entry point. You can also use `waypost-ui` independently.
+
+### Reports and checks
 
 Every command that produces findings writes the strict Waypost report when `--report <path>` is
 given **or** `WAYPOST_REPORT_PATH` is set (Waypost ≥ 0.4 sets it), including on failure:

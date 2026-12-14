@@ -1,6 +1,6 @@
 {
   "name": "waypost-ui",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Deterministic, LLM-free UI quality gate: token discipline, shell ownership, runtime geometry/a11y probes, and contact sheets.",
   "type": "module",
   "license": "MIT",

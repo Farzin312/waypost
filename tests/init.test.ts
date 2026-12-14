@@ -3,7 +3,20 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseContract } from "../src/core/contract.js";
 import { detect } from "../src/commands/init.js";
-import { makeRepo, runCli } from "./helpers.js";
+import { applyWrite, planWrite } from "../src/core/safe-write.js";
+import { makeRepo, runCli, writeFiles } from "./helpers.js";
+
+/** Every regular file (path → content); symlinks are listed by target and never followed. */
+function snapshot(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const e of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    const abs = path.join(e.parentPath, e.name);
+    const rel = path.relative(dir, abs);
+    if (e.isSymbolicLink()) out[rel] = `-> ${fs.readlinkSync(abs)}`;
+    else if (e.isFile()) out[rel] = fs.readFileSync(abs, "utf8");
+  }
+  return out;
+}
 
 const nextRepo = () =>
   makeRepo({
@@ -66,19 +79,121 @@ describe("waypost-ui init", () => {
     expect(fs.readFileSync(file, "utf8")).toContain("# hand edited");
     const shape = fs.readFileSync(path.join(dir, "design/shape.md"), "utf8");
     expect(shape.match(/^## .+$/gm)).toEqual([
-      "## Intent",
+      "## Users & Jobs",
+      "## Success",
+      "## Navigation & Flows",
+      "## States",
+      "## Scale & Fixtures",
+      "## Hard Screen",
       "## References (Borrow / Avoid)",
       "## Riskiest Spike",
-      "## Shells",
-      "## Art slots",
-      "## Tokens",
-      "## Explorations",
+      "## System",
+      "## Verification",
     ]);
-    expect(shape.trimEnd().split("\n").length).toBeLessThanOrEqual(45); // stays a one-screen brief
+    expect(shape.trimEnd().split("\n").length).toBeLessThanOrEqual(55); // stays a compact brief
+    expect(fs.existsSync(path.join(dir, "design/story.md"))).toBe(false);
     expect(shape).toContain("--fixture <data.json>");
 
     expect(runCli(["init", "--dir", dir, "--force"]).status).toBe(0);
     expect(fs.readFileSync(file, "utf8")).not.toContain("# hand edited");
+  });
+
+  it("--story implies design docs, adds the story brief, and is idempotent", () => {
+    const dir = nextRepo();
+    const res = runCli(["init", "--dir", dir, "--story"]);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("Fill in design/shape.md and design/story.md");
+    const story = fs.readFileSync(path.join(dir, "design/story.md"), "utf8");
+    expect(story.match(/^## .+$/gm)).toEqual([
+      "## Premise",
+      "## Beats",
+      "## Pacing",
+      "## Interaction",
+      "## Motion & Reduced Motion",
+      "## Audio & Alternatives",
+      "## Verification",
+    ]);
+    const before = snapshot(dir);
+    expect(before["design/shape.md"]).toContain("# Shape");
+    const again = runCli(["init", "--dir", dir, "--story"]);
+    expect(again.status).toBe(0);
+    expect(again.stdout).not.toContain("wrote");
+    expect(again.stdout).not.toContain("Fill in");
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  it("keeps a hand-written brief byte for byte when --story is added later; only --force replaces it", () => {
+    const dir = nextRepo();
+    const manual = "# Our brief\r\n\r\nno trailing newline";
+    writeFiles(dir, { "design/shape.md": manual });
+    const res = runCli(["init", "--dir", dir, "--story"]);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("design/shape.md already exists; leaving it untouched.");
+    expect(snapshot(dir)["design/shape.md"]).toBe(manual);
+    expect(snapshot(dir)["design/story.md"]).toContain("# Story");
+
+    expect(runCli(["init", "--dir", dir, "--story", "--force"]).status).toBe(0);
+    const after = snapshot(dir);
+    expect(after["design/shape.md"]).toContain("# Shape");
+    expect(Object.keys(after).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it.each([
+    ["ui directory", "ui", "dir"],
+    ["design directory", "design", "dir"],
+    ["dangling design directory", "design", "dangling"],
+    ["dangling contract", "ui/contract.v1.yaml", "dangling"],
+    ["dangling brief", "design/shape.md", "dangling"],
+    ["dangling story", "design/story.md", "dangling"],
+  ])("refuses an escaping symlink and writes nothing: %s", (_name, link, kind) => {
+    const outside = makeRepo({ "real/keep.txt": "keep" });
+    const dir = nextRepo();
+    fs.mkdirSync(path.dirname(path.join(dir, link)), { recursive: true });
+    fs.symlinkSync(path.join(outside, kind === "dir" ? "real" : "missing"), path.join(dir, link));
+    const before = snapshot(dir);
+    const res = runCli(["init", "--dir", dir, "--story"]);
+    expect(res.status).toBe(2);
+    expect(res.stderr).toMatch(/refusing to write .*symlink.*nothing written/);
+    expect(snapshot(dir)).toEqual(before);
+    expect(snapshot(outside)).toEqual({ "real/keep.txt": "keep" });
+  });
+
+  it("--force never writes through a file symlink that leaves the project", () => {
+    const outside = makeRepo({ "notes.md": "private notes" });
+    const dir = nextRepo();
+    fs.mkdirSync(path.join(dir, "design"));
+    fs.symlinkSync(path.join(outside, "notes.md"), path.join(dir, "design/shape.md"));
+    expect(runCli(["init", "--dir", dir, "--with-design-docs", "--force"]).status).toBe(2);
+    expect(snapshot(outside)).toEqual({ "notes.md": "private notes" });
+    expect(fs.existsSync(path.join(dir, "ui"))).toBe(false);
+  });
+
+  it("follows symlinks that stay inside the project, including a symlinked project root", () => {
+    const dir = nextRepo();
+    fs.mkdirSync(path.join(dir, "docs/design"), { recursive: true });
+    fs.symlinkSync("docs/design", path.join(dir, "design"));
+    const alias = path.join(makeRepo({}), "alias");
+    fs.symlinkSync(dir, alias);
+    expect(runCli(["init", "--dir", alias, "--story"]).status).toBe(0);
+    expect(fs.readdirSync(path.join(dir, "docs/design")).sort()).toEqual(["shape.md", "story.md"]);
+    expect(fs.lstatSync(path.join(dir, "design")).isSymbolicLink()).toBe(true);
+  });
+
+  it("refuses when design is a file, without writing the contract", () => {
+    const dir = nextRepo();
+    writeFiles(dir, { design: "a file" });
+    const res = runCli(["init", "--dir", dir, "--with-design-docs"]);
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain("design is not a directory");
+    expect(fs.existsSync(path.join(dir, "ui"))).toBe(false);
+  });
+
+  it("keeps a file that appears between planning and writing", () => {
+    const dir = makeRepo({});
+    const plan = planWrite(dir, "design/shape.md");
+    writeFiles(dir, { "design/shape.md": "theirs" });
+    expect(applyWrite(plan, "ours")).toBe(false);
+    expect(snapshot(dir)).toEqual({ "design/shape.md": "theirs" });
   });
 
   it("detects an Expo app in apps/* with Expo Router layout and theme folder", () => {

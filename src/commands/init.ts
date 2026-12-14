@@ -10,14 +10,18 @@ import {
   type Framework,
   type ShellDef,
 } from "../core/contract.js";
+import { SHAPE_MD, SHAPE_PATH, STORY_MD, STORY_PATH } from "../core/briefs.js";
 import { DEFAULT_IGNORE, TEST_IGNORE } from "../core/files.js";
 import { discoverRoutes } from "../core/routes.js";
+import { applyWrite, planWrite, type WritePlan } from "../core/safe-write.js";
 import { listPackages, primaryUiPackage } from "../core/workspace.js";
 
 export interface InitOptions {
   dir?: string;
   force?: boolean;
   withDesignDocs?: boolean;
+  /** Also scaffold design/story.md; implies `withDesignDocs`. */
+  story?: boolean;
   quiet?: boolean;
 }
 
@@ -132,34 +136,6 @@ const HEADER = `# waypost-ui contract (schema_version "1") — https://github.co
 #   shells:    files that own top-level <header>/<nav> chrome; page routes must not re-create it.
 #   budgets:   runtime census limits used by \`waypost-ui probe\`.`;
 
-const SHAPE_MD = `# Shape
-
-> Living design brief for this product. waypost-ui never reads this for rules; it is for humans and agents.
-
-## Intent
-- Who is this for, and what should it feel like?
-
-## References (Borrow / Avoid)
-<!-- 3-5 links (21st.dev, Mobbin, domain-native products), one line each. Never copy a whole look. -->
-- [Product](https://…): borrow … / avoid …
-
-## Riskiest Spike
-<!-- 1-3 bullets: the riskiest UI/stack assumption, proved or rejected before wiring product code. -->
-- Assumption … → proved / rejected by …
-
-## Shells
-- Which shell(s) own navigation, headers, and page headings?
-
-## Art slots
-- Which surfaces are bespoke art (illustrations, simulations, mascots) and stay unconstrained?
-
-## Tokens
-- Where do colors, type, spacing, and radii come from?
-
-## Explorations
-- Prototypes live in \`design/explore/\` (\`waypost-ui proto new <name> --fixture <data.json>\`).
-`;
-
 export const WAYPOST_SNIPPET = `checks:
   - id: ui-static
     command: "waypost-ui static"
@@ -180,23 +156,27 @@ export function runInit(opts: InitOptions): number {
   }
   const d = detect(root);
   const contract = contractFromDetection(d);
-  const contractAbs = path.join(root, DEFAULT_CONTRACT_PATH);
-  let wrote = false;
-  if (fs.existsSync(contractAbs) && !opts.force) {
-    log(`• ${DEFAULT_CONTRACT_PATH} already exists (use --force to overwrite); leaving it untouched.`);
-  } else {
-    fs.mkdirSync(path.dirname(contractAbs), { recursive: true });
-    fs.writeFileSync(contractAbs, serializeContract(contract, HEADER));
-    wrote = true;
+  const briefs: Array<[rel: string, text: string]> = [];
+  if (opts.withDesignDocs || opts.story) briefs.push([SHAPE_PATH, SHAPE_MD]);
+  if (opts.story) briefs.push([STORY_PATH, STORY_MD]);
+  // Plan every target before writing any, so an unsafe path never leaves a half-initialised repo.
+  let contractPlan: WritePlan;
+  let briefPlans: Array<{ plan: WritePlan; text: string }>;
+  try {
+    contractPlan = planWrite(root, DEFAULT_CONTRACT_PATH, opts.force);
+    briefPlans = briefs.map(([rel, text]) => ({ plan: planWrite(root, rel, opts.force), text }));
+  } catch (err) {
+    process.stderr.write(`waypost-ui init: ${(err as Error).message}; nothing written\n`);
+    return 2;
   }
-  if (opts.withDesignDocs) {
-    const shape = path.join(root, "design/shape.md");
-    if (fs.existsSync(shape) && !opts.force) log("• design/shape.md already exists; leaving it untouched.");
-    else {
-      fs.mkdirSync(path.dirname(shape), { recursive: true });
-      fs.writeFileSync(shape, SHAPE_MD);
-      log("• wrote design/shape.md");
-    }
+  const wrote = applyWrite(contractPlan, serializeContract(contract, HEADER));
+  if (!wrote) log(`• ${DEFAULT_CONTRACT_PATH} already exists (use --force to overwrite); leaving it untouched.`);
+  const newBriefs: string[] = [];
+  for (const { plan, text } of briefPlans) {
+    if (applyWrite(plan, text)) {
+      newBriefs.push(plan.rel);
+      log(`• wrote ${plan.rel}`);
+    } else log(`• ${plan.rel} already exists; leaving it untouched.`);
   }
   const list = (xs: string[]) => (xs.length ? xs.join(", ") : "none");
   log(`${wrote ? "✔ wrote" : "•"} ${DEFAULT_CONTRACT_PATH}`);
@@ -208,6 +188,7 @@ export function runInit(opts: InitOptions): number {
   log(`  routes:        ${list(contract.routes.map((r) => r.path))}`);
   log(`  DESIGN.md:     ${d.designMd ? "found (validated by `waypost-ui static` via @google/design.md)" : "not found"}`);
   log("\nNext steps:");
+  if (newBriefs.length) log(`  0. Fill in ${newBriefs.join(" and ")} before writing product code.`);
   log("  1. Review ui/contract.v1.yaml (add art_slots for bespoke visuals; prune shells you don't want enforced).");
   log("  2. waypost-ui static --update-baseline   # snapshot existing debt, then ratchet down");
   log("  3. waypost-ui probe --url http://localhost:3000 --sheet .waypost-ui/sheet.png");
