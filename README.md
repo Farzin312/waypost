@@ -146,6 +146,10 @@ violations to shrink the baseline or switch to `enforce` after a complete clean
 scan. A smaller cycle can retain the allowance of a single old cycle if every
 member and directed edge is already covered.
 
+For active work, `context --changed`, `prepare` and `spec --component ID` can
+[point to existing project sources](docs/COMPONENT_MAP.md#finding-reusable-work)
+before you build something similar. Reuse is a choice.
+
 Changed context shows touched components, reverse impact, applicable invariants,
 selected checks, and recent commit subjects. Use `--recent 0` to omit history.
 Local verification records its outcome and exact worktree fingerprint in

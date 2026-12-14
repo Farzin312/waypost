@@ -19,6 +19,7 @@ import (
 )
 
 type Report struct {
+	Reuse        []ReuseHint        `json:"reuse,omitempty"`
 	Version      string             `json:"spec_version"`
 	Snapshot     repoview.Identity  `json:"snapshot"`
 	PolicyDigest string             `json:"policy_digest"`
@@ -79,6 +80,9 @@ func Build(p *project.Snapshot, filter string) (Report, error) {
 	out := Report{Version: "1", Snapshot: p.View.Identity, Components: []Component{}, Rules: []Rule{}, Checks: []config.Check{}, Pins: []pins.Observation{}, Diagnostics: []string{}, CoverageGaps: p.Map.CoverageGaps}
 	if filter != "" && !slices.ContainsFunc(p.Map.Components, func(c compmap.Component) bool { return c.ID == filter }) {
 		return out, fmt.Errorf("unknown component %q", filter)
+	}
+	if filter != "" {
+		out.Reuse = ReuseFor(p, []string{filter})
 	}
 	cfg := p.Config()
 	if cfg == nil {

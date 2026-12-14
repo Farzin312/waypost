@@ -15,6 +15,7 @@ import (
 	"github.com/Farzin312/waypost/internal/history"
 	"github.com/Farzin312/waypost/internal/lockfile"
 	"github.com/Farzin312/waypost/internal/spec"
+	"github.com/Farzin312/waypost/internal/version"
 )
 
 func changedState(t *testing.T, dir, base string) ContextChanged {
@@ -269,7 +270,7 @@ func TestInitStaticMixedLanguageChecksAndBoundaries(t *testing.T) {
 		t.Fatalf("init executed a starter check: %v", err)
 	}
 	workflow, err := os.ReadFile(filepath.Join(dir, starterWorkflowPath))
-	if err != nil || !bytes.Contains(workflow, []byte("github.com/Farzin312/waypost/cmd/waypost@v0.6.0")) ||
+	if err != nil || !bytes.Contains(workflow, []byte("github.com/Farzin312/waypost/cmd/waypost@v"+version.CLIVersion)) ||
 		!bytes.Contains(workflow, []byte("contents: read")) || !bytes.Contains(workflow, []byte("fetch-depth: 0")) {
 		t.Fatalf("workflow: %s %v", workflow, err)
 	}

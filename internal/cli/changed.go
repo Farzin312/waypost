@@ -17,6 +17,7 @@ import (
 	"github.com/Farzin312/waypost/internal/lockfile"
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repoview"
+	"github.com/Farzin312/waypost/internal/spec"
 	"github.com/Farzin312/waypost/internal/workstate"
 )
 
@@ -25,6 +26,7 @@ const uiGuidance = "UI changes detected — waypost-ui static runs on verify; fo
 const changedContextBytes = 16 << 10
 
 type ContextChanged struct {
+	Reuse                   []spec.ReuseHint       `json:"reuse,omitempty"`
 	Preparation             string                 `json:"preparation,omitempty"`
 	UIGuidance              string                 `json:"ui_guidance,omitempty"`
 	SchemaVersion           string                 `json:"schema_version"`
@@ -95,6 +97,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	side := changeplan.Side{Map: p.Map, Config: p.Config()}
 	plan := changeplan.Create(old, side, snap.Changes, false, result.PlanComplete, false)
 	result.Impact = plan.Impact
+	result.Reuse = spec.ReuseFor(p, plan.Impact.DirectComponents)
 	result.Preparation = preparationTrigger(p, snap.AffectedPaths, plan.Impact.DirectComponents)
 	result.FailClosedWouldEscalate = plan.Full
 	if len(plan.Review) > 0 {
@@ -221,6 +224,7 @@ func (r *ContextChanged) bound() {
 			break
 		}
 		switch {
+		case trim("reuse", len(r.Reuse), func() { r.Reuse = r.Reuse[:len(r.Reuse)-1] }):
 		case trim("paths", len(r.AffectedPaths), func() { r.AffectedPaths = r.AffectedPaths[:len(r.AffectedPaths)-1] }):
 		case trim("unmapped_paths", len(r.Impact.UnmappedPaths), func() { r.Impact.UnmappedPaths = r.Impact.UnmappedPaths[:len(r.Impact.UnmappedPaths)-1] }):
 		case trim("recent_commits", len(r.RecentCommits), func() { r.RecentCommits = r.RecentCommits[:len(r.RecentCommits)-1] }):
@@ -259,6 +263,7 @@ func renderChanged(w io.Writer, r ContextChanged) {
 	if r.Preparation != "" {
 		fmt.Fprintln(w, r.Preparation)
 	}
+	renderReuse(w, r.Reuse, false)
 	if r.UIGuidance != "" {
 		fmt.Fprintln(w, r.UIGuidance)
 	}

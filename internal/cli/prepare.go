@@ -18,13 +18,16 @@ import (
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/repowrite"
+	"github.com/Farzin312/waypost/internal/spec"
 	"github.com/Farzin312/waypost/internal/syncer"
 	"github.com/Farzin312/waypost/internal/uiprovision"
+	"github.com/Farzin312/waypost/internal/version"
 )
 
 // A plan is advice for the current phase, not proof of product readiness.
 // Only --apply can invoke a companion or change files.
 type preparation struct {
+	Reuse      []spec.ReuseHint   `json:"reuse,omitempty"`
 	Governance *governanceContext `json:"governance"`
 	Tools      []string           `json:"tools"`
 	CI         string             `json:"ci"`
@@ -92,6 +95,7 @@ func runPrepare(args []string, w io.Writer) error {
 	} else if plan.UI && plan.Preset != "polyglot-native" {
 		plan.Preset = "app-ui"
 	}
+	plan.Reuse = preparationReuse(p)
 	plan.steps(packages, stack)
 	if *apply {
 		if err := plan.apply(p, *offline, *ci, *ui); err != nil {
@@ -113,6 +117,7 @@ func runPrepare(args []string, w io.Writer) error {
 	}
 	fmt.Fprintf(w, "Waypost preparation · %s · %s · UI %t · wired %t · story %t · video %t\n", plan.Phase, plan.Preset, plan.UI, plan.Wired, plan.Story, plan.Video)
 	fmt.Fprintf(w, "GitHub CI %s · tools %s\n", plan.CI, listOrNone(plan.Tools))
+	renderReuse(w, plan.Reuse, false)
 	renderGovernanceContext(w, plan.Governance)
 	if len(plan.Drift) > 0 {
 		fmt.Fprintln(w, "Review", strings.Join(plan.Drift, ", "))
@@ -282,7 +287,15 @@ func (r *preparation) workflow(p *project.Snapshot, create bool) error {
 	}
 	if old != nil {
 		without := slices.DeleteFunc(slices.Clone(checks), agentgov.IsUICheck)
-		if !matchesStarter(old, p.View, checks, without) {
+		// The v0.6.0 starter has the same shape. Compare the entire
+		// file with its release pin normalized. Leave a pin alone when
+		// setup needs no other change.
+		const source = "github.com/Farzin312/waypost/cmd/waypost@v"
+		candidate := bytes.Replace(old, []byte(source+"0.6.0\n"), []byte(source+version.CLIVersion+"\n"), 1)
+		if bytes.Equal(candidate, next) {
+			return nil
+		}
+		if !matchesStarter(candidate, p.View, checks, without) {
 			r.Warnings = append(r.Warnings, "Preserved custom or older CI. Check the Waypost pin and UI setup before verification.")
 			return nil
 		}

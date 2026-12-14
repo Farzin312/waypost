@@ -1,5 +1,11 @@
 # Growing With Newer AI Models & Agents
 
+## v0.6.1
+
+Changed context, preparation and scoped specs suggest existing project sources
+from declared entrypoints and descriptions. These hints never run commands or
+affect verification. The UI bundle, policy, presets and lock format are unchanged.
+
 ## v0.6.0
 
 `prepare` brings phase planning, tool and governance inventory, UX and optional storytelling

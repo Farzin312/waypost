@@ -878,7 +878,7 @@ func TestReadCommandSchemaConformance(t *testing.T) {
 	mustWriteFile(t, filepath.Join(dir, config.ConfigFileName), `schema_version: "1"
 extends: builtin:base@1.1.0
 components:
-  - {id: app, root: app, checks: [check-app]}
+  - {id: app, root: app, checks: [check-app], entrypoints: [app/main.ts]}
 checks:
   - id: check-app
     command: echo full
@@ -910,6 +910,7 @@ pins:
 		args            []string
 	}{
 		{"spec", "spec", []string{"--ref", "HEAD", "--history"}},
+		{"spec", "spec", []string{"--ref", "HEAD", "--component", "app"}},
 		{"history", "history", []string{"--limit", "0"}},
 		{"pins", "pins", []string{"--repo", dir + "@HEAD"}},
 	} {

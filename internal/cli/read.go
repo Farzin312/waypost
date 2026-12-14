@@ -280,6 +280,7 @@ func heading(w io.Writer, title string, markdown bool) {
 func renderSpec(w io.Writer, r spec.Report, markdown bool) {
 	heading(w, "Waypost spec", markdown)
 	fmt.Fprintf(w, "%s %s · policy %s\n\n", r.Snapshot.Kind, shortHash(r.Snapshot.SHA), shortHash(r.PolicyDigest))
+	renderReuse(w, r.Reuse, markdown)
 	for _, c := range r.Components {
 		fmt.Fprintf(w, "- %s (%s) %s\n", safeText(c.ID, markdown), safeText(c.Root, markdown), c.Source)
 		if len(c.Paths) > 0 {

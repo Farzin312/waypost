@@ -11,6 +11,7 @@ import (
 
 	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/version"
 )
 
 func TestPrepareEmptyAndLateUI(t *testing.T) {
@@ -66,6 +67,12 @@ esac
 	}
 	if !strings.Contains(read("AGENTS.md"), "waypost prepare --apply") {
 		t.Fatal("missing entrypoint")
+	}
+	old := strings.Replace(read(starterWorkflowPath), "waypost@v"+version.CLIVersion, "waypost@v0.6.0", 1)
+	mustWriteFile(t, filepath.Join(dir, starterWorkflowPath), old)
+	check("--apply")
+	if read(starterWorkflowPath) != old {
+		t.Fatal("changed a working pin without a workflow transition")
 	}
 	mustWriteFile(t, filepath.Join(dir, "package.json"), `{"dependencies":{"next":"15"}}`)
 	if p := check(); p["ui"] != true || p["wired"] != false {

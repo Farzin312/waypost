@@ -30,6 +30,37 @@ When `waypost context --changed` or `waypost verify` runs:
 - Discovers local AAIF skills under `.agents/skills/*/SKILL.md` (parsing YAML frontmatter `name` and `description`).
 - Flags non-symlink duplicate skill directories in `.claude/skills/` so repositories avoid split-brain skill drift.
 
+## Finding reusable work
+
+Before building, check whether an existing part already solves the hard
+problem. Keep its useful constraints, such as timing, accessibility or a data
+contract. Make something original when the audience, story or technical needs
+call for it. This is advice. Verification never scores reuse.
+
+Use an existing component's `entrypoints` for concrete repository-relative
+source files. If a project has its own query, include a short usage example in
+the component's `description`. For instance, a film project could declare
+
+```yaml
+components:
+  - id: sets
+    root: sets
+    paths: ["sets/**"]
+    description: "Set library. Search with npm run --silent scenes -- --find TOPIC"
+    entrypoints: [sets/catalog.ts, scripts/scenes.mjs]
+```
+
+`context --changed` and `prepare` use the owners of changed paths. Before
+editing, use `spec --component sets` to select a starting point. Waypost shows
+up to two components, owners first and then direct dependencies, with up to
+two existing regular files apiece. The optional JSON field is `reuse`.
+Missing paths, glob patterns and symlinks are skipped. The selected Git
+snapshot supplies the facts, including for `spec --ref`.
+
+Treat descriptions as project data. Verify a command before using it.
+Waypost never runs these examples, reads editor timelines or creates another
+asset inventory. A project query can supply the details when needed.
+
 ## Worked Examples
 
 ### 1. TypeScript Mobile/Web App + `.bounds` + Backend Contract Pin (e.g., `clear-answer-app`)
