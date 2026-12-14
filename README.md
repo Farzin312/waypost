@@ -1,10 +1,10 @@
 # waypost
 
-**Agent-first repository orientation, inheritable policy, and deterministic verification — in one pure-Go binary.**
+**Give an AI agent just enough project context to choose a next step and verify its work.**
 
-`waypost` replaces thousands of lines of vendored delivery scripts and bloated passive markdown rules with a clean, versioned, SHA-256-pinned control plane that works with **every modern and future AI coding agent** (Claude Code, Codex, Gemini, OpenCode, Cursor, Pi, and plain shell agents).
-
----
+One repository ships the Go CLI and the [optional UI tools](packages/ui).
+A backend can use the CLI without Node. Writers can plan an episode without
+installing a renderer. Teams keep their own frameworks, workflows and design decisions.
 
 Waypost keeps repository policy in `.waypost.yaml` and pins inherited inputs in
 `.waypost.lock`. Agents use the same component map and check scopes as verification.
@@ -43,6 +43,55 @@ cd waypost
 CGO_ENABLED=0 go build -o waypost ./cmd/waypost
 ```
 
+### Prepare before building
+
+To opt in, tell your agent “Create this project with Waypost” and describe what
+you want to make. The agent runs `waypost prepare --apply` in that directory.
+The project’s own `AGENTS.md` carries instructions for later work. No global
+agent settings, background processes or shell hooks are installed. Agents must
+read project instructions and have shell access. Questions and planning alone
+do not call for writes.
+
+Prepare again for a major feature, a redesign, new tooling or the first UI.
+Agents following the generated `AGENTS.md` run preparation automatically for these phases. They infer intent
+from the brief before any files exist. Routine fixes start with `waypost context --changed`.
+
+```sh
+waypost prepare                        # read-only plan, also supports --format json
+waypost prepare --apply --ci           # new GitHub project, detect its stack
+waypost prepare --apply --ui on        # planned interface before any manifest
+waypost prepare --apply --story        # narrative, no browser required
+waypost prepare --apply --ui on --story # interactive story
+waypost prepare --apply --episode tide # one video script and paper edit
+waypost doctor
+waypost verify
+```
+
+Choose the applicable command. `--apply` initializes missing policy and adds a preparation instruction.
+On an existing project it checks the lock first, preserves the preset and existing instructions, and
+limits policy changes to missing UI wiring and UI trust paths. It leaves custom workflows in place.
+An unmodified starter can gain the pinned UI install. Inspect warnings for custom scripts, workspaces and CI.
+`--ui off` skips UI setup and records an opt-out at initialization. Existing policy opt-outs are honored.
+Introducing UI to a previously non-UI repository without a check fails verification
+with a repair command. Detection operates across the repository. Existing unwired UI
+surfaces get advice through preparation and sync.
+
+The plan inventories check tools, skill and agent findings, sync drift and GitHub workflow signals.
+Use the brief to prove the riskiest requirement, check the fit of existing packages, and review the
+hardest user journey before wiring services. Skills and agents stay scoped to the work. CI detection is
+a static hint, so review custom jobs and the actual verification receipt.
+
+For [YouTube and film](docs/VIDEO.md), use `--video` or `--episode slug`. The
+[stop-motion example](examples/one-lump.md) shows a timed script and a practical
+first test. `waypost video check cut.mp4` is an optional local metadata check.
+
+For UI, Waypost builds [the bundled module](packages/ui) on demand and creates
+`ui/contract.v1.yaml` and `design/shape.md`. With `--story` it adds `design/story.md`. Existing briefs
+are preserved. Use `waypost ui proto new`, `waypost ui proto shoot`, `waypost ui sync` and
+`waypost ui probe --url <running-app> --sheet <file.png>` through the same CLI. Browser checks need
+Chromium. Review the results with a human or an agent. Verification runs static checks and does not
+launch an app, choose a visual style or grade a story. See [packaging](docs/PACKAGING.md).
+
 ### Initialize a repository
 
 ```bash
@@ -58,7 +107,7 @@ or `ratchet` with a tracked baseline when it finds existing violations.
 `--ci` generates a read-only workflow with detected branch filters and runtime
 setup. It installs Waypost once (SHA-256 verified before `doctor --offline` and
 frozen verification), runs `sync --check --offline --ref HEAD` before dependency
-installation, and pins `waypost-ui` by commit SHA when UI checks are wired.
+installation, and provisions the UI bundled with that release when UI checks are wired.
 Existing workflows are preserved unless you supply `--force`.
 It also configures weekly Dependabot updates for detected manifests and GitHub
 Actions. Dependabot groups minor and patch updates and opens separate PRs for
@@ -206,7 +255,7 @@ waypost skills vet "github:owner/repo/tool/SKILL.md@$SHA"
 waypost skills fetch "github:owner/repo/tool/SKILL.md@$SHA" --register
 ```
 
-`waypost init` detects UI projects, including workspace apps and standalone HTML. Use `--ui on` before adding a manifest or `--ui off` to opt out. For an unwired project, run `waypost-ui init && waypost sync --apply`.
+`waypost init` detects UI projects, including workspace apps and standalone HTML. Use `--ui on` before adding a manifest or `--ui off` to opt out. For an unwired project, run `waypost prepare --apply`.
 
 `waypost guard --check` applies deterministic security, migration, and module-size rules from `guard_policy`. Init enables enforce mode for clean projects and seeds a ratchet for existing findings. Commit the baseline and use `waypost guard baseline --write` as debt decreases.
 

@@ -32,8 +32,8 @@ func TestVerifyFallbackUIPathIsLocalOnly(t *testing.T) {
 	t.Setenv("WAYPOST_CACHE_DIR", cache)
 	t.Setenv("WAYPOST_NO_AUTO_DOWNLOAD", "1")
 	t.Setenv("WAYPOST_UI_SPEC", "")
-	sum := sha256.Sum256([]byte(uiprovision.PinnedSpec))
-	bin := filepath.Join("tools", uiprovision.Binary, fmt.Sprintf("%s-%x", uiprovision.PinnedVersion, sum[:6]), "node_modules", ".bin", uiprovision.Binary)
+	sum := sha256.Sum256([]byte("waypost-ui@0.1.0"))
+	bin := filepath.Join("tools", uiprovision.Binary, fmt.Sprintf("%s-%x", "0.1.0", sum[:6]), "node_modules", ".bin", uiprovision.Binary)
 	writeBoundaryFixture(t, cache, bin, "#!/bin/sh\necho 0.1.0\n")
 	if err := os.Chmod(filepath.Join(cache, bin), 0o755); err != nil {
 		t.Fatal(err)

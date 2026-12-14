@@ -40,6 +40,15 @@ jobs:
           go build -mod=readonly -trimpath -o "$RUNNER_TEMP/waypost" ./cmd/waypost
           "$RUNNER_TEMP/waypost" sync --check --offline --ref HEAD
 
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - name: Install the UI test toolchain
+        working-directory: packages/ui
+        run: |
+          npm ci --ignore-scripts --no-fund --no-audit
+          ./node_modules/.bin/playwright install --with-deps chromium
+
       - name: Cross-compile pure Go (CGO_ENABLED=0)
         run: |
           CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/waypost-darwin-arm64  ./cmd/waypost

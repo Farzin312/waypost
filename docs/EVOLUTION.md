@@ -1,5 +1,11 @@
 # Growing With Newer AI Models & Agents
 
+## v0.6.0
+
+`prepare` brings phase planning, tool and governance inventory, UX and optional storytelling
+to one command. `waypost ui` runs the optional UI tools. Verification catches new unwired UI.
+The binary embeds locked UI sources from this repository. Story and video planning can run independently of UI. Existing v1 locks and 1.3.0 presets remain supported.
+
 ## v0.5.0
 
 Preset 1.3.0 adds preflight guidance. New commands include `doctor`, `skills vet`

@@ -64,8 +64,8 @@ printf 'schema_version: "1"\n' > "$3/ui/contract.v1.yaml"
 		t.Fatal(err)
 	}
 	workflow := string(raw)
-	install, verify := strings.Index(workflow, waypostUIPinnedCommit), strings.Index(workflow, "verify --mode ci --frozen --offline")
-	if install < 0 || verify < install || !strings.Contains(workflow, "--ignore-scripts") || !strings.Contains(workflow, "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD") || !strings.Contains(workflow, `= "0.2.0"`) || !strings.Contains(workflow, "$GITHUB_PATH") {
+	install, verify := strings.Index(workflow, "ui ensure --bundled"), strings.Index(workflow, "verify --mode ci --frozen --offline")
+	if install < 0 || verify < install || strings.Contains(workflow, "waypost-ui.git") || !strings.Contains(workflow, "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD") || !strings.Contains(workflow, `= "0.3.0"`) || !strings.Contains(workflow, "$GITHUB_PATH") {
 		t.Fatalf("workflow is missing isolated UI provisioning:\n%s", raw)
 	}
 	mustGit(t, dir, "add", ".")

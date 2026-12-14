@@ -69,8 +69,8 @@ checks. Use `--ui on` before adding a manifest. `--ui off` persists
 `disable_checks: [ui-static]`.
 
 `sync --apply` can wire an existing contract or `waypost:ui` package script.
-Without either, `ui_unwired` advises running `waypost-ui init` first.
-Run `waypost-ui sync` as routes and tokens change.
+Without either, `ui_unwired` advises running `waypost prepare --apply`.
+Run `waypost ui sync` as routes and tokens change.
 
 `waypost ui ensure --offline` checks PATH, standard locations and the versioned
 cache. Local verification can install the pinned package under

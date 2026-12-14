@@ -54,6 +54,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Farzin312/waypost-ui.git"
+    "url": "git+https://github.com/Farzin312/waypost.git",
+    "directory": "packages/ui"
   }
 }

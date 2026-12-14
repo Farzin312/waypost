@@ -212,6 +212,6 @@ func (r *doctorReport) checkTools(p *project.Snapshot) {
 		}
 	}
 	if !slices.Contains(cfg.DisableChecks, agentgov.UIStaticCheckID) && !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck) && len(agentgov.UIPackages(p.View)) > 0 {
-		r.add("WARN", "ui_unwired", "UI detected without a check, run waypost-ui init && waypost sync --apply")
+		r.add("WARN", "ui_unwired", "UI detected without a check, run waypost prepare --apply")
 	}
 }

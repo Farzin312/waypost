@@ -55,7 +55,7 @@ func parseVersion(raw string) (string, bool, error) {
 			return "", false, invalid
 		}
 	}
-	// The support floor and pin are stable releases. Compare numeric identifiers
+	// The support floor and bundled version are stable releases. Compare numeric identifiers
 	// without integer overflow, then sort prereleases below the same release.
 	older := func(release string) bool {
 		for i, n := range strings.Split(release, ".") {

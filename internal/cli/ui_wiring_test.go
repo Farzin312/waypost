@@ -65,7 +65,7 @@ func TestSyncUIWiring(t *testing.T) {
 			if tc.name == "unwired" {
 				raw, _ := os.ReadFile(filepath.Join(dir, config.ConfigFileName))
 				if string(raw) != policy || len(cfg.Checks) != 0 || !slices.ContainsFunc(r.Items, func(i syncer.Item) bool {
-					return i.Kind == "ui_unwired" && !i.Actionable() && !i.Fixable && strings.Contains(i.Hint, "waypost-ui init && waypost sync --apply")
+					return i.Kind == "ui_unwired" && !i.Actionable() && !i.Fixable && strings.Contains(i.Hint, "waypost prepare --apply")
 				}) {
 					t.Fatalf("advisory %+v config %s", r, raw)
 				}

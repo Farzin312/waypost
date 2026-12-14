@@ -3,6 +3,8 @@
 package uiprovision
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -12,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
+	"time"
 )
 
 func isolated(t *testing.T) (string, string) {
@@ -39,6 +43,15 @@ func cacheExecutable(cache, prefix, spec string) string {
 	return filepath.Join(cache, "tools", Binary, fmt.Sprintf("%s-%x", prefix, sum[:6]), "node_modules", ".bin", Binary)
 }
 
+func bundleExecutable(t *testing.T, cache string) string {
+	t.Helper()
+	key, err := bundleCacheKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(cache, "tools", Binary, key, "node_modules", ".bin", Binary)
+}
+
 func TestResolutionAndDisabledInstall(t *testing.T) {
 	home, cache := isolated(t)
 	bins := t.TempDir()
@@ -46,7 +59,6 @@ func TestResolutionAndDisabledInstall(t *testing.T) {
 	if _, err := ensure(Options{}, nil); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "npm is required") {
 		t.Fatalf("missing npm: %v", err)
 	}
-	put(t, filepath.Join(bins, "npm"), "#!/bin/sh\nexit 42\n", 0o755)
 	for _, opts := range []Options{{Offline: true}, {Mode: "ci"}} {
 		if result, err := ensure(opts, nil); !errors.Is(err, ErrNotFound) || result.Path != "" || !strings.Contains(err.Error(), "disabled") {
 			t.Fatalf("ensure(%+v) = %+v, %v", opts, result, err)
@@ -59,7 +71,7 @@ func TestResolutionAndDisabledInstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cache, "tools")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("disabled install created cache: %v", err)
 	}
-	const script = "#!/bin/sh\necho 0.1.0\n"
+	const script = "#!/bin/sh\necho 0.3.0\n"
 	local := filepath.Join(home, Binary, "dist", "cli.js")
 	put(t, local, script, 0o755)
 	legacy := filepath.Join(cache, "tools", Binary, PinnedVersion, "node_modules", ".bin", Binary)
@@ -67,10 +79,10 @@ func TestResolutionAndDisabledInstall(t *testing.T) {
 	if _, err := ensure(Options{Offline: true}, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("used an unkeyed cache or home checkout: %v", err)
 	}
-	cacheBin := cacheExecutable(cache, PinnedVersion, PinnedSpec)
+	cacheBin := bundleExecutable(t, cache)
 	put(t, cacheBin, script, 0o755)
 	pathBin := filepath.Join(bins, Binary)
-	for _, want := range []Result{{cacheBin, "cache", "0.1.0", true}, {pathBin, "path", "0.1.0", true}} {
+	for _, want := range []Result{{cacheBin, "cache", PinnedVersion, false}, {pathBin, "path", PinnedVersion, false}} {
 		if want.Source == "path" {
 			put(t, pathBin, script, 0o755)
 		}
@@ -80,50 +92,81 @@ func TestResolutionAndDisabledInstall(t *testing.T) {
 	}
 }
 
-func TestLockedInstallPublishesOnce(t *testing.T) {
-	home, cache := isolated(t)
+func fakeBundleNPM(t *testing.T) string {
+	t.Helper()
 	bins := t.TempDir()
-	t.Setenv("PATH", bins+":/usr/bin:/bin")
+	t.Setenv("PATH", bins)
 	calls := filepath.Join(t.TempDir(), "calls")
-	t.Setenv("TEST_NPM_CALLS", calls)
-	local := filepath.Join(home, Binary)
-	put(t, filepath.Join(local, "package.json"), "{}", 0o644)
-	t.Setenv("TEST_NPM_SPEC", PinnedSpec)
+	t.Setenv("TEST_TOOL_CALLS", calls)
+	t.Setenv("TEST_UI_VERSION", PinnedVersion)
+	t.Setenv("TEST_FAIL_STEP", "")
 	put(t, filepath.Join(bins, "npm"), `#!/bin/sh
 set -eu
-[ "$1" = install ] && [ "$2" = --prefix ] && [ "$PWD" = "$3" ]
-[ "$6" = --ignore-scripts ]
-for last; do :; done
-[ "$last" = "$TEST_NPM_SPEC" ]
-printf '%s\n' "$3" >> "$TEST_NPM_CALLS"
-mkdir -p "$3/node_modules/.bin"
-printf '#!/bin/sh\n[ "$1" = --version ] && echo 0.2.0\n' > "$3/node_modules/.bin/waypost-ui"
-chmod +x "$3/node_modules/.bin/waypost-ui"
+[ "$1" = --prefix ]
+[ "$2" = "$PWD" ]
+shift 2
+step="$1"
+printf 'npm %s\n' "$step" >> "$TEST_TOOL_CALLS"
+if [ "$TEST_FAIL_STEP" = "$step" ]; then
+  echo "npm $step failed" >&2
+  exit 41
+fi
+if [ "$TEST_FAIL_STEP" = cancel ]; then
+  exec /bin/sleep 60
+fi
+case "$step" in
+  ci)
+    [ -f package.json ]
+    [ -f package-lock.json ]
+    [ -f tsconfig.json ]
+    [ -f tsconfig.build.json ]
+    [ -f scripts/postbuild.mjs ]
+    [ -f src/cli.ts ]
+    [ "$*" = "ci --include=dev --ignore-scripts --no-audit --no-fund --global=false" ]
+    /bin/mkdir node_modules ;;
+  run)
+    [ -d node_modules ]
+    [ "$*" = "run build --ignore-scripts" ]
+    /bin/mkdir dist
+    printf '#!/bin/sh\n[ "$1" = --version ] && echo %s\n' "$TEST_UI_VERSION" > dist/cli.js
+    /bin/chmod +x dist/cli.js ;;
+  *) exit 42 ;;
+esac
 `, 0o755)
-	cacheBin := cacheExecutable(cache, PinnedVersion, PinnedSpec)
+	return calls
+}
+
+func TestLockedInstallPublishesOnce(t *testing.T) {
+	_, cache := isolated(t)
+	calls := fakeBundleNPM(t)
+	cacheBin := bundleExecutable(t, cache)
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Go(func() {
 			got, err := ensure(Options{}, nil)
-			if err != nil || got.Path != cacheBin {
+			if err != nil || got.Path != cacheBin || got.Version != PinnedVersion || got.Outdated {
 				t.Errorf("ensure = %+v, %v", got, err)
 			}
 		})
 	}
 	wg.Wait()
-	if raw, err := os.ReadFile(calls); err != nil || len(raw) == 0 || raw[len(raw)-1] != '\n' || string(raw[:len(raw)-1]) == filepath.Dir(cacheBin) {
-		t.Fatalf("unexpected npm calls: %q, %v", raw, err)
-	} else {
-		for _, c := range raw[:len(raw)-1] {
-			if c == '\n' {
-				t.Fatalf("npm called more than once: %q", raw)
-			}
-		}
+	const want = "npm ci\nnpm run\n"
+	if raw, err := os.ReadFile(calls); err != nil || string(raw) != want {
+		t.Fatalf("install calls: %q, %v; want %q", raw, err, want)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if got, err := ensure(Options{Offline: true}, nil); err != nil || got.Path != cacheBin || got.Source != "cache" {
+		t.Fatalf("offline cache = %+v, %v", got, err)
 	}
 }
 
 func TestCustomSpecCacheIsIsolated(t *testing.T) {
 	_, cache := isolated(t)
+	fakeBundleNPM(t)
+	bundled, err := ensure(Options{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	bins := t.TempDir()
 	t.Setenv("PATH", bins+":/usr/bin:/bin")
 	put(t, filepath.Join(bins, "npm"), `#!/bin/sh
@@ -133,41 +176,162 @@ mkdir -p "$3/node_modules/.bin"
 printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$spec" > "$3/node_modules/.bin/waypost-ui"
 chmod +x "$3/node_modules/.bin/waypost-ui"
 `, 0o755)
-	for _, spec := range []string{"waypost-ui@0.2.0", "waypost-ui@0.3.0", "", "waypost-ui@0.2.0", ""} {
+	for _, spec := range []string{"waypost-ui@0.2.0", "waypost-ui@0.3.0", "waypost-ui@0.2.0"} {
 		t.Setenv("WAYPOST_UI_SPEC", spec)
-		prefix, installedSpec := "custom", spec
-		if spec == "" {
-			prefix, installedSpec = PinnedVersion, PinnedSpec
-		}
 		got, err := ensure(Options{}, nil)
-		if err != nil || got.Path != cacheExecutable(cache, prefix, installedSpec) {
+		if err != nil || got.Path != cacheExecutable(cache, "custom", spec) {
 			t.Fatalf("ensure(%q) = %+v, %v", spec, got, err)
 		}
-		if raw, err := exec.Command(got.Path, "--version").Output(); err != nil || strings.TrimSpace(string(raw)) != installedSpec {
+		if raw, err := exec.Command(got.Path, "--version").Output(); err != nil || strings.TrimSpace(string(raw)) != spec {
 			t.Fatalf("version for %q: %q, %v", spec, raw, err)
 		}
 		if cached, err := ensure(Options{Offline: true}, nil); err != nil || cached.Source != "cache" || cached.Path != got.Path {
 			t.Fatalf("cache for %q: %+v, %v", spec, cached, err)
 		}
 	}
+	t.Setenv("WAYPOST_UI_SPEC", "")
+	if got, err := ensure(Options{Offline: true}, nil); err != nil || got.Path != bundled.Path || got.Version != PinnedVersion {
+		t.Fatalf("default cache after override = %+v, %v", got, err)
+	}
 }
 
-func TestFailedVersionLeavesNoPromotedCache(t *testing.T) {
+func TestSourceCacheKeyIncludesPathsAndContents(t *testing.T) {
+	key := func(source fstest.MapFS) string {
+		got, err := sourceCacheKey(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	manifest := &fstest.MapFile{Data: []byte("{}")}
+	main := &fstest.MapFile{Data: []byte("export {}")}
+	base := key(fstest.MapFS{"package.json": manifest, "src/main.ts": main})
+	if reordered := key(fstest.MapFS{"src/main.ts": main, "package.json": manifest}); reordered != base {
+		t.Fatalf("stable key = %s, want %s", reordered, base)
+	}
+	for _, source := range []fstest.MapFS{
+		{"package.json": manifest, "src/cli.ts": main},
+		{"package.json": manifest, "src/main.ts": {Data: []byte("export const n = 1")}},
+		{"package.json": manifest, "src/main.ts": main, "package-lock.json": manifest},
+	} {
+		if changed := key(source); changed == base {
+			t.Fatalf("changed source reused cache key %s", changed)
+		}
+	}
+}
+
+func TestBundledBypassesOtherSourcesAndChecksExactVersion(t *testing.T) {
+	_, cache := isolated(t)
+	calls := fakeBundleNPM(t)
+	bins := os.Getenv("PATH")
+	standard := t.TempDir()
+	const exact = "#!/bin/sh\necho 0.3.0\n"
+	put(t, filepath.Join(bins, Binary), exact, 0o755)
+	put(t, filepath.Join(standard, Binary), exact, 0o755)
+	put(t, filepath.Join(cache, "tools", Binary, "0.3.0-794783e200aa", "node_modules", ".bin", Binary), exact, 0o755)
+	t.Setenv("WAYPOST_UI_SPEC", Binary+"@0.3.0")
+	put(t, cacheExecutable(cache, "custom", Binary+"@0.3.0"), exact, 0o755)
+
+	// Even an exact version under a different source digest is isolated.
+	other, err := sourceCacheKey(fstest.MapFS{"package.json": {Data: []byte("{}")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(cache, "tools", Binary, other, "node_modules", ".bin", Binary), exact, 0o755)
+	standards := []string{standard}
+	if _, err := ensure(Options{Bundled: true, Offline: true}, standards); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("bundled-only resolution used another source: %v", err)
+	}
+	bundle := bundleExecutable(t, cache)
+	put(t, bundle, "#!/bin/sh\necho 0.3.0+other\n", 0o755)
+	if _, err := ensure(Options{Bundled: true, Offline: true}, standards); err == nil || !strings.Contains(err.Error(), "expected 0.3.0, got 0.3.0+other") {
+		t.Fatalf("bundled-only resolution accepted a different version: %v", err)
+	}
+	if got, err := ensure(Options{Bundled: true}, standards); err != nil || got != (Result{bundle, "installed", PinnedVersion, false}) {
+		t.Fatalf("bundled install = %+v, %v", got, err)
+	}
+	if got, err := ensure(Options{Bundled: true, Mode: "ci"}, standards); err != nil || got != (Result{bundle, "cache", PinnedVersion, false}) {
+		t.Fatalf("bundled cache = %+v, %v", got, err)
+	}
+	if raw, err := os.ReadFile(calls); err != nil || string(raw) != "npm ci\nnpm run\n" {
+		t.Fatalf("install calls = %q, %v", raw, err)
+	}
+}
+
+func TestCachedIsPassiveAndRespectsOverride(t *testing.T) {
 	_, cache := isolated(t)
 	bins := t.TempDir()
-	t.Setenv("PATH", bins+":/usr/bin:/bin")
-	put(t, filepath.Join(bins, "npm"), `#!/bin/sh
-mkdir -p "$3/node_modules/.bin"
-printf '#!/bin/sh\nexit 42\n' > "$3/node_modules/.bin/waypost-ui"
-chmod +x "$3/node_modules/.bin/waypost-ui"
-`, 0o755)
-	if _, err := ensure(Options{}, nil); err == nil {
-		t.Fatal("accepted unhealthy binary")
+	t.Setenv("PATH", bins)
+	marker := filepath.Join(t.TempDir(), "invoked")
+	t.Setenv("TEST_UI_MARKER", marker)
+	const script = "#!/bin/sh\nprintf called > \"$TEST_UI_MARKER\"\nexit 42\n"
+	put(t, filepath.Join(bins, Binary), script, 0o755)
+	put(t, filepath.Join(bins, "npm"), script, 0o755)
+	if Cached() {
+		t.Fatal("PATH executable counted as a cache")
 	}
-	entries, err := os.ReadDir(filepath.Join(cache, "tools", Binary))
-	sum := sha256.Sum256([]byte(PinnedSpec))
-	if err != nil || len(entries) != 1 || entries[0].Name() != fmt.Sprintf("%s-%x.lock", PinnedVersion, sum[:6]) {
-		t.Fatalf("left partial install: %v, %v", entries, err)
+	legacy := cacheExecutable(cache, "0.2.0", Binary+"@0.2.0")
+	put(t, legacy, script, 0o755)
+	if !Cached() {
+		t.Fatal("legacy cache is missing")
+	}
+	if err := os.Remove(legacy); err != nil {
+		t.Fatal(err)
+	}
+	put(t, bundleExecutable(t, cache), script, 0o755)
+	if !Cached() {
+		t.Fatal("bundled cache is missing")
+	}
+	spec := Binary + "@0.1.0"
+	t.Setenv("WAYPOST_UI_SPEC", spec)
+	if Cached() {
+		t.Fatal("bundled cache counted for an override")
+	}
+	put(t, cacheExecutable(cache, "custom", spec), script, 0o755)
+	if !Cached() {
+		t.Fatal("custom cache is missing")
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cache check ran a command: %v", err)
+	}
+}
+
+func TestFailedBundleInstallLeavesNoPromotedCache(t *testing.T) {
+	for _, tc := range []struct {
+		name, variable, value, diagnostic string
+	}{
+		{"dependency install", "TEST_FAIL_STEP", "ci", "npm ci failed"},
+		{"build", "TEST_FAIL_STEP", "run", "npm run failed"},
+		{"invalid version", "TEST_UI_VERSION", "broken", "semantic version"},
+		{"wrong version", "TEST_UI_VERSION", "0.2.0", "expected " + PinnedVersion},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, cache := isolated(t)
+			fakeBundleNPM(t)
+			t.Setenv(tc.variable, tc.value)
+			if _, err := ensure(Options{}, nil); err == nil || !strings.Contains(err.Error(), tc.diagnostic) {
+				t.Fatalf("ensure error = %v; want %q", err, tc.diagnostic)
+			}
+			entries, err := os.ReadDir(filepath.Join(cache, "tools", Binary))
+			key, keyErr := bundleCacheKey()
+			if keyErr != nil {
+				t.Fatal(keyErr)
+			}
+			if err != nil || len(entries) != 1 || entries[0].Name() != key+".lock" {
+				t.Fatalf("left partial install: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestBundleInstallHonorsContext(t *testing.T) {
+	isolated(t)
+	fakeBundleNPM(t)
+	t.Setenv("TEST_FAIL_STEP", "cancel")
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	if _, err := ensure(Options{Context: ctx}, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ensure error = %v; want deadline exceeded", err)
 	}
 }
 
@@ -220,7 +384,8 @@ func TestPathRequiresSupportedVersion(t *testing.T) {
 	}{
 		{"echo waypost-ui v0.1.0", "0.1.0", true},
 		{"echo 0.2.0-rc.1", "0.2.0-rc.1", true},
-		{"echo 0.2.0+build.7", "0.2.0+build.7", false},
+		{"echo 0.2.0+build.7", "0.2.0+build.7", true},
+		{"echo 0.3.0+build.7", "0.3.0+build.7", false},
 		{"echo 0.10.0", "0.10.0", false},
 		{"echo 0.1.0-rc.1", "", false},
 		{"echo 0.0.99", "", false},
@@ -247,5 +412,52 @@ func TestOfflineAllowsPreviousKeyedCache(t *testing.T) {
 	got, err := ensure(Options{Offline: true}, nil)
 	if err != nil || got.Path != legacy || !got.Outdated {
 		t.Fatalf("previous version: %+v %v", got, err)
+	}
+	previous := cacheExecutable(cache, "0.2.0", "waypost-ui@0.2.0")
+	put(t, previous, "#!/bin/sh\necho 0.2.0\n", 0o755)
+	for _, opts := range []Options{{Offline: true}, {Mode: "ci"}, {}} {
+		t.Setenv("WAYPOST_NO_AUTO_DOWNLOAD", "0")
+		if opts == (Options{}) {
+			t.Setenv("WAYPOST_NO_AUTO_DOWNLOAD", "1")
+		}
+		if got, err := ensure(opts, nil); err != nil || got.Path != previous || !got.Outdated {
+			t.Fatalf("ensure(%+v) previous version: %+v %v", opts, got, err)
+		}
+	}
+	preBundle := filepath.Join(cache, "tools", Binary, "0.3.0-794783e200aa", "node_modules", ".bin", Binary)
+	put(t, preBundle, "#!/bin/sh\necho 0.3.0\n", 0o755)
+	if got, err := ensure(Options{Offline: true}, nil); err != nil || got.Path != preBundle || got.Outdated {
+		t.Fatalf("pre-bundle cache = %+v, %v", got, err)
+	}
+}
+
+func TestExecuteCapturesBoundedStderr(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), Binary)
+	put(t, bin, `#!/bin/sh
+echo 'stdout should stay separate'
+echo 'companion diagnostic' >&2
+printf '%05000d\n' 0 >&2
+exit 9
+`, 0o755)
+	var stdout, stderr bytes.Buffer
+	err := Execute(context.Background(), Result{Path: bin}, "", &stdout, nil)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 9 || !strings.Contains(err.Error(), "companion diagnostic") || len(err.Error()) > 4200 {
+		t.Fatalf("unexpected error (length %d): %.100s", len(fmt.Sprint(err)), err)
+	}
+	if stdout.String() != "stdout should stay separate\n" || strings.Contains(err.Error(), "stdout should stay separate") {
+		t.Fatalf("stdout = %q, error = %.100s", &stdout, err)
+	}
+	err = Execute(context.Background(), Result{Path: bin}, "", nil, &stderr)
+	if !errors.As(err, &exit) || strings.Contains(err.Error(), "companion diagnostic") || stderr.Len() <= 4096 {
+		t.Fatalf("streamed stderr length = %d, error = %.100s", stderr.Len(), err)
+	}
+}
+
+func TestExecuteLimitsWaitForInheritedStderr(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), Binary)
+	put(t, bin, "#!/bin/sh\n/bin/sleep 5 &\n", 0o755)
+	if err := Execute(context.Background(), Result{Path: bin}, "", nil, nil); !errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("Execute error = %v, want ErrWaitDelay", err)
 	}
 }

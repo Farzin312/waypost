@@ -49,6 +49,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 	var err error
 	switch sub {
+	case "prepare":
+		err = runPrepare(rest, stdout)
 	case "init":
 		err = runInit(rest, stdout)
 	case "spec":
@@ -68,7 +70,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "guard":
 		return runGuard(rest, stdout, stderr)
 	case "ui":
-		err = runUI(rest, stdout)
+		return uiExit(rest, stdout, stderr)
+	case "video":
+		err = runVideo(rest, stdout)
 	case "sync":
 		return runSync(rest, stdout, stderr)
 	case "outdated":
@@ -109,33 +113,6 @@ func parseCommandFlags(f *flag.FlagSet, args []string, help io.Writer) error {
 	return f.Parse(args)
 }
 
-func printUsage(w io.Writer) {
-	fmt.Fprintln(w, `waypost — agent-first repository orientation, inheritable policy, and deterministic verification
-
-Usage:
-  waypost init    [--preset auto|base|app-ts|app-ui|polyglot-native] [--agents-policy auto|off|warn|ratchet|enforce] [--guard-policy auto|off|warn|ratchet|enforce] [--ui auto|off|on] [--offline] [--from-bounds] [--claude-md] [--ci [--no-dependabot]] [--dir .] [--force]
-  waypost spec    [--component <id>] [--ref <ref>] [--history [--since YYYY-MM-DD] [--limit N]] [--receipt <path>] [--format text|markdown|json] [--dir .]
-  waypost history [--ref <ref>] [--component <id>] [--since YYYY-MM-DD] [--trust-only] [--all-parents] [--limit N] [--cursor <token>] [--format text|markdown|json] [--dir .]
-  waypost pins    [--repo <dir@ref> ...] [--format text|markdown|json] [--dir .]
-  waypost context [--changed] [--base <ref>] [--recent N] [--offline] [--providers] [--format text|json] [--dir .]
-  waypost graph   [--changed] [--base <ref>] [--check-boundaries] [--update-baseline] [--mermaid] [--offline] [--format text|json] [--dir .]
-  waypost verify  [--mode local|ci] [--base <ref>] [--frozen] [--offline] [--all] [--jobs N] [--allow-bootstrap] [--providers] [--receipt <path>] [--markdown <path>] [--format text|json] [--dir .]
-  waypost doctor  [--dir .] [--offline] [--format text|json]
-  waypost skills  [--ref REF] [--offline] [--format text|json] [--check] [--dir .]
-  waypost skills vet <path|github:owner/repo/path/SKILL.md@SHA> [--dir .] [--offline] [--format text|json]
-  waypost skills fetch <github:owner/repo/path/SKILL.md@SHA> [--id ID] [--register] [--kind crutch|invariant] [--review-after YYYY-MM-DD] [--trigger on-demand|auto] [--claude-mirror] [--force] [--dir .] [--format text|json]
-  waypost skills baseline --write [--offline] [--dir .]
-  waypost guard   [--ref REF] [--base REF] [--offline] [--format text|json] [--check] [--dir .]
-  waypost guard baseline --write [--offline] [--dir .]
-  waypost ui ensure [--offline] [--format text|json]
-  waypost sync    [--apply | --check] [--ref <ref>] [--offline] [--format text|json] [--dir .]
-  waypost outdated [--dir .] [--offline] [--format text|json]
-  waypost upgrade [--to <ref> | --target <ref>] [--dry-run] [--apply] [--offline] [--format text|json] [--dir .]
-  waypost version [--format text|json]
-
-Docs & schemas: https://github.com/Farzin312/waypost`)
-}
-
 func runVersion(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("version", flag.ContinueOnError)
 	format := fs.String("format", "text", "output format: text or json")
@@ -158,6 +135,7 @@ func runInit(args []string, stdout io.Writer) error {
 	agentsMode := fs.String("agents-policy", "auto", "agent governance: auto, off, warn, ratchet, or enforce")
 	guardMode := fs.String("guard-policy", "auto", "repository guards: auto, off, warn, ratchet, or enforce")
 	offline := fs.Bool("offline", false, "disable automatic tool installation")
+	story := fs.Bool("story", false, "include a story brief")
 	uiMode := fs.String("ui", "auto", "UI check wiring: auto, off, or on")
 	fromBounds := fs.Bool("from-bounds", false, "migrate legacy .bounds/ manifests and rules natively into .waypost.yaml")
 	claudeMD := fs.Bool("claude-md", false, "also create a minimal CLAUDE.md pointer to AGENTS.md if absent")
@@ -209,7 +187,7 @@ func runInit(args []string, stdout io.Writer) error {
 	chosen := *presetName
 	if chosen == "" || chosen == "auto" {
 		chosen = choosePreset(view, inferredMap)
-		if chosen != "polyglot-native" && (*uiMode == "on" || len(uiPackages) != 0) {
+		if chosen != "polyglot-native" && *uiMode != "off" && (*uiMode == "on" || len(uiPackages) != 0) {
 			chosen = "app-ui"
 		}
 	}
@@ -226,7 +204,7 @@ func runInit(args []string, stdout io.Writer) error {
 	}
 
 	initCfg.Policy.TrustPaths = []string{".agents", ".agents/**", ".claude", ".claude/**"}
-	hasUI := *uiMode == "on" || len(uiPackages) > 0 || chosen == "app-ui"
+	hasUI := *uiMode != "off" && (*uiMode == "on" || len(uiPackages) > 0 || chosen == "app-ui")
 	if hasUI {
 		initCfg.Policy.TrustPaths = append(initCfg.Policy.TrustPaths, agentgov.UIContractPath, "**/"+agentgov.UIContractPath,
 			agentgov.UIBaselinePath, "**/"+agentgov.UIBaselinePath)
@@ -404,6 +382,11 @@ func runInit(args []string, stdout io.Writer) error {
 		}
 		mutations = append(mutations, mutation)
 	}
+	if *story && !wireUI {
+		if err := addBrief(absDir, &mutations, storyPath, storyBrief); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(mutations...); err != nil {
 		return err
 	}
@@ -412,7 +395,7 @@ func runInit(args []string, stdout io.Writer) error {
 	}
 
 	// Update or create compact AGENTS.md pointer block.
-	agentsUpdated, err := ensureAgentsPointer(absDir)
+	agentsUpdated, err := ensureAgentsPointer(absDir, tx, !*force)
 	if err != nil {
 		return err
 	}
@@ -439,6 +422,7 @@ func runInit(args []string, stdout io.Writer) error {
 	}
 
 	fmt.Fprintf(stdout, "Initialized waypost in %s\n", absDir)
+	fmt.Fprintln(stdout, "  Before building, run waypost prepare to review the project plan and test the riskiest assumption.")
 	for _, finding := range guardReport.Findings {
 		if finding.Code == guard.ScanSkipped {
 			fmt.Fprintf(stdout, "WARN [%s] %s: %s\n", finding.Code, safeText(finding.Path, true), safeText(finding.Message, true))
@@ -465,7 +449,7 @@ func runInit(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "  guard policy: %s\n", initCfg.GuardPolicy.Mode)
 	}
 	if wireUI {
-		if warning := scaffoldUI(absDir, *offline); warning != "" {
+		if warning := scaffoldUI(absDir, *offline, *story); warning != "" {
 			migrationWarnings = append(migrationWarnings, warning)
 		}
 	}
@@ -660,51 +644,6 @@ func starterBoundaries(view *repoview.View, cfg *config.Config) ([]byte, string,
 	cfg.Policy.TrustPaths = append(cfg.Policy.TrustPaths, config.DefaultBaselinePath)
 	raw, err := archgraph.EncodeBaseline(report.Violations)
 	return raw, "", err
-}
-
-func ensureAgentsPointer(repoDir string) (string, error) {
-	agentsPath := filepath.Join(repoDir, "AGENTS.md")
-	block := strings.Join([]string{
-		agentsBeginMarker,
-		"## Waypost Contract",
-		"",
-		"- Run `waypost context --changed` to orient and resume work.",
-		"- Use `waypost spec --component ID` and `waypost history` for contracts and their changes.",
-		"- Inspect architecture with `waypost graph` and reconcile policy with `waypost sync --apply`.",
-		"- Run `waypost skills` before creating or changing skills or repo agents.",
-		"- Run `waypost verify` before reporting completion. Policy lives in `.waypost.yaml` and `.waypost.lock`.",
-		agentsEndMarker,
-	}, "\n")
-
-	existing, err := os.ReadFile(agentsPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			content := "# AGENTS.md\n\n" + block + "\n"
-			if err := os.WriteFile(agentsPath, []byte(content), 0o644); err != nil {
-				return "", err
-			}
-			return "created with waypost pointer block", nil
-		}
-		return "", err
-	}
-
-	text := string(existing)
-	startIdx := strings.Index(text, agentsBeginMarker)
-	endIdx := strings.Index(text, agentsEndMarker)
-	var updated string
-	if startIdx >= 0 && endIdx > startIdx {
-		updated = text[:startIdx] + block + text[endIdx+len(agentsEndMarker):]
-	} else {
-		sep := "\n\n"
-		if strings.HasSuffix(text, "\n") {
-			sep = "\n"
-		}
-		updated = text + sep + block + "\n"
-	}
-	if err := os.WriteFile(agentsPath, []byte(updated), 0o644); err != nil {
-		return "", err
-	}
-	return "updated pointer block (existing instructions preserved)", nil
 }
 
 // ContextOutput is the versioned JSON payload emitted by `waypost context`.

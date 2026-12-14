@@ -96,7 +96,7 @@ func TestInitUIWiringModes(t *testing.T) {
 		{"vite vue setup", "", `{"devDependencies":{"vite":"1"},"dependencies":{"vue":"1"}}`, false, static, "waypost-ui", "app-ui"},
 		{"react forced", "on", `{"dependencies":{"react":"1","react-dom":"1"}}`, false, static, "waypost-ui", "app-ui"},
 		{"vite solo", "", `{"devDependencies":{"vite":"1"}}`, false, "", "", "base"},
-		{"vite svelte disabled", "off", `{"devDependencies":{"vite":"1","svelte":"1"},"scripts":{"waypost:ui":"exit 99"}}`, true, "", "", "app-ui"},
+		{"vite svelte disabled", "off", `{"devDependencies":{"vite":"1","svelte":"1"},"scripts":{"waypost:ui":"exit 99"}}`, true, "", "", "base"},
 		{"vite solid", "", `{"devDependencies":{"vite":"1","solid-js":"1"}}`, false, static, "waypost-ui", "app-ui"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,6 +129,9 @@ func TestInitUIWiringModes(t *testing.T) {
 				t.Fatalf("no setup diagnostics: %s", out)
 			}
 			if tc.flags == "off" {
+				if slices.Contains(cfg.Policy.TrustPaths, agentgov.UIContractPath) {
+					t.Fatal("UI opt-out added trust paths")
+				}
 				command(t, 0, "sync", "--dir", dir, "--apply")
 				if slices.ContainsFunc(effectiveConfig(t, dir).Checks, func(c config.Check) bool { return c.ID == agentgov.UIStaticCheckID }) {
 					t.Fatal("sync reactivated disabled UI wiring")

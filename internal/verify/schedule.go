@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -25,7 +26,15 @@ type handoff struct {
 	uiError          error
 }
 
-func (h *handoff) resolveUI(ctx context.Context) func() {
+func (h *handoff) resolveUI(ctx context.Context, local, offline bool) func() {
+	if bin, err := exec.LookPath(uiprovision.Binary); err == nil {
+		_, _, h.uiError = uiprovision.CheckVersion(ctx, bin)
+		return func() {}
+	}
+	// Offline and CI receipts rely on PATH only, never a machine-local cache.
+	if !local || offline {
+		return func() {}
+	}
 	result, err := uiprovision.Ensure(uiprovision.Options{Mode: "local", Context: ctx})
 	if err != nil {
 		h.uiError = err

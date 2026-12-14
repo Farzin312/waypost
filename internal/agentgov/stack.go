@@ -14,6 +14,7 @@ import (
 const maxPackageBytes = 512 << 10
 
 type Package struct {
+	Game    bool
 	Dir     string
 	Scripts map[string]string
 }
@@ -26,6 +27,18 @@ type stack struct {
 
 func UIPackages(view *repoview.View) []Package {
 	return scanStack(view, view.Paths(), maxInventoryBytes).ui
+}
+
+// PreparationStack reuses bounded, static manifest discovery for the agent's
+// plan. A renderer producing frames can use React without shipping an app.
+func PreparationStack(view *repoview.View) ([]Package, map[string]bool) {
+	s := scanStack(view, view.Paths(), maxInventoryBytes)
+	return s.ui, s.found
+}
+
+func CompositionOnly(view *repoview.View) bool {
+	packages, found := PreparationStack(view)
+	return found["Remotion"] && len(packages) == 0
 }
 
 func scanStack(view *repoview.View, paths []string, remaining int) *stack {
@@ -85,15 +98,25 @@ func scanStack(view *repoview.View, paths []string, remaining int) *stack {
 		if has("@supabase/supabase-js") || has("supabase") || has("pg") || has("postgres") {
 			s.found["Postgres or Supabase"] = true
 		}
+		if has("express") || has("fastify") || has("@nestjs/core") || has("hono") {
+			s.found["Server"] = true
+		}
+		if has("remotion") && (has("@remotion/cli") || view.Files[path.Join(dir, "remotion.config.ts")].Regular() || view.Files[path.Join(dir, "remotion.config.js")].Regular()) {
+			s.found["Remotion"] = true
+			if !has("next") && !has("expo") && !has("vite") && !has("react-native") && strings.TrimSpace(p.Scripts["waypost:ui"]) == "" {
+				continue
+			}
+		}
 		three := has("three") || has("@react-three/fiber")
 		if three {
 			s.found["Three.js"] = true
 		}
-		if three || has("phaser") || has("pixi.js") || has("babylonjs") || has("@babylonjs/core") ||
+		game := three || has("phaser") || has("pixi.js") || has("babylonjs") || has("@babylonjs/core")
+		if game ||
 			has("next") || has("expo") || has("react-native") || has("react") && has("react-dom") ||
 			has("vite") && slices.ContainsFunc([]string{"react", "svelte", "vue", "solid-js"}, has) ||
 			strings.TrimSpace(p.Scripts["waypost:ui"]) != "" {
-			packages[dir] = Package{Dir: dir, Scripts: p.Scripts}
+			packages[dir] = Package{Dir: dir, Scripts: p.Scripts, Game: game}
 		}
 	}
 	for _, dir := range sortedKeys(packages) {
@@ -133,6 +156,8 @@ func (i *Inventory) checkStack(r *Report, cfg *config.Config, id string) {
 		family = "UI"
 	case strings.HasPrefix(id, "supabase") || strings.HasPrefix(id, "postgres"):
 		family = "Postgres or Supabase"
+	case strings.HasPrefix(id, "remotion"):
+		family = "Remotion"
 	case strings.HasPrefix(id, "threejs") || strings.HasPrefix(id, "r3f"):
 		family = "Three.js"
 	case strings.HasPrefix(id, "blender"):

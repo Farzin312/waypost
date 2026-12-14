@@ -96,14 +96,14 @@ esac
 	t.Setenv("TEST_UI_VERSION", "0.1.0")
 	command(t, 0, "init", "--dir", dir, "--ui", "on")
 	checkDoctor(t, dir, "WARN", "0.1.0")
-	t.Setenv("TEST_UI_VERSION", "0.2.0")
+	t.Setenv("TEST_UI_VERSION", "0.3.0")
 	checkDoctor(t, dir, "PASS", "ui_contract")
 	if got := command(t, 0, "doctor", "--dir", dir); !strings.Contains(string(got), "Waypost doctor PASS") {
 		t.Fatal(string(got))
 	}
 	t.Setenv("TEST_UI_VERSION", "broken")
 	checkDoctor(t, dir, "FAIL", "semantic version")
-	t.Setenv("TEST_UI_VERSION", "0.2.0")
+	t.Setenv("TEST_UI_VERSION", "0.3.0")
 	contract := filepath.Join(dir, agentgov.UIContractPath)
 	if err := os.Remove(contract); err != nil {
 		t.Fatal(err)

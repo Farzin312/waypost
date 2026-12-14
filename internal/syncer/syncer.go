@@ -22,7 +22,6 @@ import (
 	"github.com/Farzin312/waypost/internal/repopath"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/repowrite"
-	"gopkg.in/yaml.v3"
 )
 
 const applyHint = "run: waypost sync --apply"
@@ -54,6 +53,7 @@ func (r Report) Pending() bool {
 }
 
 type Options struct {
+	UIOnly  bool // limit prepare to UI wiring, without applying unrelated drift
 	Apply   bool
 	Offline bool
 	Ref     string
@@ -286,7 +286,7 @@ func Run(repo string, opts Options) (Report, error) {
 		return Report{}, err
 	}
 	rawLock, _, lockErr := view.Lookup(lockfile.LockFileName, repopath.MaxPolicyBytes)
-	lock, _, _ := lockfile.ParseBytes(rawLock)
+	lock, digest, _ := lockfile.ParseBytes(rawLock)
 	load := config.LoadOptions{
 		Mode: "ci", HasRootBytes: true, OverrideRootRaw: raw, PinnedRemoteSHAs: lockfile.PinnedRemoteSHAs(lock),
 		PinnedBuiltins: lockfile.PinnedBuiltins(lock), RequirePinnedRemote: opts.Offline || opts.Ref != "", RequireBuiltinAnchor: opts.Ref != "", Offline: opts.Offline, ReadOnly: !opts.Apply,
@@ -302,6 +302,13 @@ func Run(repo string, opts Options) (Report, error) {
 	}
 	if lockErr == nil && !repowrite.Same(rawLock, state.lockRaw) {
 		return Report{}, errors.New("lock changed during sync")
+	}
+	if opts.UIOnly {
+		if lockErr != nil || lock == nil || !lockfile.VerifyParsed(lock, digest, res).Valid {
+			return Report{}, errors.New("prepare requires a current lock, review waypost sync first")
+		}
+		state.additions = nil
+		state.Items = slices.DeleteFunc(state.Items, func(item Item) bool { return item.Kind != "ui_check_missing" })
 	}
 	if !opts.Apply || !state.Pending() {
 		return state.Report, nil
@@ -347,16 +354,10 @@ func (s *inspection) apply(repo string, tx *repowrite.Transaction, raw []byte, r
 				item.Fixable = false
 			}
 		case "ui_check_missing":
-			seq, ok := doc.sequence("checks")
-			if !ok {
-				item.Hint, item.Fixable = "wire the UI check in an editable checks list", false
+			if err := doc.wireUI(s.uiChecks[item.Subject], res.Effective.Policy.TrustPaths); err != nil {
+				item.Hint, item.Fixable = err.Error(), false
 				continue
 			}
-			var node yaml.Node
-			if err := node.Encode(s.uiChecks[item.Subject]); err != nil {
-				return err
-			}
-			seq.Content = append(seq.Content, &node)
 			edited = append(edited, i)
 		case "pin_drift":
 			if doc.updatePin(item.Subject, s.pinVersions[item.Subject]) {
@@ -602,7 +603,7 @@ func (s *inspection) inspectUIChecks(cfg *config.Config) {
 	}
 	checks, needsSetup := agentgov.UIChecks(s.view, agentgov.UIPackages(s.view), false)
 	if needsSetup && len(checks) == 0 && !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck) {
-		s.add("ui_unwired", agentgov.UIStaticCheckID, "UI detected without a contract or check", "run: waypost-ui init && waypost sync --apply")
+		s.add("ui_unwired", agentgov.UIStaticCheckID, "UI detected without a contract or check", "run: waypost prepare --apply")
 	}
 	s.uiChecks = make(map[string]config.Check)
 	for _, check := range checks {

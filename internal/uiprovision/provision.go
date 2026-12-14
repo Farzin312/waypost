@@ -6,11 +6,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -21,14 +19,14 @@ import (
 const (
 	Binary              = "waypost-ui"
 	MinSupportedVersion = "0.1.0"
-	PinnedVersion       = "0.2.0"
-	PinnedSpec          = Binary + "@" + PinnedVersion
+	PinnedVersion       = "0.3.0"
 )
 
 var ErrNotFound = errors.New("waypost-ui is unavailable")
 
 type Options struct {
 	Offline bool
+	Bundled bool // Use the embedded release, including when an override is configured.
 	Mode    string
 	Context context.Context
 }
@@ -45,8 +43,15 @@ func Ensure(opts Options) (Result, error) {
 }
 
 func ensure(opts Options, standard []string) (Result, error) {
-	custom := os.Getenv("WAYPOST_UI_SPEC")
-	if custom == "" {
+	var custom string
+	if !opts.Bundled {
+		var err error
+		custom, err = customSpec()
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	if !opts.Bundled && custom == "" {
 		if bin, err := exec.LookPath(Binary); err == nil {
 			absolute, err := filepath.Abs(bin)
 			if err != nil {
@@ -63,52 +68,99 @@ func ensure(opts Options, standard []string) (Result, error) {
 		}
 	}
 
-	home, _ := os.UserHomeDir()
-	cache := os.Getenv("WAYPOST_CACHE_DIR")
-	if cache == "" && home != "" {
-		cache = filepath.Join(home, ".cache", "waypost")
+	root, err := cacheRoot()
+	if err != nil {
+		return Result{}, err
 	}
-	cacheRoot := ""
-	if cache != "" {
-		abs, err := filepath.Abs(cache)
-		if err != nil {
-			return Result{}, err
+	offline := opts.Offline || opts.Mode == "ci" || os.Getenv("WAYPOST_NO_AUTO_DOWNLOAD") == "1"
+	if root == "" {
+		if offline {
+			return Result{}, fmt.Errorf("%w (automatic installation disabled)", ErrNotFound)
 		}
-		cacheRoot = filepath.Join(abs, "tools", Binary)
+		return Result{}, fmt.Errorf("%w: set WAYPOST_CACHE_DIR to choose a cache directory", ErrNotFound)
 	}
-
-	spec, cachePrefix := PinnedSpec, PinnedVersion
-	if custom != "" {
-		spec = custom
-		if strings.HasPrefix(spec, ".") {
-			var err error
-			spec, err = filepath.Abs(spec)
-			if err != nil {
-				return Result{}, err
-			}
-		}
-		cachePrefix = "custom"
+	key, err := cacheKey(custom)
+	if err != nil {
+		return Result{}, err
 	}
-	cacheKey := toolCacheKey(cachePrefix, spec)
-	if cacheRoot != "" {
-		if bin := cachedBin(filepath.Join(cacheRoot, cacheKey)); bin != "" {
-			return checked(opts.Context, bin, "cache")
+	if bin := cachedBin(filepath.Join(root, key)); bin != "" {
+		result, err := checkedInstall(opts.Context, bin, "cache", custom == "")
+		if err == nil || custom != "" || offline {
+			return result, err
 		}
 	}
-	if opts.Offline || opts.Mode == "ci" || os.Getenv("WAYPOST_NO_AUTO_DOWNLOAD") == "1" {
-		// Keep the previous keyed cache usable when upgrades are disabled.
-		if custom == "" && cacheRoot != "" {
-			key := toolCacheKey(MinSupportedVersion, Binary+"@"+MinSupportedVersion)
-			if bin := cachedBin(filepath.Join(cacheRoot, key)); bin != "" {
+	if offline {
+		if !opts.Bundled && custom == "" {
+			if bin := legacyCachedBin(root); bin != "" {
 				return checked(opts.Context, bin, "cache")
 			}
 		}
 		return Result{}, fmt.Errorf("%w (automatic installation disabled)", ErrNotFound)
 	}
-	if cacheRoot == "" {
-		return Result{}, fmt.Errorf("%w: set WAYPOST_CACHE_DIR to choose a cache directory", ErrNotFound)
+	return install(opts.Context, root, key, custom)
+}
+
+// Cached reports whether the current source has a local cache entry. It does
+// not run the executable or validate its version.
+func Cached() bool {
+	root, err := cacheRoot()
+	if err != nil || root == "" {
+		return false
 	}
-	return install(opts, cacheRoot, cacheKey, spec)
+	custom, err := customSpec()
+	if err != nil {
+		return false
+	}
+	key, err := cacheKey(custom)
+	if err == nil && cachedBin(filepath.Join(root, key)) != "" {
+		return true
+	}
+	return custom == "" && legacyCachedBin(root) != ""
+}
+
+func customSpec() (string, error) {
+	spec := os.Getenv("WAYPOST_UI_SPEC")
+	if strings.HasPrefix(spec, ".") {
+		return filepath.Abs(spec)
+	}
+	return spec, nil
+}
+
+func cacheRoot() (string, error) {
+	cache := os.Getenv("WAYPOST_CACHE_DIR")
+	if cache == "" {
+		home, _ := os.UserHomeDir()
+		if home == "" {
+			return "", nil
+		}
+		cache = filepath.Join(home, ".cache", "waypost")
+	}
+	abs, err := filepath.Abs(cache)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(abs, "tools", Binary), nil
+}
+
+func cacheKey(custom string) (string, error) {
+	if custom != "" {
+		return toolCacheKey("custom", custom), nil
+	}
+	return bundleCacheKey()
+}
+
+func legacyCachedBin(root string) string {
+	// This was the 0.3.0 key before the source was embedded.
+	if bin := cachedBin(filepath.Join(root, "0.3.0-794783e200aa")); bin != "" {
+		return bin
+	}
+	for _, version := range []string{"0.2.0", "0.1.0"} {
+		key := toolCacheKey(version, Binary+"@"+version)
+		if bin := cachedBin(filepath.Join(root, key)); bin != "" {
+			return bin
+		}
+	}
+	return ""
 }
 
 func toolCacheKey(prefix, spec string) string {
@@ -143,7 +195,13 @@ func cachedBin(dir string) string {
 	return bin
 }
 
-func install(opts Options, cache, cacheKey, spec string) (Result, error) {
+func install(parent context.Context, cache, key, custom string) (Result, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if err := parent.Err(); err != nil {
+		return Result{}, err
+	}
 	npm, err := exec.LookPath("npm")
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: npm is required to install it", ErrNotFound)
@@ -151,36 +209,44 @@ func install(opts Options, cache, cacheKey, spec string) (Result, error) {
 	if err := os.MkdirAll(cache, 0o700); err != nil {
 		return Result{}, err
 	}
-	lock, err := repowrite.AcquireFileLock(filepath.Join(cache, cacheKey+".lock"))
+	lock, err := repowrite.AcquireFileLock(filepath.Join(cache, key+".lock"))
 	if err != nil {
 		return Result{}, err
 	}
 	defer lock.Close()
 
-	dest := filepath.Join(cache, cacheKey)
+	dest := filepath.Join(cache, key)
 	if bin := cachedBin(dest); bin != "" {
-		return checked(opts.Context, bin, "cache")
+		result, err := checkedInstall(parent, bin, "cache", custom == "")
+		if err == nil || custom != "" {
+			return result, err
+		}
 	}
-	stage, err := os.MkdirTemp(cache, "."+cacheKey+"-")
+	if err := parent.Err(); err != nil {
+		return Result{}, err
+	}
+	stage, err := os.MkdirTemp(cache, "."+key+"-")
 	if err != nil {
 		return Result{}, err
 	}
 	defer os.RemoveAll(stage)
-	parent := opts.Context
-	if parent == nil {
-		parent = context.Background()
-	}
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
-	args := []string{"install", "--prefix", stage, "--no-audit", "--no-fund", "--ignore-scripts", "--global=false", "--install-links", "--", spec}
-	if err := run(ctx, stage, nil, npm, args...); err != nil {
-		return Result{}, fmt.Errorf("install waypost-ui with npm: %w", err)
+	if custom == "" {
+		if err := installBundle(ctx, stage, npm); err != nil {
+			return Result{}, err
+		}
+	} else {
+		args := []string{"install", "--prefix", stage, "--no-audit", "--no-fund", "--ignore-scripts", "--global=false", "--install-links", "--", custom}
+		if err := run(ctx, stage, nil, npm, args...); err != nil {
+			return Result{}, fmt.Errorf("install waypost-ui with npm: %w", err)
+		}
 	}
 	bin := cachedBin(stage)
 	if bin == "" {
-		return Result{}, fmt.Errorf("%w after npm install", ErrNotFound)
+		return Result{}, fmt.Errorf("%w: installation did not produce an executable in the cache", ErrNotFound)
 	}
-	result, err := checked(ctx, bin, "installed")
+	result, err := checkedInstall(ctx, bin, "installed", custom == "")
 	if err != nil {
 		return Result{}, fmt.Errorf("validate installed waypost-ui: %w", err)
 	}
@@ -195,29 +261,12 @@ func install(opts Options, cache, cacheKey, spec string) (Result, error) {
 	return result, nil
 }
 
-func run(ctx context.Context, dir string, stdout io.Writer, bin string, args ...string) error {
-	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(bin), ".cmd") {
-		// npm and the waypost-ui package both supply Node entrypoints.
-		var script string
-		switch strings.ToLower(filepath.Base(bin)) {
-		case "npm.cmd":
-			script = filepath.Join(filepath.Dir(bin), "node_modules", "npm", "bin", "npm-cli.js")
-		case "waypost-ui.cmd":
-			modules := filepath.Join(filepath.Dir(bin), "node_modules")
-			if filepath.Base(filepath.Dir(bin)) == ".bin" {
-				modules = filepath.Dir(filepath.Dir(bin))
-			}
-			script = filepath.Join(modules, Binary, "dist", "cli.js")
-		default:
-			return fmt.Errorf("unsupported Node command shim %q", bin)
-		}
-		bin, args = "node", append([]string{script}, args...)
+func checkedInstall(ctx context.Context, bin, source string, bundled bool) (Result, error) {
+	result, err := checked(ctx, bin, source)
+	if err == nil && bundled && result.Version != PinnedVersion {
+		return Result{}, fmt.Errorf("waypost-ui: expected %s, got %s", PinnedVersion, result.Version)
 	}
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Stdout = stdout
-	cmd.Dir = dir
-	cmd.WaitDelay = time.Second
-	return cmd.Run()
+	return result, err
 }
 
 // Init scaffolds the contract through the resolved executable.

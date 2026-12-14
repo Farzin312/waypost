@@ -29,8 +29,6 @@ const (
 	nodeAction            = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
 	pythonAction          = "actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405"
 	bunAction             = "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"
-	waypostUIGitRepo      = "https://github.com/Farzin312/waypost-ui.git"
-	waypostUIPinnedCommit = "f28b5801ca937e9ec4d6bb53a69013a00c92a83f"
 )
 
 func choosePreset(view *repoview.View, cm *compmap.Map) string {
@@ -358,12 +356,12 @@ jobs:
 		fmt.Fprintf(&w, `      - name: Install pinned waypost-ui
         env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
         run: |
-          UI_TOOLS="$(mktemp -d "$RUNNER_TEMP/waypost-ui.XXXXXX")"
-          git -C "$UI_TOOLS" init --quiet && git -C "$UI_TOOLS" fetch --quiet --depth=1 %s %s && git -C "$UI_TOOLS" checkout --quiet --detach FETCH_HEAD
-          npm --prefix "$UI_TOOLS" ci --include=dev --ignore-scripts --no-audit --no-fund && npm --prefix "$UI_TOOLS" run build
-          mkdir -p "$UI_TOOLS/bin" && ln -s "$UI_TOOLS/dist/cli.js" "$UI_TOOLS/bin/waypost-ui"
-          test "$("$UI_TOOLS/bin/waypost-ui" --version)" = "%s" && echo "$UI_TOOLS/bin" >> "$GITHUB_PATH"
-`, waypostUIGitRepo, waypostUIPinnedCommit, uiprovision.PinnedVersion)
+          WP="$RUNNER_TEMP/waypost-bin"
+          echo "${{ steps.waypost.outputs.sha }}  $WP/waypost" | /usr/bin/sha256sum -c -
+          UI="$("$WP/waypost" ui ensure --bundled --format path)"
+          test "$("$UI" --version)" = "%s"
+          dirname "$UI" >> "$GITHUB_PATH"
+`, uiprovision.PinnedVersion)
 	}
 
 	w.WriteString(`      - name: Verify Waypost policy

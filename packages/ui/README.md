@@ -33,7 +33,7 @@ Zero API keys, zero network calls besides the pages you probe. Same input → sa
 # With Waypost 0.6 or newer, resolve the pinned tool on demand
 waypost ui ensure
 
-# For a standalone install from this checkout
+# For a standalone install from packages/ui
 npm ci --ignore-scripts
 npm run build
 npm install -g . --ignore-scripts
@@ -41,7 +41,7 @@ npx playwright install chromium    # once, for probe / proto shoot
 waypost-ui --help
 ```
 
-Node ≥ 22.22.2 (the floor required by the locked stylelint / style-dictionary / axe dependencies).
+Use a supported Node release, such as 22.22.2+, 24.15+ or 26+ (the floor required by the locked stylelint / style-dictionary / axe dependencies).
 
 ## Quick start
 
@@ -292,7 +292,7 @@ On a new project, applying the plan also initializes Waypost. Existing projects 
 | Unified command | UI setup it requests | Use it for |
 | --- | --- | --- |
 | `waypost prepare --apply` | `waypost-ui init --with-design-docs` when UI is detected | Apps, tools, dashboards |
-| `waypost prepare --apply --story` | `waypost-ui init --story` | Narrative sites, brand pages, games |
+| `waypost prepare --apply --ui on --story` | `waypost-ui init --story` | Narrative sites, brand pages, games |
 
 Waypost preserves existing briefs. Run `waypost ui proto new <name>` or `waypost ui probe --url <url>`
 through the same entry point. You can also use `waypost-ui` independently.

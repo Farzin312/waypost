@@ -31,8 +31,34 @@ Skill intake downloads only the pinned `SKILL.md` and directly linked
 It never runs scripts or hooks. The optional `sha256` pins the installed
 `SKILL.md`, and `version` records the source repository and short commit ID.
 
-New installations and generated CI use `waypost-ui@0.2.0`. A working
-`--version` of at least 0.1.0 remains supported. `waypost doctor` warns
-about older supported versions without installing tools.
+Waypost 0.6.0 carries the UI 0.3.0 source and npm lockfile from
+[`packages/ui`](../packages/ui) in the Go binary. It excludes npm dependencies,
+tests, browsers and built assets. A fresh UI setup needs npm and a compatible
+Node release (22.22.2+, 24.15+ or 26+). The installer builds in isolation with
+locked dependencies and lifecycle scripts disabled, then checks the executable
+before publishing the cache under a digest of the bundled files.
+
+`waypost ui ensure` reuses a supported installation. To pin UI to the same
+Waypost build as the rest of a GitHub Actions job, run this after setting up Node
+and before the step that calls frozen verification.
+
+```sh
+UI="$(waypost ui ensure --bundled --format path)"
+dirname "$UI" >> "$GITHUB_PATH"
+```
+
+`--bundled` ignores PATH tools, legacy caches and custom package overrides.
+Ordinary resolution supports existing executables from 0.1.0 for compatible
+commands. Use the current bundle for the full UX and interactive story briefs.
+`waypost ui --offline static` can reuse the cache. Offline verification and CI
+require the tool on PATH. `WAYPOST_NO_AUTO_DOWNLOAD=1` disables automatic
+installation. An explicit browser probe can still reach the specified app.
+
+`waypost prepare` reads local inputs without executing project code. `--apply`
+sets up missing files and preserves custom workflows. This command does not install
+skills, authorize newly discovered scripts, change personal agent settings or
+baseline UI findings. Only project instructions trigger agent behavior.
+Use `waypost skills vet` and compare a representative task with and without
+a candidate before pinning it. Review expiring workarounds with `waypost sync`.
 
 Waypost's governance scanner, mirror validation, and report parser are part of the pure-Go binary. For repositories that use the `app-ui` preset, the generated policy invokes `waypost:ui` through the project's package manager or invokes the separate `waypost-ui` executable. Provision the declared check executable in the CI environment. The check writes its v1 JSON report to the private `WAYPOST_REPORT_PATH` supplied on each attempt. Verification includes bounded findings in the ordinary v1 receipt.

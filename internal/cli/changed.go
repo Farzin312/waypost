@@ -20,11 +20,12 @@ import (
 	"github.com/Farzin312/waypost/internal/workstate"
 )
 
-const uiGuidance = "UI changes detected — waypost-ui static runs on verify; for new core screens/IA changes prototype first with waypost-ui proto, then inspect via waypost-ui probe/sheet; run waypost-ui sync when adding routes"
+const uiGuidance = "UI changes detected — waypost-ui static runs on verify; for new core screens/IA changes prototype first with waypost ui proto, then inspect via waypost ui probe/sheet; run waypost ui sync when adding routes"
 
 const changedContextBytes = 16 << 10
 
 type ContextChanged struct {
+	Preparation             string                 `json:"preparation,omitempty"`
 	UIGuidance              string                 `json:"ui_guidance,omitempty"`
 	SchemaVersion           string                 `json:"schema_version"`
 	Snapshot                repoview.Identity      `json:"snapshot"`
@@ -94,6 +95,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	side := changeplan.Side{Map: p.Map, Config: p.Config()}
 	plan := changeplan.Create(old, side, snap.Changes, false, result.PlanComplete, false)
 	result.Impact = plan.Impact
+	result.Preparation = preparationTrigger(p, snap.AffectedPaths, plan.Impact.DirectComponents)
 	result.FailClosedWouldEscalate = plan.Full
 	if len(plan.Review) > 0 {
 		result.Policy = &contextReview{true, plan.Review}
@@ -101,9 +103,9 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	for _, rule := range plan.Invariants {
 		result.Invariants = append(result.Invariants, contextRule{clip(rule.ID, 96), clip(rule.Summary, 220)})
 	}
-	if cfg := p.Config(); slices.ContainsFunc(snap.AffectedPaths, agentgov.UIChanged) && (cfg == nil ||
+	if cfg := p.Config(); slices.ContainsFunc(snap.AffectedPaths, agentgov.UIChanged) && !agentgov.CompositionOnly(p.View) && (cfg == nil ||
 		!slices.Contains(cfg.DisableChecks, agentgov.UIStaticCheckID) && !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck)) {
-		result.UIGuidance = "UI files changed without a wired waypost-ui check — run waypost-ui init and waypost sync --apply (or disable_checks: [ui-static] to opt out)"
+		result.UIGuidance = "UI files changed without a wired waypost-ui check — run waypost prepare --apply --ui on (or disable_checks: [ui-static] to opt out)"
 	}
 	for _, check := range plan.Checks {
 		if check.Selected {
@@ -254,6 +256,9 @@ func clip(value string, width int) string {
 
 func renderChanged(w io.Writer, r ContextChanged) {
 	fmt.Fprintf(w, "Waypost change context · base %s · dirty %t\n", shortHash(r.BaseSHA), r.Dirty)
+	if r.Preparation != "" {
+		fmt.Fprintln(w, r.Preparation)
+	}
 	if r.UIGuidance != "" {
 		fmt.Fprintln(w, r.UIGuidance)
 	}

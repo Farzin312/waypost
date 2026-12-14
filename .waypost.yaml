@@ -16,6 +16,9 @@ policy:
     - "AGENTS.md"
     - "go.mod"
     - "go.sum"
+    - "packages/ui/package.json"
+    - "packages/ui/package-lock.json"
+    - "packages/ui/scripts/**"
 agents_policy: { mode: enforce }
 guard_policy: { mode: ratchet }
 boundaries:
@@ -265,10 +268,30 @@ components:
     root: internal/uiprovision
     kind: package
     language: go
-    depends_on: ["repowrite"]
+    depends_on: ["repowrite", "waypost-ui"]
     paths: ["internal/uiprovision/**"]
     checks: ["go-vet", "go-test-race"]
+  - id: waypost-ui
+    root: packages/ui
+    kind: package
+    language: typescript
+    paths: ["packages/ui/**"]
+    checks: ["ui-typecheck", "ui-test"]
 checks:
+  - id: ui-typecheck
+    command: npm run typecheck
+    workdir: packages/ui
+    requires_bin: npm
+    paths: ["packages/ui/**"]
+    required: true
+    timeout_seconds: 180
+  - id: ui-test
+    command: npm test
+    workdir: packages/ui
+    requires_bin: npm
+    paths: ["packages/ui/**"]
+    required: true
+    timeout_seconds: 300
   - id: go-vet
     command: "go vet ./..."
     paths: ["**/*.go", "go.mod", "go.sum"]

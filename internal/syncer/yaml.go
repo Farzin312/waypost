@@ -3,7 +3,9 @@ package syncer
 import (
 	"bytes"
 	"errors"
+	"slices"
 
+	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/config"
 	"gopkg.in/yaml.v3"
 )
@@ -60,13 +62,33 @@ func setString(m *yaml.Node, key, value string) bool {
 	return true
 }
 
-func (d configDocument) sequence(key string) (*yaml.Node, bool) {
-	seq := findField(d.root, key)
-	if seq == nil {
-		seq = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		addField(d.root, key, seq)
+// editable reports whether a collection of the given kind can be extended. It
+// never changes the document. An empty YAML value counts as an empty collection,
+// and adding a key must not shadow one supplied by a merge.
+func (d configDocument) editable(key string, kind yaml.Kind) (*yaml.Node, bool) {
+	n := findField(d.root, key)
+	if n == nil {
+		return nil, findField(d.root, "<<") == nil
 	}
-	return seq, seq.Kind == yaml.SequenceNode && seq.Anchor == ""
+	return n, n.Anchor == "" && (n.Kind == kind || n.Kind == yaml.ScalarNode && n.Tag == "!!null")
+}
+
+func (d configDocument) collection(key string, kind yaml.Kind, tag string) (*yaml.Node, bool) {
+	n, ok := d.editable(key, kind)
+	if !ok {
+		return nil, false
+	}
+	if n == nil {
+		n = &yaml.Node{Kind: kind, Tag: tag}
+		addField(d.root, key, n)
+	} else if n.Kind != kind {
+		n.Kind, n.Tag, n.Value, n.Style = kind, tag, "", 0
+	}
+	return n, true
+}
+
+func (d configDocument) sequence(key string) (*yaml.Node, bool) {
+	return d.collection(key, yaml.SequenceNode, "!!seq")
 }
 
 func (d configDocument) removeComponent(id string) bool {
@@ -140,4 +162,42 @@ func RegisterSkill(raw []byte, skill config.SkillRef) ([]byte, error) {
 	}
 	seq.Content = append(seq.Content, &node)
 	return doc.marshal()
+}
+
+// wireUI adds a check and the trust paths that protect its contract and baseline,
+// even when UI arrives after initialization and the repository keeps its original
+// preset. It validates every edit first, so a failure leaves the document as is.
+func (d configDocument) wireUI(check config.Check, trusted []string) error {
+	policy, policyOK := d.editable("policy", yaml.MappingNode)
+	var paths *yaml.Node
+	pathsOK := policyOK
+	if policyOK && policy != nil {
+		paths, pathsOK = (configDocument{root: policy}).editable("trust_paths", yaml.SequenceNode)
+	}
+	var missing []string
+	for _, name := range []string{agentgov.UIContractPath, "**/" + agentgov.UIContractPath, agentgov.UIBaselinePath, "**/" + agentgov.UIBaselinePath} {
+		if !slices.Contains(trusted, name) && (paths == nil || !slices.ContainsFunc(paths.Content, func(n *yaml.Node) bool { return n.Value == name })) {
+			missing = append(missing, name)
+		}
+	}
+	if _, ok := d.editable("checks", yaml.SequenceNode); !ok {
+		return errors.New("wire the UI check in an editable checks list")
+	}
+	if len(missing) > 0 && !pathsOK {
+		return errors.New("add the UI check and its trust paths in an editable policy.trust_paths list")
+	}
+	var node yaml.Node
+	if err := node.Encode(check); err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		policy, _ = d.collection("policy", yaml.MappingNode, "!!map")
+		paths, _ = (configDocument{root: policy}).sequence("trust_paths")
+		for _, name := range missing {
+			paths.Content = append(paths.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name})
+		}
+	}
+	checks, _ := d.sequence("checks")
+	checks.Content = append(checks.Content, &node)
+	return nil
 }

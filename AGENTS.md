@@ -13,6 +13,7 @@
 <!-- waypost:begin -->
 ## Waypost Contract
 
+- In this project only, choose flags from the brief and run `waypost prepare --apply` once before a new build, major phase, first UI or tooling change. Use `--ui on` for a planned interface, `--story` for narrative, `--episode slug` for video and `--ci` for new GitHub CI. Review tools, skills and checks with `waypost doctor`. Skip setup for routine fixes, questions and planning.
 - Run `waypost context --changed` to orient and resume work.
 - Use `waypost spec --component ID` and `waypost history` for contracts and their changes.
 - Inspect architecture with `waypost graph` and reconcile policy with `waypost sync --apply`.

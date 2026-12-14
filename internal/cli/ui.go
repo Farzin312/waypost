@@ -1,33 +1,66 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"time"
 
 	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/repowrite"
 	"github.com/Farzin312/waypost/internal/uiprovision"
 )
 
-func runUI(args []string, w io.Writer) error {
+func uiExit(args []string, w, stderr io.Writer) int {
+	err := runUI(args, w, stderr)
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() >= 0 {
+		return exit.ExitCode()
+	}
+	fmt.Fprintln(stderr, "waypost ui:", err)
+	return 1
+}
+
+func runUI(args []string, w, stderr io.Writer) error {
+	localOnly := len(args) > 0 && args[0] == "--offline"
+	if localOnly {
+		args = args[1:]
+	}
+	if len(args) > 0 && slices.Contains([]string{"init", "sync", "static", "proto", "probe", "sheet", "upgrade"}, args[0]) {
+		result, err := uiprovision.Ensure(uiprovision.Options{Offline: localOnly})
+		if err != nil {
+			return err
+		}
+		return uiprovision.Execute(context.Background(), result, "", w, stderr, args...)
+	}
 	if len(args) == 0 || args[0] != "ensure" {
-		return errors.New("usage: waypost ui ensure [--offline] [--format text|json]")
+		return errors.New("usage: waypost ui ensure | [--offline] init|static|sync|proto|probe|sheet|upgrade [arguments...]")
 	}
 	f := flag.NewFlagSet("ui ensure", flag.ContinueOnError)
-	offline := f.Bool("offline", false, "resolve an existing waypost-ui without installation")
-	format := f.String("format", "text", "text or json")
+	offline := f.Bool("offline", localOnly, "resolve an existing waypost-ui without installation")
+	bundled := f.Bool("bundled", false, "use only the UI source bundled in this Waypost build")
+	format := f.String("format", "text", "text, path or json")
 	if err := parseCommandFlags(f, args[1:], w); err != nil {
 		return err
 	}
-	if f.NArg() != 0 || *format != "text" && *format != "json" {
+	if f.NArg() != 0 || !slices.Contains([]string{"text", "json", "path"}, *format) {
 		return errors.New("invalid ui ensure arguments")
 	}
-	result, err := uiprovision.Ensure(uiprovision.Options{Offline: *offline})
+	result, err := uiprovision.Ensure(uiprovision.Options{Offline: *offline, Bundled: *bundled})
 	if err != nil {
+		return err
+	}
+	if *format == "path" {
+		_, err := fmt.Fprintln(w, result.Path)
 		return err
 	}
 	if *format == "json" {
@@ -40,32 +73,71 @@ func runUI(args []string, w io.Writer) error {
 	return nil
 }
 
-func scaffoldUI(repo string, offline bool) string {
-	uiDir := filepath.Join(repo, "ui")
-	if info, err := os.Lstat(uiDir); err == nil && !info.IsDir() || err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "UI setup requires a regular ui directory"
-	}
-	contract, err := repowrite.Read(repo, agentgov.UIContractPath)
-	if err != nil {
-		return fmt.Sprintf("inspect UI contract: %v", err)
-	}
+const shapePath = "design/shape.md"
+
+func scaffoldUI(repo string, offline, story bool) string {
 	if offline {
-		if contract == nil {
-			return "UI contract is missing; run waypost-ui init when available"
+		if raw, err := repowrite.Read(repo, agentgov.UIContractPath); err != nil || raw == nil {
+			return "UI contract is missing or unreadable. Run waypost prepare --apply when available"
 		}
 		return ""
 	}
-	result, err := uiprovision.Ensure(uiprovision.Options{})
-	if err != nil {
-		return fmt.Sprintf("UI setup: %v; use waypost ui ensure and waypost-ui init", err)
-	}
-	if contract == nil {
-		if err := uiprovision.Init(result, repo); err != nil {
-			return fmt.Sprintf("UI setup: waypost-ui init failed: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(repo, agentgov.UIContractPath)); err != nil {
-			return "UI setup: waypost-ui init did not create the contract"
-		}
+	if err := initDesign(repo, false, story); err != nil {
+		return "UI setup: " + err.Error() + ". Run waypost prepare --apply to retry"
 	}
 	return ""
+}
+
+func initDesign(repo string, offline, story bool) error {
+	for _, dir := range []string{"ui", "design"} {
+		if info, err := os.Lstat(filepath.Join(repo, dir)); err == nil && !info.IsDir() || err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("UI setup requires a regular %s directory", dir)
+		}
+	}
+	contract, err := repowrite.Read(repo, agentgov.UIContractPath)
+	if err != nil {
+		return err
+	}
+	shape, err := repowrite.Read(repo, shapePath)
+	if err != nil {
+		return err
+	}
+	targets := []string{agentgov.UIContractPath, shapePath}
+	complete := contract != nil && shape != nil
+	if story {
+		targets = append(targets, "design/story.md")
+		raw, err := repowrite.Read(repo, "design/story.md")
+		if err != nil {
+			return err
+		}
+		complete = complete && raw != nil
+	}
+	if complete {
+		return nil
+	}
+	result, err := uiprovision.Ensure(uiprovision.Options{Offline: offline})
+	if err != nil {
+		return err
+	}
+	if result.Outdated && os.Getenv("WAYPOST_UI_SPEC") == "" && story {
+		result, err = uiprovision.Ensure(uiprovision.Options{Offline: offline, Bundled: true})
+		if err != nil {
+			return fmt.Errorf("design briefs need a newer UI tool. Run waypost ui ensure --bundled: %w", err)
+		}
+	}
+	args := []string{"init", "--dir", repo, "--with-design-docs"}
+	if story {
+		args = append(args, "--story")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := uiprovision.Execute(ctx, result, repo, io.Discard, nil, args...); err != nil {
+		return fmt.Errorf("waypost-ui init failed: %w", err)
+	}
+	for _, rel := range targets {
+		if raw, err := repowrite.Read(repo, rel); err != nil || raw == nil {
+			return fmt.Errorf("waypost-ui init did not produce a regular %s", rel)
+		}
+	}
+	return nil
 }
