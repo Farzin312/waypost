@@ -13,6 +13,7 @@ import (
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/guard"
+	"github.com/Farzin312/waypost/internal/uiprovision"
 )
 
 func TestInitMonorepoUIAndDatabaseTrust(t *testing.T) {
@@ -65,7 +66,7 @@ printf 'schema_version: "1"\n' > "$3/ui/contract.v1.yaml"
 	}
 	workflow := string(raw)
 	install, verify := strings.Index(workflow, "ui ensure --bundled"), strings.Index(workflow, "verify --mode ci --frozen --offline")
-	if install < 0 || verify < install || strings.Contains(workflow, "waypost-ui.git") || !strings.Contains(workflow, "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD") || !strings.Contains(workflow, `= "0.3.0"`) || !strings.Contains(workflow, "$GITHUB_PATH") {
+	if install < 0 || verify < install || strings.Contains(workflow, "waypost-ui.git") || !strings.Contains(workflow, "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD") || !strings.Contains(workflow, `= "`+uiprovision.PinnedVersion+`"`) || !strings.Contains(workflow, "$GITHUB_PATH") {
 		t.Fatalf("workflow is missing isolated UI provisioning:\n%s", raw)
 	}
 	mustGit(t, dir, "add", ".")

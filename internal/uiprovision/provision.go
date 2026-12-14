@@ -19,7 +19,7 @@ import (
 const (
 	Binary              = "waypost-ui"
 	MinSupportedVersion = "0.1.0"
-	PinnedVersion       = "0.3.0"
+	PinnedVersion       = "0.3.1"
 )
 
 var ErrNotFound = errors.New("waypost-ui is unavailable")
@@ -150,6 +150,11 @@ func cacheKey(custom string) (string, error) {
 }
 
 func legacyCachedBin(root string) string {
+	// v0.6.0 and v0.6.1 shipped this exact source. Only ordinary offline
+	// resolution can fall back to a previous release.
+	if bin := cachedBin(filepath.Join(root, "bundle-0.3.0-f6bdc1622b552cd3ddc204ced09bd4d75abcfbacee0a01d8c5e8d744376a42e2")); bin != "" {
+		return bin
+	}
 	// This was the 0.3.0 key before the source was embedded.
 	if bin := cachedBin(filepath.Join(root, "0.3.0-794783e200aa")); bin != "" {
 		return bin
@@ -230,6 +235,12 @@ func install(parent context.Context, cache, key, custom string) (Result, error) 
 		return Result{}, err
 	}
 	defer os.RemoveAll(stage)
+	// npm compares --prefix with the physical working directory. An alias
+	// such as /tmp on macOS otherwise makes the package its own dependency.
+	stage, err = filepath.EvalSymlinks(stage)
+	if err != nil {
+		return Result{}, fmt.Errorf("resolve UI installation directory: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
 	if custom == "" {

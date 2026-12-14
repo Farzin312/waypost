@@ -1,6 +1,6 @@
 {
   "name": "waypost-ui",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Deterministic, LLM-free UI quality gate: token discipline, shell ownership, runtime geometry/a11y probes, and contact sheets.",
   "type": "module",
   "license": "MIT",
@@ -33,7 +33,7 @@
   ],
   "dependencies": {
     "@axe-core/playwright": "^4.14.1",
-    "@google/design.md": "^0.4.0",
+    "@google/design.md": "^0.5.0",
     "commander": "^15.1.0",
     "fast-glob": "^3.3.3",
     "playwright": "^1.65.2",
@@ -56,5 +56,10 @@
     "type": "git",
     "url": "git+https://github.com/Farzin312/waypost.git",
     "directory": "packages/ui"
+  },
+  "overrides": {
+    "@bundled-es-modules/glob": {
+      "glob": "^14.0.9"
+    }
   }
 }

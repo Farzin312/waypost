@@ -24,6 +24,11 @@ func uiExit(args []string, w, stderr io.Writer) int {
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() >= 0 {
+		// Proxied commands already stream their stderr. Setup commands
+		// capture it and attach a bounded diagnostic to the error.
+		if err != exit {
+			fmt.Fprintln(stderr, "waypost ui:", err)
+		}
 		return exit.ExitCode()
 	}
 	fmt.Fprintln(stderr, "waypost ui:", err)
@@ -138,7 +143,7 @@ func initDesign(repo string, offline, story bool) error {
 
 func uiTool(offline, story bool) (uiprovision.Result, error) {
 	result, err := uiprovision.Ensure(uiprovision.Options{Offline: offline})
-	if err == nil && story && result.Outdated && os.Getenv("WAYPOST_UI_SPEC") == "" {
+	if err == nil && story && !result.SupportsStory() && os.Getenv("WAYPOST_UI_SPEC") == "" {
 		return uiprovision.Ensure(uiprovision.Options{Offline: offline, Bundled: true})
 	}
 	return result, err

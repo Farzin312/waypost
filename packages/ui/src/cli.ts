@@ -1,13 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { Command, InvalidArgumentError, Option } from "commander";
-import { runInit } from "./commands/init.js";
-import { runProbe } from "./commands/probe.js";
-import { runProtoNew, runProtoShoot } from "./commands/proto.js";
-import { runSheet } from "./commands/sheet.js";
-import { runStatic } from "./commands/static.js";
-import { runSync } from "./commands/sync.js";
-import { runUpgrade } from "./commands/upgrade.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 
@@ -18,6 +11,8 @@ const positiveInt = (v: string) => {
   return n;
 };
 
+// Commands pull in Playwright, sharp and the syntax tooling, so each action imports only its own module.
+// Keep static imports here light: --version and help must not load command code (tests/startup.test.ts).
 let exitCode = 0;
 const run = (fn: () => number | Promise<number>) => async () => {
   exitCode = await fn();
@@ -39,7 +34,11 @@ program
   .option("--force", "overwrite existing files")
   .option("--with-design-docs", "also scaffold design/shape.md, a compact UX brief (an existing one is kept)")
   .option("--story", "also scaffold design/story.md for narrative, brand or game work (implies --with-design-docs)")
-  .action((o) => run(() => runInit({ dir: o.dir, force: o.force, withDesignDocs: o.withDesignDocs, story: o.story }))());
+  .action((o) =>
+    run(async () =>
+      (await import("./commands/init.js")).runInit({ dir: o.dir, force: o.force, withDesignDocs: o.withDesignDocs, story: o.story }),
+    )(),
+  );
 
 program
   .command("static")
@@ -54,8 +53,8 @@ program
   .option("--report <path>", "write the Waypost JSON report here (default: $WAYPOST_REPORT_PATH)")
   .addOption(format())
   .action((o) =>
-    run(() =>
-      runStatic({
+    run(async () =>
+      (await import("./commands/static.js")).runStatic({
         strictSync: o.strictSync,
         dir: o.dir,
         contract: o.contract,
@@ -84,8 +83,8 @@ program
   .option("--report <path>", "write the Waypost JSON report here (default: $WAYPOST_REPORT_PATH)")
   .addOption(format())
   .action((o) =>
-    run(() =>
-      runProbe({
+    run(async () =>
+      (await import("./commands/probe.js")).runProbe({
         dir: o.dir,
         contract: o.contract,
         url: o.url,
@@ -113,7 +112,11 @@ program
   .addOption(new Option("--check", "exit 1 when actionable drift exists (CI gate)").conflicts("apply"))
   .addOption(new Option("--apply", "register routes, prune dead entries, tighten/graduate the baseline").conflicts("check"))
   .addOption(format())
-  .action((o) => run(() => runSync({ dir: o.dir, contract: o.contract, check: o.check, apply: o.apply, format: o.format }))());
+  .action((o) =>
+    run(async () =>
+      (await import("./commands/sync.js")).runSync({ dir: o.dir, contract: o.contract, check: o.check, apply: o.apply, format: o.format }),
+    )(),
+  );
 
 program
   .command("sheet")
@@ -122,7 +125,11 @@ program
   .requiredOption("--out <out.png>", "output PNG path")
   .option("--columns <n>", "number of columns", positiveInt)
   .option("--title <text>", "optional sheet title")
-  .action((o) => run(() => runSheet({ inputs: o.inputs, out: o.out, columns: o.columns, title: o.title }))());
+  .action((o) =>
+    run(async () =>
+      (await import("./commands/sheet.js")).runSheet({ inputs: o.inputs, out: o.out, columns: o.columns, title: o.title }),
+    )(),
+  );
 
 const proto = program.command("proto").description("single-file HTML explorations linked to live tokens");
 proto
@@ -132,7 +139,11 @@ proto
   .option("--tokens <cssPath>", "tokens CSS to link (default: first CSS in contract tokens.sources)")
   .option("--fixture <jsonPath>", "embed a JSON fixture (path relative to --dir) as `fixture` for realistic, dense or hostile data")
   .option("--force", "overwrite an existing exploration")
-  .action((name: string, o) => run(() => runProtoNew(name, { dir: o.dir, tokens: o.tokens, fixture: o.fixture, force: o.force }))());
+  .action((name: string, o) =>
+    run(async () =>
+      (await import("./commands/proto.js")).runProtoNew(name, { dir: o.dir, tokens: o.tokens, fixture: o.fixture, force: o.force }),
+    )(),
+  );
 proto
   .command("shoot <htmlPath>")
   .description("screenshot a prototype at each viewport, check overflow/contrast, and build a contact sheet")
@@ -142,7 +153,9 @@ proto
   .option("--report <path>", "write the Waypost JSON report here (default: $WAYPOST_REPORT_PATH)")
   .addOption(format())
   .action((htmlPath: string, o) =>
-    run(() => runProtoShoot(htmlPath, { viewports: o.viewports, out: o.out, sheet: o.sheet, report: o.report, format: o.format }))(),
+    run(async () =>
+      (await import("./commands/proto.js")).runProtoShoot(htmlPath, { viewports: o.viewports, out: o.out, sheet: o.sheet, report: o.report, format: o.format }),
+    )(),
   );
 
 program
@@ -165,8 +178,8 @@ program
   .option("--allow-dirty", "allow --apply with uncommitted package.json/lockfile changes")
   .addOption(format())
   .action((o) =>
-    run(() =>
-      runUpgrade({
+    run(async () =>
+      (await import("./commands/upgrade.js")).runUpgrade({
         dir: o.dir,
         contract: o.contract,
         deps: o.deps,

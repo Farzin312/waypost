@@ -55,22 +55,30 @@ func parseVersion(raw string) (string, bool, error) {
 			return "", false, invalid
 		}
 	}
-	// The support floor and bundled version are stable releases. Compare numeric identifiers
-	// without integer overflow, then sort prereleases below the same release.
-	older := func(release string) bool {
-		for i, n := range strings.Split(release, ".") {
-			got := m[2+i]
-			if len(got) != len(n) {
-				return len(got) < len(n)
-			}
-			if got != n {
-				return got < n
-			}
-		}
-		return m[5] != ""
-	}
-	if older(MinSupportedVersion) {
+	if older(m, MinSupportedVersion) {
 		return m[1], true, fmt.Errorf("waypost-ui %s requires an upgrade to at least %s", m[1], MinSupportedVersion)
 	}
-	return m[1], older(PinnedVersion), nil
+	return m[1], older(m, PinnedVersion), nil
+}
+
+// Story briefs have been supported since UI 0.3.0. A newer bundled patch
+// must not force an install when the user's existing tool can do the work.
+func (r Result) SupportsStory() bool {
+	m := semver.FindStringSubmatch(r.Version)
+	return m != nil && !older(m, "0.3.0")
+}
+
+// Compare numeric identifiers without integer overflow. Prereleases sort
+// below the corresponding stable release.
+func older(m []string, release string) bool {
+	for i, n := range strings.Split(release, ".") {
+		got := m[2+i]
+		if len(got) != len(n) {
+			return len(got) < len(n)
+		}
+		if got != n {
+			return got < n
+		}
+	}
+	return m[5] != ""
 }

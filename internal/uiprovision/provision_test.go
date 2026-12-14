@@ -71,7 +71,7 @@ func TestResolutionAndDisabledInstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cache, "tools")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("disabled install created cache: %v", err)
 	}
-	const script = "#!/bin/sh\necho 0.3.0\n"
+	const script = "#!/bin/sh\necho " + PinnedVersion + "\n"
 	local := filepath.Join(home, Binary, "dist", "cli.js")
 	put(t, local, script, 0o755)
 	legacy := filepath.Join(cache, "tools", Binary, PinnedVersion, "node_modules", ".bin", Binary)
@@ -103,7 +103,7 @@ func fakeBundleNPM(t *testing.T) string {
 	put(t, filepath.Join(bins, "npm"), `#!/bin/sh
 set -eu
 [ "$1" = --prefix ]
-[ "$2" = "$PWD" ]
+[ "$2" = "$(pwd -P)" ]
 shift 2
 step="$1"
 printf 'npm %s\n' "$step" >> "$TEST_TOOL_CALLS"
@@ -136,6 +136,25 @@ esac
 	return calls
 }
 
+func TestBundledInstallUnderSymlinkedCache(t *testing.T) {
+	_, cache := isolated(t)
+	alias := filepath.Join(t.TempDir(), "cache with spaces")
+	if err := os.Symlink(cache, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WAYPOST_CACHE_DIR", alias)
+	fakeBundleNPM(t)
+	got, err := Ensure(Options{Bundled: true})
+	if err != nil || got.Path != bundleExecutable(t, alias) {
+		t.Fatalf("install through alias = %+v, %v", got, err)
+	}
+	t.Setenv("WAYPOST_CACHE_DIR", cache)
+	got, err = Ensure(Options{Bundled: true, Offline: true})
+	if err != nil || got.Path != bundleExecutable(t, cache) || got.Source != "cache" {
+		t.Fatalf("offline physical cache = %+v, %v", got, err)
+	}
+}
+
 func TestLockedInstallPublishesOnce(t *testing.T) {
 	_, cache := isolated(t)
 	calls := fakeBundleNPM(t)
@@ -161,7 +180,12 @@ func TestLockedInstallPublishesOnce(t *testing.T) {
 }
 
 func TestCustomSpecCacheIsIsolated(t *testing.T) {
-	_, cache := isolated(t)
+	_, physical := isolated(t)
+	cache := filepath.Join(t.TempDir(), "linked cache")
+	if err := os.Symlink(physical, cache); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WAYPOST_CACHE_DIR", cache)
 	fakeBundleNPM(t)
 	bundled, err := ensure(Options{}, nil)
 	if err != nil {
@@ -172,6 +196,7 @@ func TestCustomSpecCacheIsIsolated(t *testing.T) {
 	put(t, filepath.Join(bins, "npm"), `#!/bin/sh
 set -eu
 for spec; do :; done
+[ "$3" = "$(pwd -P)" ]
 mkdir -p "$3/node_modules/.bin"
 printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$spec" > "$3/node_modules/.bin/waypost-ui"
 chmod +x "$3/node_modules/.bin/waypost-ui"
@@ -225,12 +250,12 @@ func TestBundledBypassesOtherSourcesAndChecksExactVersion(t *testing.T) {
 	calls := fakeBundleNPM(t)
 	bins := os.Getenv("PATH")
 	standard := t.TempDir()
-	const exact = "#!/bin/sh\necho 0.3.0\n"
+	const exact = "#!/bin/sh\necho " + PinnedVersion + "\n"
 	put(t, filepath.Join(bins, Binary), exact, 0o755)
 	put(t, filepath.Join(standard, Binary), exact, 0o755)
 	put(t, filepath.Join(cache, "tools", Binary, "0.3.0-794783e200aa", "node_modules", ".bin", Binary), exact, 0o755)
-	t.Setenv("WAYPOST_UI_SPEC", Binary+"@0.3.0")
-	put(t, cacheExecutable(cache, "custom", Binary+"@0.3.0"), exact, 0o755)
+	t.Setenv("WAYPOST_UI_SPEC", Binary+"@"+PinnedVersion)
+	put(t, cacheExecutable(cache, "custom", Binary+"@"+PinnedVersion), exact, 0o755)
 
 	// Even an exact version under a different source digest is isolated.
 	other, err := sourceCacheKey(fstest.MapFS{"package.json": {Data: []byte("{}")}})
@@ -243,8 +268,8 @@ func TestBundledBypassesOtherSourcesAndChecksExactVersion(t *testing.T) {
 		t.Fatalf("bundled-only resolution used another source: %v", err)
 	}
 	bundle := bundleExecutable(t, cache)
-	put(t, bundle, "#!/bin/sh\necho 0.3.0+other\n", 0o755)
-	if _, err := ensure(Options{Bundled: true, Offline: true}, standards); err == nil || !strings.Contains(err.Error(), "expected 0.3.0, got 0.3.0+other") {
+	put(t, bundle, "#!/bin/sh\necho "+PinnedVersion+"+other\n", 0o755)
+	if _, err := ensure(Options{Bundled: true, Offline: true}, standards); err == nil || !strings.Contains(err.Error(), "expected "+PinnedVersion+", got "+PinnedVersion+"+other") {
 		t.Fatalf("bundled-only resolution accepted a different version: %v", err)
 	}
 	if got, err := ensure(Options{Bundled: true}, standards); err != nil || got != (Result{bundle, "installed", PinnedVersion, false}) {
@@ -386,7 +411,8 @@ func TestPathRequiresSupportedVersion(t *testing.T) {
 		{"echo waypost-ui v0.1.0", "0.1.0", true},
 		{"echo 0.2.0-rc.1", "0.2.0-rc.1", true},
 		{"echo 0.2.0+build.7", "0.2.0+build.7", true},
-		{"echo 0.3.0+build.7", "0.3.0+build.7", false},
+		{"echo 0.3.0+build.7", "0.3.0+build.7", true},
+		{"echo " + PinnedVersion, PinnedVersion, false},
 		{"echo 0.10.0", "0.10.0", false},
 		{"echo 0.1.0-rc.1", "", false},
 		{"echo 0.0.99", "", false},
@@ -427,8 +453,16 @@ func TestOfflineAllowsPreviousKeyedCache(t *testing.T) {
 	}
 	preBundle := filepath.Join(cache, "tools", Binary, "0.3.0-794783e200aa", "node_modules", ".bin", Binary)
 	put(t, preBundle, "#!/bin/sh\necho 0.3.0\n", 0o755)
-	if got, err := ensure(Options{Offline: true}, nil); err != nil || got.Path != preBundle || got.Outdated {
+	if got, err := ensure(Options{Offline: true}, nil); err != nil || got.Path != preBundle || !got.Outdated {
 		t.Fatalf("pre-bundle cache = %+v, %v", got, err)
+	}
+	old := filepath.Join(cache, "tools", Binary, "bundle-0.3.0-f6bdc1622b552cd3ddc204ced09bd4d75abcfbacee0a01d8c5e8d744376a42e2", "node_modules", ".bin", Binary)
+	put(t, old, "#!/bin/sh\necho 0.3.0\n", 0o755)
+	if got, err := ensure(Options{Offline: true}, nil); err != nil || got.Path != old || !got.Outdated || !got.SupportsStory() {
+		t.Fatalf("previous bundle = %+v, %v", got, err)
+	}
+	if _, err := ensure(Options{Bundled: true, Offline: true}, nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("exact bundle should not reuse older source: %v", err)
 	}
 }
 
