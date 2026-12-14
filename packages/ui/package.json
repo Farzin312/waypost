@@ -33,10 +33,10 @@
   ],
   "dependencies": {
     "@axe-core/playwright": "^4.14.1",
-    "@google/design.md": "^0.4.0",
+    "@google/design.md": "^0.5.0",
     "commander": "^15.1.0",
     "fast-glob": "^3.3.3",
-    "playwright": "^1.65.2",
+    "playwright": "^1.66.0",
     "postcss": "^8.5.34",
     "postcss-value-parser": "^4.2.0",
     "sharp": "^0.35.6",
@@ -47,7 +47,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
