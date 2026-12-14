@@ -11,6 +11,7 @@ import (
 
 	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/uiprovision"
 	"github.com/Farzin312/waypost/internal/version"
 )
 
@@ -85,6 +86,22 @@ esac
 	if !slices.Contains(cfg.Policy.TrustPaths, agentgov.UIContractPath) || !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck) || !strings.Contains(read("design/shape.md"), "--story") || !strings.Contains(read(starterWorkflowPath), "waypost@v"+version.CLIVersion+"\n") || !strings.Contains(read(starterWorkflowPath), "ui ensure --bundled") {
 		t.Fatal("incomplete setup")
 	}
+	currentUI := read(starterWorkflowPath)
+	for _, pin := range []string{"0.6.0", "0.6.1"} {
+		previous := strings.Replace(currentUI, "waypost@v"+version.CLIVersion, "waypost@v"+pin, 1)
+		if sameStarter([]byte(previous), []byte(currentUI)) {
+			t.Fatalf("accepted a mismatched UI version for %s", pin)
+		}
+		previous = strings.Replace(previous, `= "`+uiprovision.PinnedVersion+`"`, `= "0.3.0"`, 1)
+		if !sameStarter([]byte(previous), []byte(currentUI)) || sameStarter([]byte(previous+"# custom\n"), []byte(currentUI)) {
+			t.Fatalf("starter detection lost the exact %s workflow", pin)
+		}
+		mustWriteFile(t, filepath.Join(dir, starterWorkflowPath), previous)
+		check("--apply")
+		if read(starterWorkflowPath) != previous {
+			t.Fatalf("rewrote working %s pins without a new tooling need", pin)
+		}
+	}
 	custom := old + "# project change\n"
 	mustWriteFile(t, filepath.Join(dir, starterWorkflowPath), custom)
 	check("--apply")
@@ -147,6 +164,7 @@ func TestPrepareReassessesGovernanceAndCI(t *testing.T) {
 func TestPrepareScope(t *testing.T) {
 	dir := t.TempDir()
 	frozenFixture(t, dir, "")
+	mustWriteFile(t, filepath.Join(dir, "AGENTS.md"), preparationPointer)
 	p, err := preflightSnapshot(dir, true)
 	if err != nil {
 		t.Fatal(err)
@@ -359,5 +377,37 @@ touch ui/contract.v1.yaml design/shape.md
 	raw, err := os.ReadFile(filepath.Join(dir, starterWorkflowPath))
 	if err != nil || !strings.Contains(string(raw), "ui ensure --bundled") || !strings.Contains(string(raw), "setup-go") {
 		t.Fatal(err, string(raw))
+	}
+}
+
+func TestPrepareVideoTextStaysFocused(t *testing.T) {
+	dir := t.TempDir()
+	preview := string(command(t, 0, "prepare", "--offline", "--dir", dir, "--episode", "rain"))
+	if !strings.Contains(preview, "episodes/rain.md") || !strings.Contains(preview, "blank") ||
+		strings.Contains(preview, "UI false") || strings.Contains(preview, "GitHub CI missing") {
+		t.Fatal(preview)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatalf("preview wrote files: %v, %v", files, err)
+	}
+}
+
+func TestPrepareRefreshesOnlyExactGeneratedAdvice(t *testing.T) {
+	const old = "- In this project only, choose flags from the brief and run `waypost prepare --apply` once before a new build, major phase, first UI or tooling change. Use `--ui on` for a planned interface, `--story` for narrative, `--episode slug` for video and `--ci` for new GitHub CI. Review tools, skills and checks with `waypost doctor`. Skip setup for routine fixes, questions and planning."
+	for _, line := range []string{old, old + " Also keep my test target."} {
+		dir := t.TempDir()
+		frozenFixture(t, dir, "")
+		file := filepath.Join(dir, "AGENTS.md")
+		content := "Local instructions\n" + agentsBeginMarker + "\n" + line + "\n- Custom choice\n" + agentsEndMarker + "\n"
+		mustWriteFile(t, file, content)
+		for range 2 {
+			command(t, 0, "prepare", "--apply", "--offline", "--dir", dir)
+		}
+		if line == old {
+			content = strings.Replace(content, old, preparationPointer, 1)
+		}
+		if got, err := os.ReadFile(file); err != nil || string(got) != content {
+			t.Fatalf("entry point: %s, %v", got, err)
+		}
 	}
 }

@@ -467,6 +467,11 @@
             "WARN"
           ]
         },
+        "project_checks": {
+          "description": "Number of configured check commands in the evaluated project policy, excluding built-ins.",
+          "type": "integer",
+          "minimum": 0
+        },
         "passed": {
           "type": "integer"
         },

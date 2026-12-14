@@ -59,11 +59,13 @@ var episodeSlug = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,79}$")
 
 // Existing episode notes and deliberate composition projects are meaningful.
 // A movie asset, a library for playing movies or a 3D model alone isn't.
-func (r *preparation) selectVideo(view *repoview.View, video bool, slug string) error {
+// Callers may preset Video for a detected renderer. That earns advice, while a
+// new page needs an explicit request through requested or slug.
+func (r *preparation) selectVideo(view *repoview.View, requested bool, slug string) error {
 	if slug != "" && (!episodeSlug.MatchString(slug) || !filepath.IsLocal(slug+".md")) {
 		return errors.New("--episode requires a short lowercase slug with letters, digits, hyphens or underscores")
 	}
-	r.Video = video || slug != "" || view.Files["remotion.config.ts"].Regular() || view.Files["remotion.config.js"].Regular()
+	r.Video = r.Video || requested || slug != "" || view.Files["remotion.config.ts"].Regular() || view.Files["remotion.config.js"].Regular()
 	count := 0
 	for _, rel := range view.Paths() {
 		if path.Dir(rel) != "episodes" || !strings.HasSuffix(rel, ".md") || !view.Files[rel].Regular() {
@@ -82,11 +84,12 @@ func (r *preparation) selectVideo(view *repoview.View, video bool, slug string) 
 			}
 		}
 	}
+	r.hasEpisodes = count > 0
 	if !r.Video {
 		r.Episode = ""
 	} else if slug != "" {
 		r.Episode = "episodes/" + slug + ".md"
-	} else if count == 0 {
+	} else if count == 0 && requested {
 		r.Episode = "episodes/first.md"
 	}
 	return nil
@@ -110,7 +113,8 @@ func (r *preparation) briefs(repo string) ([]repowrite.Mutation, error) {
 			return nil, err
 		}
 	}
-	if r.Story && !r.UI && !r.Video {
+	// An episode page carries its own story. A detected renderer has no page.
+	if r.Story && !r.UI && (!r.Video || r.Episode == "" && !r.hasEpisodes) {
 		if err := addBrief(repo, &files, storyPath, storyBrief); err != nil {
 			return nil, err
 		}

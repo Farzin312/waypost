@@ -45,16 +45,20 @@ CGO_ENABLED=0 go build -o waypost ./cmd/waypost
 
 ### Prepare before building
 
-To opt in, tell your agent “Create this project with Waypost” and describe what
-you want to make. The agent runs `waypost prepare --apply` in that directory.
-The project’s own `AGENTS.md` carries instructions for later work. No global
-agent settings, background processes or shell hooks are installed. Agents must
-read project instructions and have shell access. Questions and planning alone
-do not call for writes.
+Tell your agent “Create this project with Waypost” and describe what you want
+to make. In an adopted project, a plain brief is enough for an agent that loads
+the local instructions and can run commands. For example, “Start a silent
+stop-motion series and draft the first episode” calls for one episode page.
+A request to discuss ideas alone leaves files untouched.
 
-Prepare again for a major feature, a redesign, new tooling or the first UI.
-Agents following the generated `AGENTS.md` run preparation automatically for these phases. They infer intent
-from the brief before any files exist. Routine fixes start with `waypost context --changed`.
+The generated `AGENTS.md` asks the agent to choose flags, run setup before the
+first build or a major phase, and repeat it when manifests or test scripts
+arrive. Routine fixes start with `waypost context --changed`. Nothing watches
+prompts or installs global settings, background processes or hooks. Run
+`waypost doctor` to check whether project instructions reach the agent. If a
+separate root `CLAUDE.md` or `GEMINI.md` is in use, a line containing
+`@AGENTS.md` can import them. [Agent setup](docs/PACKAGING.md) explains the
+limits.
 
 ```sh
 waypost prepare                        # read-only plan, also supports --format json
@@ -67,14 +71,21 @@ waypost doctor
 waypost verify
 ```
 
-Choose the applicable command. `--apply` initializes missing policy and adds a preparation instruction.
-On an existing project it checks the lock first, preserves the preset and existing instructions, and
-limits policy changes to missing UI wiring and UI trust paths. It leaves custom workflows in place.
-An unmodified starter can gain the pinned UI install. Inspect warnings for custom scripts, workspaces and CI.
-`--ui off` skips UI setup and records an opt-out at initialization. Existing policy opt-outs are honored.
-Introducing UI to a previously non-UI repository without a check fails verification
-with a repair command. Detection operates across the repository. Existing unwired UI
-surfaces get advice through preparation and sync.
+`--apply` creates missing policy and checks the lock before updating an existing
+project. It preserves custom instructions and workflows. A matching starter
+workflow can gain the setup steps for new checks. Generate GitHub workflows
+only at the Git root. Review any commands and the project code they invoke
+before running verification.
+
+On a generated starter, `prepare --apply` can add standard checks as the project
+grows. Until then, `doctor` and `verify` warn about missing runners. The receipt
+separates the number of configured project checks from built-ins. A clean
+repository scan alone cannot establish that the app works. See
+[starter ownership and opt-outs](docs/PACKAGING.md#starter-checks).
+
+Use `--ui off` to skip UI setup. Initialization records that choice. Adding a
+first UI with no check and no opt-out fails verification with a repair command.
+Existing unwired interfaces get advice through preparation and sync.
 
 The plan inventories check tools, skill and agent findings, sync drift and GitHub workflow signals.
 Use the brief to prove the riskiest requirement, check the fit of existing packages, and review the

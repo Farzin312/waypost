@@ -1,5 +1,20 @@
 # Growing With Newer AI Models & Agents
 
+## v0.6.2
+
+- Preparing before the first manifest now works across later changes. A
+  generated starter can add missing project checks and refresh matching CI.
+  The v1 receipt gains an optional `summary.project_checks` count. Existing
+  v1 locks and builtin presets keep their digests.
+- Project guidance covers new episodes, first scripts and agents that load
+  separate instruction files. A renderer gets advice without an empty script.
+  A film package cannot exempt an adjacent web package from UI checks.
+- Bundled UI 0.3.1 works through linked cache directories. Help and version
+  load only the command parser. The design linter now understands top-level
+  `motion`. A locked dependency update fixes the bundled install's audit.
+- The repository guard skips common binary footage, sound and camera originals.
+  See [the video guide](VIDEO.md) for scan limits.
+
 ## v0.6.1
 
 Changed context, preparation and scoped specs suggest existing project sources

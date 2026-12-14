@@ -11,6 +11,7 @@ import (
 	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/lockfile"
+	"github.com/Farzin312/waypost/internal/uiprovision"
 )
 
 func frozenFixture(t *testing.T, dir, policy string) {
@@ -48,6 +49,7 @@ func TestDoctorPreflight(t *testing.T) {
  - {id: skip, command: 'touch executed', requires_bin: missing-waypost-optional-bin, required: false}
  - {id: go, command: 'touch executed', requires_bin: go}
 `)
+	mustWriteFile(t, filepath.Join(dir, "AGENTS.md"), preparationPointer)
 	checkDoctor(t, dir, "PASS", "requires_bin")
 	if _, err := os.Stat(filepath.Join(dir, "executed")); !os.IsNotExist(err) {
 		t.Fatalf("ran repository command: %v", err)
@@ -96,14 +98,14 @@ esac
 	t.Setenv("TEST_UI_VERSION", "0.1.0")
 	command(t, 0, "init", "--dir", dir, "--ui", "on")
 	checkDoctor(t, dir, "WARN", "0.1.0")
-	t.Setenv("TEST_UI_VERSION", "0.3.0")
+	t.Setenv("TEST_UI_VERSION", uiprovision.PinnedVersion)
 	checkDoctor(t, dir, "PASS", "ui_contract")
 	if got := command(t, 0, "doctor", "--dir", dir); !strings.Contains(string(got), "Waypost doctor PASS") {
 		t.Fatal(string(got))
 	}
 	t.Setenv("TEST_UI_VERSION", "broken")
 	checkDoctor(t, dir, "FAIL", "semantic version")
-	t.Setenv("TEST_UI_VERSION", "0.3.0")
+	t.Setenv("TEST_UI_VERSION", uiprovision.PinnedVersion)
 	contract := filepath.Join(dir, agentgov.UIContractPath)
 	if err := os.Remove(contract); err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"gopkg.in/yaml.v3"
@@ -159,7 +160,11 @@ func TestInitWorkflowSelectsPinnedRuntimeAndBranches(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw := starterWorkflow(view, inferStarterChecks(view, cm))
+			checks, err := agentgov.StarterChecks(view, cm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw := starterWorkflow(view, checks)
 			var parsed struct {
 				On   map[string]struct{ Branches []string }             `yaml:"on"`
 				Jobs map[string]struct{ Steps []struct{ Uses string } } `yaml:"jobs"`

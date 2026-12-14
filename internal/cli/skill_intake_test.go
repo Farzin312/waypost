@@ -144,6 +144,8 @@ func TestSkillFetchRegistrationAndSchemaConformance(t *testing.T) {
 		}
 	}
 	command(t, 0, "skills", "--check", "--dir", dir)
+	checkDoctor(t, dir, "WARN", "agent_instructions")
+	mustWriteFile(t, filepath.Join(dir, "AGENTS.md"), preparationPointer)
 	checkDoctor(t, dir, "PASS", "agent_governance")
 	mustWriteFile(t, filepath.Join(dir, got.Installed, "SKILL.md"), raw+"change\n")
 	if out := command(t, 1, "skills", "--check", "--dir", dir); !strings.Contains(string(out), "skill_digest_mismatch") {

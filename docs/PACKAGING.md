@@ -31,12 +31,19 @@ Skill intake downloads only the pinned `SKILL.md` and directly linked
 It never runs scripts or hooks. The optional `sha256` pins the installed
 `SKILL.md`, and `version` records the source repository and short commit ID.
 
-Waypost 0.6.0 carries the UI 0.3.0 source and npm lockfile from
+Waypost 0.6.2 carries the UI 0.3.1 source and npm lockfile from
 [`packages/ui`](../packages/ui) in the Go binary. It excludes npm dependencies,
 tests, browsers and built assets. A fresh UI setup needs npm and a compatible
 Node release (22.22.2+, 24.15+ or 26+). The installer builds in isolation with
 locked dependencies and lifecycle scripts disabled, then checks the executable
-before publishing the cache under a digest of the bundled files.
+before publishing the cache under a digest of the bundled files. Version and
+help are lightweight. Run `waypost ui static` in an initialized project to
+exercise the actual checker.
+
+Use this bundled install for the locked dependency set. UI 0.3.1 uses
+`@google/design.md` 0.5.0 and pins a patched `glob` through an npm override on
+`@bundled-es-modules/glob`. Installing a tarball as another project's dependency
+does not apply its npm overrides. Audit that dependency tree separately.
 
 `waypost ui ensure` reuses a supported installation. To pin UI to the same
 Waypost build as the rest of a GitHub Actions job, run this after setting up Node
@@ -55,10 +62,39 @@ require the tool on PATH. `WAYPOST_NO_AUTO_DOWNLOAD=1` disables automatic
 installation. An explicit browser probe can still reach the specified app.
 
 `waypost prepare` reads local inputs without executing project code. `--apply`
-sets up missing files and preserves custom workflows. This command does not install
-skills, authorize newly discovered scripts, change personal agent settings or
-baseline UI findings. Only project instructions trigger agent behavior.
+can install the bundled UI and add reviewed kinds of checks to starter policy.
+It never installs skills, changes personal settings or baselines UI findings.
+An agent must read the project's instructions to follow them. `doctor` and
+`prepare` check for the setup instruction and common Claude and Gemini imports
+within the project. They flag missing links without changing those files.
+Use `@../AGENTS.md` in `.claude/CLAUDE.md`, or include `AGENTS.md` in Gemini's
+project `context.fileName` list. A Markdown link alone does not load a file.
+The bounded static check cannot prove which instructions a live agent read.
+
+
 Use `waypost skills vet` and compare a representative task with and without
 a candidate before pinning it. Review expiring workarounds with `waypost sync`.
 
 Waypost's governance scanner, mirror validation, and report parser are part of the pure-Go binary. For repositories that use the `app-ui` preset, the generated policy invokes `waypost:ui` through the project's package manager or invokes the separate `waypost-ui` executable. Provision the declared check executable in the CI environment. The check writes its v1 JSON report to the private `WAYPOST_REPORT_PATH` supplied on each attempt. Verification includes bounded findings in the ordinary v1 receipt.
+
+## Starter checks
+
+`init` marks its generated policy with `# waypost:starter-checks`. Rerun
+`prepare --apply` when the first manifest, test, typecheck or lint script
+arrives. It adds known runner commands for Go, Cargo, Node and Python and
+refreshes the lock. It never runs the discovered scripts during setup.
+Review the diff before verification. A command like `npm test` runs project code.
+
+A missing TypeScript script can temporarily disable a preset check. Only a
+single generated entry marked `# waypost:until-script` can be reactivated.
+Delete that comment to keep the check disabled. Remove the starter header
+line to manage all project commands yourself. After a manual policy edit,
+review `waypost sync`, then run `waypost sync --apply` to refresh the lock.
+For rollback, restore the policy, lock and generated workflow together.
+
+An untouched empty base or UI starter from 0.6.0 or 0.6.1 can gain checks
+on its next preparation. Edited legacy policies and custom check suites stay
+under the project's control. A check declared and disabled in the same v1
+file stays disabled and produces a warning. The receipt's
+`summary.project_checks` counts configured project commands. Consult the
+individual statuses to see which actually ran.

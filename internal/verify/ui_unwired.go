@@ -21,7 +21,7 @@ func checkUnwiredUI(head, prior, target *project.Snapshot, plan changeplan.Plan,
 		return nil
 	}
 	rel := newUIInput(head.View, plan.Changes)
-	if rel == "" || agentgov.CompositionOnly(head.View) {
+	if rel == "" {
 		return nil
 	}
 	for _, trusted := range []*project.Snapshot{prior, target} {
@@ -50,6 +50,7 @@ func checkUnwiredUI(head, prior, target *project.Snapshot, plan changeplan.Plan,
 
 func newUIInput(head *repoview.View, changes []changeplan.Ownership) string {
 	var manifests []string
+	composition := agentgov.CompositionScope(head)
 	for _, change := range changes {
 		rel := change.Path
 		if !head.Files[rel].Regular() || !uiProjectPath(rel) {
@@ -57,7 +58,7 @@ func newUIInput(head *repoview.View, changes []changeplan.Ownership) string {
 		}
 		if path.Base(rel) == "package.json" {
 			manifests = append(manifests, rel)
-		} else if change.Status != "M" && (rel == "index.html" || isUIContract(rel) || isUIComponent(rel)) {
+		} else if change.Status != "M" && (rel == "index.html" || isUIContract(rel) || isUIComponent(rel) && !composition(rel)) {
 			return rel
 		}
 	}
@@ -75,8 +76,10 @@ func newUIInput(head *repoview.View, changes []changeplan.Ownership) string {
 
 // Evidence is broader than the signals for new UI. Templates, stylesheets and
 // nested pages show that a project had an interface before Waypost could wire it.
+// Components and styles of a video composition do not.
 func containsUI(view *repoview.View) bool {
 	var manifests []string
+	composition := agentgov.CompositionScope(view)
 	for rel, file := range view.Files {
 		if !file.Regular() || !uiProjectPath(rel) {
 			continue
@@ -86,10 +89,14 @@ func containsUI(view *repoview.View) bool {
 			continue
 		}
 		switch path.Ext(rel) {
-		case ".html", ".css", ".scss", ".sass", ".less", ".astro":
+		case ".html", ".astro":
 			return true
+		case ".css", ".scss", ".sass", ".less":
+			if !composition(rel) {
+				return true
+			}
 		}
-		if isUIContract(rel) || isUIComponent(rel) {
+		if isUIContract(rel) || isUIComponent(rel) && !composition(rel) {
 			return true
 		}
 	}
@@ -99,13 +106,8 @@ func containsUI(view *repoview.View) bool {
 // Restrict discovery to the given manifests so the result names the file that
 // introduced UI and excludes documentation and fixtures.
 func uiManifests(view *repoview.View, paths []string) map[string]bool {
-	subset := *view
-	subset.Files = make(map[string]repoview.File, len(paths))
-	for _, rel := range paths {
-		subset.Files[rel] = view.Files[rel]
-	}
 	found := make(map[string]bool)
-	for _, pkg := range agentgov.UIPackages(&subset) {
+	for _, pkg := range agentgov.UIPackagesIn(view, slices.Sorted(slices.Values(paths))) {
 		found[path.Join(pkg.Dir, "package.json")] = true
 	}
 	return found

@@ -116,6 +116,12 @@ func (r *doctorReport) inspect(p *project.Snapshot, now time.Time) {
 		r.add("PASS", "lock", lockfile.LockFileName)
 	}
 	r.checkTools(p)
+	if missing := agentgov.PlanStarterChecks(p.View, cfg, p.Map); missing.Message != "" {
+		r.add("WARN", "project_checks", missing.Message)
+	}
+	for _, msg := range projectInstructionWarnings(p.View) {
+		r.add("WARN", "agent_instructions", msg)
+	}
 
 	g, _ := agentgov.Inspect(p.View, cfg, p.Map, now)
 	if cfg.AgentsPolicy != nil || len(g.Findings) > 0 {

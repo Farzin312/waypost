@@ -596,11 +596,18 @@ func readBoundsYAML(raw []byte, out any) error {
 
 func ViewPackageManager(view *repoview.View, dir, fallback string) string {
 	var pkg struct{ PackageManager string }
-	if raw, err := view.Read(path.Join(dir, "package.json"), MaxStaticDiscoveryBytes); err == nil && json.Unmarshal(raw, &pkg) == nil {
-		manager, _, _ := strings.Cut(pkg.PackageManager, "@")
-		if slices.Contains([]string{"npm", "pnpm", "yarn", "bun"}, manager) {
-			return manager
-		}
+	if raw, err := view.Read(path.Join(dir, "package.json"), MaxStaticDiscoveryBytes); err == nil && json.Unmarshal(raw, &pkg) != nil {
+		pkg.PackageManager = ""
+	}
+	return PackageManagerFor(view, dir, pkg.PackageManager, fallback)
+}
+
+// PackageManagerFor checks a parsed manifest declaration, then local locks,
+// then the workspace default. Only known runner names can enter a command.
+func PackageManagerFor(view *repoview.View, dir, declared, fallback string) string {
+	manager, _, _ := strings.Cut(declared, "@")
+	if slices.Contains([]string{"npm", "pnpm", "yarn", "bun"}, manager) {
+		return manager
 	}
 	for _, item := range []struct{ file, manager string }{
 		{"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lock", "bun"}, {"bun.lockb", "bun"}, {"package-lock.json", "npm"}, {"npm-shrinkwrap.json", "npm"},

@@ -78,11 +78,20 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	store := repoview.NewStore(p.View.Repo)
 	defer store.Close()
 	var old changeplan.Side
+	composition := agentgov.CompositionScope(p.View)
 	if snap.MergeBaseError != "" {
 		result.CoverageGaps = append(result.CoverageGaps, snap.MergeBaseError)
 	} else if snap.BaseSHA != "" {
 		view, err := store.Tree(snap.BaseSHA)
 		if err == nil {
+			// Removed files belong to the packages of the base.
+			head, base := composition, agentgov.CompositionScope(view)
+			composition = func(rel string) bool {
+				if _, ok := p.View.Files[rel]; ok {
+					return head(rel)
+				}
+				return base(rel)
+			}
 			var prior *project.Snapshot
 			prior, err = project.Load(view, config.LoadOptions{Offline: true}, compmap.BuildOptions{})
 			if err == nil {
@@ -106,7 +115,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	for _, rule := range plan.Invariants {
 		result.Invariants = append(result.Invariants, contextRule{clip(rule.ID, 96), clip(rule.Summary, 220)})
 	}
-	if cfg := p.Config(); slices.ContainsFunc(snap.AffectedPaths, agentgov.UIChanged) && !agentgov.CompositionOnly(p.View) && (cfg == nil ||
+	if cfg := p.Config(); slices.ContainsFunc(snap.AffectedPaths, func(rel string) bool { return agentgov.UIChanged(rel) && !composition(rel) }) && (cfg == nil ||
 		!slices.Contains(cfg.DisableChecks, agentgov.UIStaticCheckID) && !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck)) {
 		result.UIGuidance = "UI files changed without a wired waypost-ui check — run waypost prepare --apply --ui on (or disable_checks: [ui-static] to opt out)"
 	}

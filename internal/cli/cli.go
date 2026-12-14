@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -30,7 +28,6 @@ import (
 	"github.com/Farzin312/waypost/internal/upgrade"
 	"github.com/Farzin312/waypost/internal/verify"
 	"github.com/Farzin312/waypost/internal/version"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -140,6 +137,11 @@ func runInit(args []string, stdout io.Writer) error {
 	if err := checkPreparationRoot(*dir); err != nil {
 		return err
 	}
+	if *ci {
+		if err := checkCIRoot(*dir); err != nil {
+			return err
+		}
+	}
 	absDir, err := filepath.Abs(*dir)
 	if err != nil {
 		return err
@@ -248,7 +250,10 @@ func runInit(args []string, stdout io.Writer) error {
 			})
 		}
 	}
-	initCfg.Checks = inferStarterChecks(view, inferredMap)
+	initCfg.Checks, err = agentgov.StarterChecks(view, inferredMap)
+	if err != nil {
+		return err
+	}
 	wireUI := *uiMode != "off" && hasUI
 	if *uiMode == "off" {
 		initCfg.DisableChecks = append(initCfg.DisableChecks, agentgov.UIStaticCheckID)
@@ -308,12 +313,10 @@ func runInit(args []string, stdout io.Writer) error {
 		}
 	}
 
-	raw, err := yaml.Marshal(&initCfg)
+	raw, err := syncer.StarterPolicy(&initCfg)
 	if err != nil {
 		return err
 	}
-	header := "# Waypost v1 repository contract. See https://github.com/Farzin312/waypost\n"
-	raw = append([]byte(header), raw...)
 	resolved, err := config.Load(absDir, config.LoadOptions{Mode: "ci", HasRootBytes: true, OverrideRootRaw: raw})
 	if err != nil {
 		return err
@@ -451,136 +454,6 @@ func runInit(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "  CLAUDE.md:  %s\n", claudeNote)
 	}
 	return nil
-}
-
-func starterScripts(view *repoview.View, name string) map[string]string {
-	var pkg struct{ Scripts map[string]string }
-	raw, err := view.Read(name, compmap.MaxStaticDiscoveryBytes)
-	if err != nil || json.Unmarshal(raw, &pkg) != nil {
-		return nil
-	}
-	return pkg.Scripts
-}
-
-func typecheckScript(scripts map[string]string) string {
-	for _, script := range []string{"typecheck", "type-check", "check-types", "types"} {
-		if strings.TrimSpace(scripts[script]) != "" {
-			return script
-		}
-	}
-	return ""
-}
-
-var pytestDependency = regexp.MustCompile(`(?i)\bpytest\b`)
-var ruffTable = regexp.MustCompile(`(?m)^\s*\[tool\.ruff(?:[.\]])`)
-
-func inferStarterChecks(view *repoview.View, cm *compmap.Map) []config.Check {
-	var checks []config.Check
-	used := make(map[string]int)
-	add := func(dir, id, command, bin string, required bool, timeout int, patterns ...string) {
-		used[id]++
-		if used[id] > 1 {
-			id = fmt.Sprintf("%s-%d", id, used[id])
-		}
-		paths := make([]string, len(patterns))
-		for i, pattern := range patterns {
-			paths[i] = path.Join(dir, pattern)
-		}
-		workdir := dir
-		if workdir == "." {
-			workdir = ""
-		}
-		checks = append(checks, config.Check{ID: id, Command: command, RequiresBin: bin, Paths: paths, Workdir: workdir, Required: config.BoolPtr(required), TimeoutSeconds: timeout})
-	}
-	roots := view.Paths()
-	hasPython := slices.ContainsFunc(roots, func(rel string) bool { return strings.HasSuffix(rel, ".py") })
-	pythonRoots := map[string]bool{}
-	pm := compmap.ViewPackageManager(view, ".", cm.Ecosystem.PackageManager)
-	tsPaths := []string{"**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "tsconfig*.json", "package.json"}
-	jsPaths := append(slices.Clone(tsPaths), "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs")
-	// Root checks keep their conventional IDs when multiple workspaces use the same runner.
-	slices.SortStableFunc(roots, func(a, b string) int {
-		if path.Dir(a) == "." && path.Dir(b) != "." {
-			return -1
-		}
-		if path.Dir(b) == "." && path.Dir(a) != "." {
-			return 1
-		}
-		return strings.Compare(a, b)
-	})
-	for _, rel := range roots {
-		if !view.Files[rel].Regular() {
-			continue
-		}
-		dir := path.Dir(rel)
-		base := path.Base(rel)
-		if !compmap.StaticComponentInput(rel) && base != "pytest.ini" && base != "setup.cfg" {
-			continue
-		}
-		switch base {
-		case "package.json":
-			pm := compmap.ViewPackageManager(view, dir, pm)
-			scripts := starterScripts(view, rel)
-			if script := typecheckScript(scripts); script != "" {
-				add(dir, "ts-typecheck", pm+" run "+script, pm, true, 180, tsPaths...)
-			}
-			if strings.TrimSpace(scripts["test"]) != "" {
-				command := pm + " test"
-				if pm == "bun" {
-					command = "bun run test"
-				}
-				add(dir, "ts-test", command, pm, true, 300, jsPaths...)
-			}
-			if strings.TrimSpace(scripts["lint"]) != "" {
-				add(dir, "lint", pm+" run lint", pm, false, 180, jsPaths...)
-			}
-		case "go.mod":
-			add(dir, "go-vet", "go vet ./...", "go", true, 120, "**/*.go", "go.mod", "go.sum")
-			add(dir, "go-test", "go test ./...", "go", true, 180, "**/*.go", "go.mod", "go.sum")
-		case "Cargo.toml":
-			add(dir, "cargo-test", "cargo test", "cargo", true, 300, "**/*.rs", "Cargo.toml", "Cargo.lock")
-		case "pyproject.toml", "pytest.ini", "setup.cfg":
-			pythonRoots[dir] = true
-		}
-	}
-	if hasPython {
-		pythonRoots["."] = true
-	}
-	for _, dir := range sortedStarterRoots(pythonRoots) {
-		exists := func(rel string) bool { return view.Files[path.Join(dir, rel)].Regular() }
-		pyproject, _ := view.Read(path.Join(dir, "pyproject.toml"), compmap.MaxStaticDiscoveryBytes)
-		setup, _ := view.Read(path.Join(dir, "setup.cfg"), compmap.MaxStaticDiscoveryBytes)
-		switch {
-		case exists("pytest.ini") || exists("conftest.py") || exists("tests/conftest.py") || pytestDependency.Match(pyproject) || strings.Contains(string(setup), "[tool:pytest]"):
-			add(dir, "python-test", "pytest", "pytest", true, 180, "**/*.py", "pyproject.toml", "pytest.ini")
-		case hasDirectory(view, path.Join(dir, "tests")):
-			add(dir, "python-test", "python3 -m unittest discover -s tests", "python3", true, 180, "**/*.py", "pyproject.toml")
-		}
-		if exists("ruff.toml") || exists(".ruff.toml") || ruffTable.Match(pyproject) {
-			add(dir, "ruff", "ruff check .", "ruff", false, 180, "**/*.py", "pyproject.toml", "ruff.toml", ".ruff.toml")
-		}
-	}
-	return checks
-}
-
-func sortedStarterRoots(roots map[string]bool) []string {
-	dirs := make([]string, 0, len(roots))
-	for dir := range roots {
-		dirs = append(dirs, dir)
-	}
-	slices.Sort(dirs)
-	return dirs
-}
-
-func hasDirectory(view *repoview.View, dir string) bool {
-	// A clone has files for each directory. Also handle an empty local scaffold.
-	for name := range view.Files {
-		if strings.HasPrefix(name, dir+"/") {
-			return true
-		}
-	}
-	info, err := os.Lstat(filepath.Join(view.Repo, filepath.FromSlash(dir)))
-	return err == nil && info.IsDir()
 }
 
 func completeStarterOwnership(view *repoview.View, cfg *config.Config) error {

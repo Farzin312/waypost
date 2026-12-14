@@ -11,7 +11,7 @@
       "code": "module_size_limit",
       "path": "internal/cli/cli.go",
       "fingerprint": "6257d7de12c9e79b2b3742ce47115af7cbccbc1a2de04eec98d37cda22f9de0c",
-      "count": 1279
+      "count": 1152
     },
     {
       "code": "module_size_limit",
@@ -30,12 +30,6 @@
       "path": "internal/history/history.go",
       "fingerprint": "a2739cc1109a95dae3f637ef317c03712583e1a9038a080b10e84612a964eb3f",
       "count": 860
-    },
-    {
-      "code": "module_size_limit",
-      "path": "internal/verify/verify.go",
-      "fingerprint": "e622eb0c890118972a86e31f6588ddb09e5d527f1aa5c27477c812174ae0f85d",
-      "count": 946
     }
   ]
 }

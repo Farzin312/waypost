@@ -53,15 +53,17 @@ func (r Report) Pending() bool {
 }
 
 type Options struct {
-	UIOnly  bool // limit prepare to UI wiring, without applying unrelated drift
-	Apply   bool
-	Offline bool
-	Ref     string
+	UIOnly        bool // prepare the UI check without applying unrelated drift
+	PrepareChecks bool // update only generated starter checks during prepare
+	Apply         bool
+	Offline       bool
+	Ref           string
 }
 
 type inspection struct {
 	Report
 	uiChecks    map[string]config.Check
+	starter     agentgov.StarterUpdate
 	additions   map[string]config.ComponentConfig
 	pinVersions map[string]string
 	baseline    *archgraph.Report
@@ -73,7 +75,7 @@ type inspection struct {
 func (s *inspection) add(kind, subject, detail, hint string) {
 	severity := "blocking"
 	switch kind {
-	case "unwired_script", "ui_unwired", "empty_component", "expired_crutch", "script_unknown", "boundary_violation", "preset_outdated":
+	case "project_checks_missing", "unwired_script", "ui_unwired", "empty_component", "expired_crutch", "script_unknown", "boundary_violation", "preset_outdated":
 		severity = "advisory"
 	}
 	s.Items = append(s.Items, Item{Kind: kind, Subject: subject, Detail: detail, Hint: hint, Severity: severity, Fixable: hint == applyHint})
@@ -143,6 +145,10 @@ func inspect(view *repoview.View, resolved *config.ResolvedConfig, cm *compmap.M
 		return nil, err
 	}
 	state.inspectManifests(repo, cfg)
+	state.starter = agentgov.PlanStarterChecks(view, cfg, cm)
+	if state.starter.Message != "" {
+		state.add("project_checks_missing", "checks", state.starter.Message, "review the available checks")
+	}
 	state.inspectGovernance(cfg, cm, now)
 	state.inspectGuard(cfg)
 	state.inspectUIChecks(cfg)
@@ -303,12 +309,20 @@ func Run(repo string, opts Options) (Report, error) {
 	if lockErr == nil && !repowrite.Same(rawLock, state.lockRaw) {
 		return Report{}, errors.New("lock changed during sync")
 	}
-	if opts.UIOnly {
+	if opts.UIOnly || opts.PrepareChecks {
 		if lockErr != nil || lock == nil || !lockfile.VerifyParsed(lock, digest, res).Valid {
 			return Report{}, errors.New("prepare requires a current lock, review waypost sync first")
 		}
+		for _, item := range state.Items {
+			if integrityError(item.Kind) {
+				return Report{}, fmt.Errorf("cannot prepare checks with %s. Review waypost sync", item.Kind)
+			}
+		}
 		state.additions = nil
-		state.Items = slices.DeleteFunc(state.Items, func(item Item) bool { return item.Kind != "ui_check_missing" })
+		state.Items = slices.DeleteFunc(state.Items, func(item Item) bool { return !opts.UIOnly || item.Kind != "ui_check_missing" })
+		if opts.PrepareChecks && len(state.starter.Checks) > 0 {
+			state.add("starter_checks", "checks", state.starter.Message, applyHint)
+		}
 	}
 	if !opts.Apply || !state.Pending() {
 		return state.Report, nil
@@ -317,12 +331,19 @@ func Run(repo string, opts Options) (Report, error) {
 	return state.Report, err
 }
 
+func integrityError(kind string) bool {
+	switch kind {
+	case "baseline_error", "guard_baseline_error", "agents_baseline_error", "proof_link_error", "reference_error", "manifest_error", "pin_source_error", "authorization_changed":
+		return true
+	}
+	return false
+}
+
 func (s *inspection) apply(repo string, tx *repowrite.Transaction, raw []byte, res *config.ResolvedConfig, load config.LoadOptions) error {
 	var mutations []repowrite.Mutation
 	initial := raw
 	for _, item := range s.Items {
-		switch item.Kind {
-		case "baseline_error", "proof_link_error", "reference_error", "manifest_error", "pin_source_error", "authorization_changed":
+		if integrityError(item.Kind) {
 			return nil
 		}
 	}
@@ -353,6 +374,11 @@ func (s *inspection) apply(repo string, tx *repowrite.Transaction, raw []byte, r
 				item.Hint = "remove the component from its source config"
 				item.Fixable = false
 			}
+		case "starter_checks":
+			if err := doc.addStarterChecks(s.starter); err != nil {
+				return err
+			}
+			edited = append(edited, i)
 		case "ui_check_missing":
 			if err := doc.wireUI(s.uiChecks[item.Subject], res.Effective.Policy.TrustPaths); err != nil {
 				item.Hint, item.Fixable = err.Error(), false

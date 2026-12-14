@@ -5,6 +5,11 @@ import (
 	"strings"
 )
 
+var escapeGlob = strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]")
+
+// LiteralGlob quotes a path segment or directory before attaching patterns.
+func LiteralGlob(rel string) string { return escapeGlob.Replace(rel) }
+
 type Glob struct{ segments []string }
 
 func CompileGlobs(patterns []string) []Glob {

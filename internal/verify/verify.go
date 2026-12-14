@@ -3,11 +3,9 @@ package verify
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -15,8 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 
+	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/archgraph"
 	"github.com/Farzin312/waypost/internal/changeplan"
 	"github.com/Farzin312/waypost/internal/compmap"
@@ -26,25 +24,9 @@ import (
 	"github.com/Farzin312/waypost/internal/policy"
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repoview"
-	"github.com/Farzin312/waypost/internal/shellcmd"
 	"github.com/Farzin312/waypost/internal/uiprovision"
 	"github.com/Farzin312/waypost/internal/version"
 	"github.com/Farzin312/waypost/internal/workstate"
-)
-
-// Strict 4-state verification statuses. SKIP and WARN are never reported as PASS.
-const (
-	StatusPass = "PASS"
-	StatusFail = "FAIL"
-	StatusWarn = "WARN"
-	StatusSkip = "SKIP"
-)
-
-const (
-	// maxCapturedOutputBytes bounds per-check captured stdout/stderr in memory (64 KiB)
-	// so noisy builds cannot exhaust RAM while still retaining both head and tail context.
-	maxCapturedOutputBytes = 64 * 1024
-	maxExcerptBytes        = 1200
 )
 
 // Options configures a verification run.
@@ -57,98 +39,6 @@ type Options struct {
 	Jobs           int
 	AllowBootstrap bool
 	Providers      bool
-}
-
-// Receipt is the versioned machine-readable verification artifact (receipt.v1.json).
-type Receipt struct {
-	Verifier        version.Info   `json:"verifier"`
-	PlanComplete    bool           `json:"plan_complete"`
-	NoWorkReason    string         `json:"no_work_reason,omitempty"`
-	ReceiptVersion  string         `json:"receipt_version"`
-	SchemaVersion   string         `json:"schema_version"`
-	ResolverVersion string         `json:"resolver_version"`
-	CLIVersion      string         `json:"cli_version"`
-	Platform        string         `json:"platform"`
-	GeneratedAt     string         `json:"generated_at"`
-	Authority       string         `json:"authority"` // "local" | "ci"
-	Git             ReceiptGit     `json:"git"`
-	Digests         ReceiptDigests `json:"digests"`
-	Policy          ReceiptPolicy  `json:"policy"`
-	Impact          ReceiptImpact  `json:"impact"`
-	Checks          []CheckResult  `json:"checks"`
-	Summary         ReceiptSummary `json:"summary"`
-}
-
-type ReceiptGit struct {
-	IsGitRepo      bool   `json:"is_git_repo"`
-	HeadSHA        string `json:"head_sha,omitempty"`
-	TreeHash       string `json:"tree_hash,omitempty"`
-	BaseRef        string `json:"base_ref,omitempty"`
-	TargetSHA      string `json:"target_sha,omitempty"`
-	BaseSHA        string `json:"base_sha,omitempty"`
-	Dirty          bool   `json:"dirty"`
-	MergeBaseError string `json:"merge_base_error,omitempty"`
-}
-
-type ReceiptDigests struct {
-	TargetPolicyDigest    string `json:"target_policy_digest,omitempty"`
-	HeadPolicyDigest      string `json:"head_policy_digest,omitempty"`
-	EffectivePolicyDigest string `json:"effective_policy_digest"`
-	ConfigSHA256          string `json:"config_sha256"`
-	LockDigest            string `json:"lock_digest,omitempty"`
-}
-
-type ReceiptPolicy struct {
-	ApplicableRules          []string                  `json:"applicable_rules,omitempty"`
-	Providers                []compmap.ProviderStatus  `json:"providers,omitempty"`
-	ReviewRecommended        bool                      `json:"review_recommended,omitempty"`
-	ReviewReasons            []changeplan.ReviewReason `json:"review_reasons,omitempty"`
-	TrustBoundaryTriggered   bool                      `json:"trust_boundary_triggered"`
-	PolicyFloorEnforced      bool                      `json:"policy_floor_enforced"`
-	FullRepoEscalated        bool                      `json:"full_repo_escalated"`
-	LocalOverrideApplied     bool                      `json:"local_override_applied"`
-	LocalOverrideIgnored     bool                      `json:"local_override_ignored"`
-	EscalationReasons        []string                  `json:"escalation_reasons,omitempty"`
-	TamperingFindings        []string                  `json:"tampering_findings,omitempty"`
-	LockRequired             bool                      `json:"lock_required"`
-	LockValid                bool                      `json:"lock_valid"`
-	LockMismatches           []string                  `json:"lock_mismatches,omitempty"`
-	AuthorizationEscalations []string                  `json:"authorization_escalations,omitempty"`
-	PreflightFailures        []string                  `json:"preflight_failures,omitempty"`
-}
-
-type ReceiptImpact struct {
-	ChangedPaths         []string `json:"changed_paths,omitempty"`
-	DirectComponents     []string `json:"direct_components,omitempty"`
-	TransitiveDependents []string `json:"transitive_dependents,omitempty"`
-	TriggeredPins        []string `json:"triggered_pins,omitempty"`
-	UnmappedPaths        []string `json:"unmapped_paths,omitempty"`
-}
-
-type CheckResult struct {
-	Lane             string       `json:"lane"`
-	DefinitionSource string       `json:"definition_source"`
-	SelectionReason  string       `json:"selection_reason,omitempty"`
-	ID               string       `json:"id"`
-	Command          string       `json:"command"`
-	Workdir          string       `json:"workdir,omitempty"`
-	Required         bool         `json:"required"`
-	FromBaseFloor    bool         `json:"from_base_floor,omitempty"`
-	Status           string       `json:"status"` // PASS | FAIL | WARN | SKIP
-	ExitCode         int          `json:"exit_code"`
-	DurationMS       int64        `json:"duration_ms"`
-	Reason           string       `json:"reason,omitempty"`
-	OutputExcerpt    string       `json:"output_excerpt,omitempty"`
-	Report           *CheckReport `json:"report,omitempty"`
-	ReportError      string       `json:"report_error,omitempty"`
-}
-
-type ReceiptSummary struct {
-	Outcome string `json:"outcome"` // PASS | FAIL | WARN
-	Passed  int    `json:"passed"`
-	Failed  int    `json:"failed"`
-	Warned  int    `json:"warned"`
-	Skipped int    `json:"skipped"`
 }
 
 // Run builds and validates the full verification plan before starting external work.
@@ -302,6 +192,8 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 	}
 	rec.Policy.LockRequired = lockRequired
 	if head != nil && head.Policy != nil {
+		count := len(head.Config().Checks)
+		rec.Summary.ProjectChecks = &count
 		canonical := head.Policy
 		if head.Policy.LocalOverrideApplied {
 			canonicalLoad := load
@@ -530,6 +422,10 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 		// Without a default branch, gitdiff compares the worktree with HEAD.
 		baseSHA = snap.HeadSHA
 	}
+	if missing := agentgov.PlanStarterChecks(head.View, head.Config(), head.Map); missing.Message != "" {
+		rec.addCheck(CheckResult{ID: "waypost-project-checks", Command: "waypost verify (built-in)", Lane: "full", DefinitionSource: "head",
+			SelectionReason: "project check discovery", Status: StatusWarn, Reason: missing.Message})
+	}
 	if check := checkUnwiredUI(head, prior, target, plan, store, baseSHA); check != nil {
 		rec.addCheck(*check)
 	}
@@ -636,27 +532,6 @@ func mergeReviews(a, b []changeplan.ReviewReason) []changeplan.ReviewReason {
 	return a
 }
 
-func validateWorkdir(repo, rel string) error {
-	if rel == "" || rel == "." {
-		return nil
-	}
-	root, err := os.OpenRoot(repo)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	for name := filepath.FromSlash(rel); name != "."; name = filepath.Dir(name) {
-		info, err := root.Lstat(name)
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("workdir %q must be a repository directory", rel)
-		}
-	}
-	return nil
-}
-
 func saveWorkState(view *repoview.View, selection workstate.Selection, fingerprint, diagnostic string, receipt *Receipt) error {
 	summary := workstate.Summary{Overall: receipt.Summary.Outcome}
 	for _, c := range receipt.Checks {
@@ -698,249 +573,4 @@ func safeChanges(plan changeplan.Plan, view *repoview.View, cm *compmap.Map) boo
 		}
 	}
 	return true
-}
-
-func (r *Receipt) addCheck(check CheckResult) {
-	r.Checks = append(r.Checks, check)
-	switch check.Status {
-	case StatusPass:
-		r.Summary.Passed++
-	case StatusFail:
-		r.Summary.Failed++
-	case StatusWarn:
-		r.Summary.Warned++
-	case StatusSkip:
-		r.Summary.Skipped++
-	}
-}
-
-func checkResult(sc changeplan.Check, lane string) CheckResult {
-	return CheckResult{ID: sc.Check.ID, Command: sc.Check.Command, Workdir: sc.Check.Workdir,
-		Required: sc.Check.IsRequired(), FromBaseFloor: sc.Source == "base" || sc.BaseRequired, Lane: lane,
-		DefinitionSource: sc.Source, SelectionReason: sc.Reason, Reason: sc.Reason}
-}
-
-func executeCheckContext(parent context.Context, repoDir string, sc changeplan.Check, lane string, input handoff) CheckResult {
-	chk := sc.Check
-	req := chk.IsRequired()
-	cr := checkResult(sc, lane)
-	if !sc.Selected {
-		cr.Status = StatusSkip
-		return cr
-	}
-
-	uiPath := ""
-	if chk.RequiresBin == uiprovision.Binary {
-		uiPath = input.uiPath
-	}
-	if chk.RequiresBin != "" && uiPath == "" {
-		if _, err := exec.LookPath(chk.RequiresBin); err != nil || chk.RequiresBin == uiprovision.Binary && input.uiError != nil {
-			cr.ExitCode = 127
-			cr.Reason = fmt.Sprintf("required executable %q not found in PATH", chk.RequiresBin)
-			if chk.RequiresBin == uiprovision.Binary && input.uiError != nil {
-				cr.Reason = input.uiError.Error()
-			}
-			if req {
-				cr.Status = StatusFail
-			} else {
-				cr.Status = StatusWarn
-			}
-			return cr
-		}
-	}
-
-	timeout := time.Duration(chk.TimeoutSeconds) * time.Second
-	if timeout <= 0 {
-		timeout = 5 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-
-	cmd := shellcmd.CommandContext(ctx, chk.Command)
-	workDir := repoDir
-	if chk.Workdir != "" {
-		workDir = filepath.Join(repoDir, chk.Workdir)
-	}
-	cmd.Dir = workDir
-	cmd.Env = slices.DeleteFunc(input.env(), func(entry string) bool {
-		key, _, _ := strings.Cut(entry, "=")
-		return strings.EqualFold(key, "WAYPOST_REPORT_PATH")
-	})
-	if uiPath != "" {
-		cmd.Env = uiprovision.PrependPath(cmd.Env, uiPath)
-	}
-	var reportRoot *os.Root
-	var reportName string
-	if chk.Report != "" {
-		reportDir, err := os.MkdirTemp("", "waypost-report-")
-		if err == nil {
-			defer os.RemoveAll(reportDir)
-			reportRoot, err = os.OpenRoot(reportDir)
-		}
-		if err != nil {
-			cr.ReportError = "cannot create a private report directory"
-			cr.Status = requiredStatus(req)
-			cr.Reason = cr.ReportError
-			return cr
-		}
-		defer reportRoot.Close()
-		reportName = filepath.Base(chk.Report)
-		cmd.Env = append(cmd.Env, "WAYPOST_REPORT_PATH="+filepath.Join(reportDir, reportName))
-	}
-
-	buf := newCappedBuffer(maxCapturedOutputBytes)
-	cmd.Stdout = buf
-	cmd.Stderr = buf
-
-	start := time.Now()
-	err := shellcmd.Run(cmd)
-	cr.DurationMS = time.Since(start).Milliseconds()
-	cr.OutputExcerpt = RedactAndTrim(buf.String(), maxExcerptBytes)
-	if reportRoot != nil {
-		cr.Report, cr.ReportError = readCheckReport(reportRoot, reportName)
-	}
-
-	if ctx.Err() == nil && (err == nil || errors.Is(err, exec.ErrWaitDelay)) {
-		if errors.Is(err, exec.ErrWaitDelay) {
-			cr.Reason += "; closed leaked child stdio"
-		}
-		cr.Status = StatusPass
-		cr.ExitCode = 0
-		switch {
-		case cr.ReportError != "":
-			cr.Status = requiredStatus(req)
-			cr.Reason = cr.ReportError
-		case cr.Report != nil && cr.Report.Counts.Error > 0:
-			cr.Status = requiredStatus(req)
-			cr.Reason = fmt.Sprintf("report contains %d error finding(s)", cr.Report.Counts.Error)
-		case cr.Report != nil && cr.Report.Counts.Warning > 0:
-			cr.Status = StatusWarn
-			cr.Reason = fmt.Sprintf("report contains %d warning finding(s)", cr.Report.Counts.Warning)
-		}
-		return cr
-	}
-
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		cr.ExitCode = 124
-		cr.Reason = fmt.Sprintf("timed out after %s", timeout)
-	} else if ctx.Err() != nil {
-		cr.ExitCode = 130
-		cr.Reason = ctx.Err().Error()
-	} else if exitErr, ok := err.(*exec.ExitError); ok {
-		cr.ExitCode = exitErr.ExitCode()
-	} else {
-		cr.ExitCode = 1
-		cr.Reason = err.Error()
-	}
-
-	cr.Status = requiredStatus(req)
-	return cr
-}
-
-// WriteJSON writes receipt.v1.json cleanly to path.
-func WriteJSON(path string, r *Receipt) error {
-	b, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-	return WriteArtifact(path, b)
-}
-
-// WriteArtifact publishes an output with an atomic rename, including when the
-// previous destination was a symlink.
-func WriteArtifact(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".waypost-output-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, writeErr := f.Write(data)
-	if err := errors.Join(writeErr, f.Close()); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
-}
-
-// RenderMarkdown formats a concise PR-friendly verification summary.
-func RenderMarkdown(r *Receipt) string {
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("## Waypost Verification Receipt — `%s`\n\n", r.Summary.Outcome))
-	b.WriteString(fmt.Sprintf("- **Authority:** `%s` | **CLI:** `waypost %s` (schema `%s`, resolver `%s`)\n",
-		r.Authority, r.CLIVersion, r.SchemaVersion, r.ResolverVersion))
-	if r.Git.IsGitRepo {
-		b.WriteString(fmt.Sprintf("- **Git:** head `%s` | base `%s` | target `%s` | dirty `%v`\n",
-			short(r.Git.HeadSHA), short(r.Git.BaseSHA), short(r.Git.TargetSHA), r.Git.Dirty))
-	}
-	b.WriteString(fmt.Sprintf("- **Digests:** policy `%s` | lock `%s` (valid: `%v`)\n",
-		short(r.Digests.EffectivePolicyDigest), short(r.Digests.LockDigest), r.Policy.LockValid))
-	if r.Policy.TrustBoundaryTriggered || r.Policy.FullRepoEscalated {
-		b.WriteString(fmt.Sprintf("- **Escalation:** trust_boundary=`%v`, policy_floor=`%v`, full_repo=`%v`\n",
-			r.Policy.TrustBoundaryTriggered, r.Policy.PolicyFloorEnforced, r.Policy.FullRepoEscalated))
-	}
-	b.WriteString(fmt.Sprintf("- **Totals:** %d PASS · %d FAIL · %d WARN · %d SKIP\n\n",
-		r.Summary.Passed, r.Summary.Failed, r.Summary.Warned, r.Summary.Skipped))
-
-	if len(r.Policy.PreflightFailures) > 0 {
-		b.WriteString("### Preflight Failures (Execution Aborted)\n")
-		for _, f := range r.Policy.PreflightFailures {
-			b.WriteString("- " + markdownField(f) + "\n")
-		}
-		b.WriteString("\n")
-	}
-	if len(r.Policy.TamperingFindings) > 0 {
-		b.WriteString("### Policy Floor Findings\n")
-		for _, f := range r.Policy.TamperingFindings {
-			b.WriteString("- " + markdownField(f) + "\n")
-		}
-		b.WriteString("\n")
-	}
-	if len(r.Policy.LockMismatches) > 0 {
-		b.WriteString("### Lockfile Mismatches\n")
-		for _, m := range r.Policy.LockMismatches {
-			b.WriteString("- " + markdownField(m) + "\n")
-		}
-		b.WriteString("\n")
-	}
-
-	if len(r.Checks) > 0 {
-		b.WriteString("| Check | Status | Required | Exit | Duration | Reason |\n")
-		b.WriteString("| --- | --- | --- | ---: | ---: | --- |\n")
-		for _, c := range r.Checks {
-			b.WriteString(fmt.Sprintf("| %s | **%s** | %v | %d | %dms | %s |\n",
-				markdownField(c.ID), markdownField(c.Status), c.Required, c.ExitCode, c.DurationMS, markdownField(c.Reason)))
-		}
-	} else {
-		b.WriteString("_No checks declared._\n")
-	}
-	return b.String()
-}
-
-func short(s string) string {
-	if len(s) > 12 {
-		return s[:12]
-	}
-	if s == "" {
-		return "-"
-	}
-	return s
-}
-
-// markdownField encodes Markdown punctuation without emitting controls or HTML.
-func markdownField(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029':
-			fmt.Fprintf(&b, "\\u%04x", r)
-		case strings.ContainsRune(`\`+"`|<>[](){}!_#*&~:", r):
-			fmt.Fprintf(&b, "&#%d;", r)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }

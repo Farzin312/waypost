@@ -115,7 +115,7 @@ func Analyze(view *repoview.View, policy *config.GuardPolicyConfig, changes []gi
 		size := config.BoolVal(scale.Enabled, true) && productionSource(rel) &&
 			!strings.Contains(name, ".generated.") && !strings.Contains(name, ".gen.") && !isTest && !inDir(rel, "migrations", "fixtures", "data", "docs", "documentation", "examples") && !isMigration(rel)
 		sql := config.BoolVal(database.Enabled, true) && config.BoolVal(database.BlockDestructiveDDL, true) && strings.EqualFold(path.Ext(rel), ".sql") && isMigration(rel)
-		if !sec && !size && !sql && !template {
+		if !sec && !size && !sql && !template || binaryMedia(view, file) {
 			continue
 		}
 		raw, err := view.Read(rel, maxFileBytes)

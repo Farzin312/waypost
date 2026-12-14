@@ -11,6 +11,12 @@ import (
 func printUsage(w io.Writer) {
 	fmt.Fprintln(w, `waypost — agent-first repository orientation, inheritable policy, and deterministic verification
 
+In a project that uses Waypost, run waypost prepare --apply before a new build
+or major phase and again when the first manifest or test scripts arrive.
+Use --ui on for a planned interface, --story for narrative, --episode slug for
+video and --ci for new GitHub CI. Use context --changed for routine edits.
+Run doctor to inspect the setup and verify to run the checks.
+
 Usage:
   waypost prepare [--apply] [--ui auto|on|off] [--story] [--video] [--episode slug] [--ci] [--offline] [--format text|json] [--dir .]
   waypost init    [--preset auto|base|app-ts|app-ui|polyglot-native] [--agents-policy auto|off|warn|ratchet|enforce] [--guard-policy auto|off|warn|ratchet|enforce] [--ui auto|off|on] [--story] [--offline] [--from-bounds] [--claude-md] [--ci [--no-dependabot]] [--dir .] [--force]

@@ -27,21 +27,22 @@ import (
 // A plan is advice for the current phase, not proof of product readiness.
 // Only --apply can invoke a companion or change files.
 type preparation struct {
-	Reuse      []spec.ReuseHint   `json:"reuse,omitempty"`
-	Governance *governanceContext `json:"governance"`
-	Tools      []string           `json:"tools"`
-	CI         string             `json:"ci"`
-	Drift      []string           `json:"drift,omitempty"`
-	Phase      string             `json:"phase"`
-	Preset     string             `json:"preset"`
-	UI         bool               `json:"ui"`
-	Story      bool               `json:"story"`
-	Video      bool               `json:"video"`
-	Episode    string             `json:"episode,omitempty"`
-	Wired      bool               `json:"wired"`
-	Applied    bool               `json:"applied"`
-	Steps      []string           `json:"steps"`
-	Warnings   []string           `json:"warnings,omitempty"`
+	hasEpisodes bool
+	Reuse       []spec.ReuseHint   `json:"reuse,omitempty"`
+	Governance  *governanceContext `json:"governance"`
+	Tools       []string           `json:"tools"`
+	CI          string             `json:"ci"`
+	Drift       []string           `json:"drift,omitempty"`
+	Phase       string             `json:"phase"`
+	Preset      string             `json:"preset"`
+	UI          bool               `json:"ui"`
+	Story       bool               `json:"story"`
+	Video       bool               `json:"video"`
+	Episode     string             `json:"episode,omitempty"`
+	Wired       bool               `json:"wired"`
+	Applied     bool               `json:"applied"`
+	Steps       []string           `json:"steps"`
+	Warnings    []string           `json:"warnings,omitempty"`
 }
 
 func runPrepare(args []string, w io.Writer) error {
@@ -64,13 +65,19 @@ func runPrepare(args []string, w io.Writer) error {
 	if err := checkPreparationRoot(*dir); err != nil {
 		return err
 	}
+	if *ci {
+		if err := checkCIRoot(*dir); err != nil {
+			return err
+		}
+	}
 	p, err := preflightSnapshot(*dir, !*apply || *offline)
 	if err != nil {
 		return err
 	}
 	plan := preparation{Phase: "new", Preset: choosePreset(p.View, p.Map), Story: *story || p.View.Files[storyPath].Regular()}
 	packages, stack := agentgov.PreparationStack(p.View)
-	if err := plan.selectVideo(p.View, *video || stack["Remotion"], *episode); err != nil {
+	plan.Video = stack["Remotion"]
+	if err := plan.selectVideo(p.View, *video, *episode); err != nil {
 		return err
 	}
 	plan.UI = *ui != "off" && (len(packages) > 0 || *ui == "on")
@@ -115,10 +122,24 @@ func runPrepare(args []string, w io.Writer) error {
 	if *format == "json" {
 		return writeJSON(w, plan)
 	}
-	fmt.Fprintf(w, "Waypost preparation · %s · %s · UI %t · wired %t · story %t · video %t\n", plan.Phase, plan.Preset, plan.UI, plan.Wired, plan.Story, plan.Video)
-	fmt.Fprintf(w, "GitHub CI %s · tools %s\n", plan.CI, listOrNone(plan.Tools))
+	creative := !plan.UI && (plan.Video || plan.Story)
+	if creative {
+		medium := "story"
+		if plan.Video {
+			medium = "video"
+		}
+		fmt.Fprintf(w, "Waypost preparation · %s · %s · %s\n", plan.Phase, plan.Preset, medium)
+	} else {
+		fmt.Fprintf(w, "Waypost preparation · %s · %s · UI %t · wired %t · story %t · video %t\n", plan.Phase, plan.Preset, plan.UI, plan.Wired, plan.Story, plan.Video)
+	}
+	if !creative || plan.CI != "missing" || len(plan.Tools) > 0 {
+		fmt.Fprintf(w, "GitHub CI %s · tools %s\n", plan.CI, listOrNone(plan.Tools))
+	}
 	renderReuse(w, plan.Reuse, false)
-	renderGovernanceContext(w, plan.Governance)
+	g := plan.Governance
+	if !creative || g.Skills+g.Agents+len(g.Warnings) > 0 {
+		renderGovernanceContext(w, g)
+	}
 	if len(plan.Drift) > 0 {
 		fmt.Fprintln(w, "Review", strings.Join(plan.Drift, ", "))
 	}
@@ -129,7 +150,7 @@ func runPrepare(args []string, w io.Writer) error {
 		fmt.Fprintln(w, "WARN", warning)
 	}
 	if !*apply {
-		fmt.Fprintln(w, "Plan only. Add --apply to set up missing files. Use --ci to request starter CI.")
+		fmt.Fprintln(w, "Plan only. Add --apply to set up missing files.")
 	}
 	return nil
 }
@@ -154,7 +175,7 @@ func (r *preparation) steps(packages []agentgov.Package, stack map[string]bool) 
 			add("Use design/story.md to connect each action to a payoff. Test timing, reduced motion and silent playback.")
 		}
 		add("Prototype before wiring services. Review one full journey, then run waypost ui sync and waypost ui probe --url <running-app> --sheet <file.png>.")
-	} else if r.Story && !r.Video {
+	} else if r.Story && (!r.Video || r.Episode == "" && !r.hasEpisodes) {
 		add("Use design/story.md to try the turning point and payoff with a fresh reader, listener or player.")
 	}
 	if stack["Postgres or Supabase"] {
@@ -170,7 +191,7 @@ func (r *preparation) steps(packages []agentgov.Package, stack map[string]bool) 
 		if r.Episode != "" {
 			add("Use " + r.Episode + " for the viewer promise, timed script, picture and sound. Try the hardest seconds with scratch audio before production.")
 		} else {
-			add("Resume the intended episode in episodes/. Use --episode slug for a new script.")
+			add("For a requested video, resume its page in episodes/ or use --episode slug. Renderer setup alone needs no page.")
 		}
 		add("Keep original media backed up outside Git. Edit in the existing timeline. Review a real cut for pacing, clarity, rights, captions and sound. Use waypost video check <file> for export metadata only.")
 	}
@@ -189,6 +210,10 @@ func (r *preparation) apply(p *project.Snapshot, offline, ci bool, ui string) er
 	}
 	if p.Config() == nil {
 		if r.UI {
+			// Reject out-of-budget inputs before creating a design scaffold.
+			if _, err := agentgov.StarterChecks(p.View, p.Map); err != nil {
+				return err
+			}
 			if err := initDesign(repo, offline, r.Story); err != nil {
 				return err
 			}
@@ -233,30 +258,34 @@ func (r *preparation) apply(p *project.Snapshot, offline, ci bool, ui string) er
 		} else {
 			r.Warnings = append(r.Warnings, "Preserved custom UI checks. Run waypost ui init --with-design-docs in the appropriate workspace for a new brief.")
 		}
-		if !r.Wired {
-			report, err := syncer.Run(repo, syncer.Options{Apply: true, UIOnly: true, Offline: offline})
+	}
+	if r.Phase == "existing" {
+		previousChecks := p.Config().Checks
+		wireUI := r.UI && !r.Wired
+		missing := agentgov.PlanStarterChecks(p.View, p.Config(), p.Map)
+		if wireUI || len(missing.Checks) > 0 {
+			report, err := syncer.Run(repo, syncer.Options{Apply: true, UIOnly: wireUI, PrepareChecks: len(missing.Checks) > 0, Offline: offline})
 			if err != nil {
 				return err
 			}
 			if report.Pending() {
-				return errors.New("UI setup incomplete. Review waypost sync")
+				return errors.New("setup incomplete. Review waypost sync")
 			}
 			p, err = preflightSnapshot(repo, offline)
 			if err != nil {
 				return err
 			}
 			r.Wired = slices.ContainsFunc(p.Config().Checks, agentgov.IsUICheck)
-			if !r.Wired {
+			if wireUI && !r.Wired {
 				return errors.New("missing UI check after setup. Review waypost sync")
 			}
+			if slices.ContainsFunc(report.Items, func(item syncer.Item) bool { return item.Kind == "starter_checks" && item.Applied }) {
+				r.Steps = append(r.Steps, "Added project checks. Review the new commands in .waypost.yaml and the code they run before verification.")
+			}
 		}
-	}
-	if r.Phase == "existing" {
-		if err := r.workflow(p, ci); err != nil {
+		if err := r.workflow(p, ci, previousChecks); err != nil {
 			return err
 		}
-	}
-	if r.Phase == "existing" {
 		files = append(files, pointers...)
 	}
 	if len(files) > 0 {
@@ -271,7 +300,7 @@ func (r *preparation) apply(p *project.Snapshot, offline, ci bool, ui string) er
 }
 
 // Refresh only an unmodified starter. Custom CI remains user-owned.
-func (r *preparation) workflow(p *project.Snapshot, create bool) error {
+func (r *preparation) workflow(p *project.Snapshot, create bool, previousChecks []config.Check) error {
 	repo := p.View.Repo
 	old, err := repowrite.Read(repo, starterWorkflowPath)
 	if err != nil {
@@ -282,20 +311,12 @@ func (r *preparation) workflow(p *project.Snapshot, create bool) error {
 	}
 	checks := p.Config().Checks
 	next := starterWorkflow(p.View, checks)
-	if bytes.Equal(old, next) {
+	if sameStarter(old, next) {
 		return nil
 	}
 	if old != nil {
 		without := slices.DeleteFunc(slices.Clone(checks), agentgov.IsUICheck)
-		// The v0.6.0 starter has the same shape. Compare the entire
-		// file with its release pin normalized. Leave a pin alone when
-		// setup needs no other change.
-		const source = "github.com/Farzin312/waypost/cmd/waypost@v"
-		candidate := bytes.Replace(old, []byte(source+"0.6.0\n"), []byte(source+version.CLIVersion+"\n"), 1)
-		if bytes.Equal(candidate, next) {
-			return nil
-		}
-		if !matchesStarter(candidate, p.View, checks, without) {
+		if !matchesStarter(old, p.View, previousChecks, without) {
 			r.Warnings = append(r.Warnings, "Preserved custom or older CI. Check the Waypost pin and UI setup before verification.")
 			return nil
 		}
@@ -308,10 +329,29 @@ func (r *preparation) workflow(p *project.Snapshot, create bool) error {
 	return tx.Commit(repowrite.Mutation{Path: starterWorkflowPath, Old: old, New: next})
 }
 
+// Compare complete workflows, including the exact CLI/UI pair shipped by
+// each compatible release. Keep a working pin until the setup itself changes.
+func sameStarter(old, current []byte) bool {
+	if bytes.Equal(old, current) {
+		return true
+	}
+	const source = "github.com/Farzin312/waypost/cmd/waypost@v"
+	for _, previous := range []string{"0.6.0", "0.6.1"} {
+		pin := []byte(source + previous + "\n")
+		if !bytes.Contains(old, pin) {
+			continue
+		}
+		prior := bytes.Replace(current, []byte(source+version.CLIVersion+"\n"), pin, 1)
+		prior = bytes.Replace(prior, []byte(`--version)" = "`+uiprovision.PinnedVersion+`"`), []byte(`--version)" = "0.3.0"`), 1)
+		return bytes.Equal(old, prior)
+	}
+	return false
+}
+
 // Compare whole rendered files. A new manifest can change every installation
 // step, even when the user has never edited their original workflow.
 func matchesStarter(old []byte, view *repoview.View, checks, without []config.Check) bool {
-	if bytes.Equal(old, starterWorkflow(view, without)) {
+	if sameStarter(old, starterWorkflow(view, without)) || sameStarter(old, starterWorkflow(view, checks)) {
 		return true
 	}
 	if view.GitDir != "" {
@@ -329,13 +369,13 @@ func matchesStarter(old []byte, view *repoview.View, checks, without []config.Ch
 				continue
 			}
 			head.GitDir = view.GitDir
-			if bytes.Equal(old, starterWorkflow(head, checks)) || bytes.Equal(old, starterWorkflow(head, without)) {
+			if sameStarter(old, starterWorkflow(head, checks)) || sameStarter(old, starterWorkflow(head, without)) {
 				return true
 			}
 		}
 	}
 	empty := &repoview.View{Repo: view.Repo, GitDir: view.GitDir}
-	return bytes.Equal(old, starterWorkflow(empty, without)) || bytes.Equal(old, starterWorkflow(empty, checks))
+	return sameStarter(old, starterWorkflow(empty, without)) || sameStarter(old, starterWorkflow(empty, checks))
 }
 
 // Project instructions belong to the chosen workspace. Do not turn a home

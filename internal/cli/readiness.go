@@ -21,7 +21,11 @@ import (
 func (r *preparation) inspect(p *project.Snapshot, offline bool) error {
 	cfg := p.Config()
 	if cfg == nil {
-		cfg = &config.Config{Checks: inferStarterChecks(p.View, p.Map)}
+		checks, err := agentgov.StarterChecks(p.View, p.Map)
+		if err != nil {
+			return err
+		}
+		cfg = &config.Config{Checks: checks}
 	}
 	if slices.ContainsFunc(p.View.Paths(), func(rel string) bool {
 		return strings.HasPrefix(rel, "api/") || strings.HasPrefix(rel, "server/") || strings.Contains(rel, "/api/") || path.Base(rel) == "go.mod" || path.Base(rel) == "pyproject.toml"
@@ -59,18 +63,24 @@ func (r *preparation) inspect(p *project.Snapshot, offline bool) error {
 			r.Warnings = append(r.Warnings, fmt.Sprintf("Required tool %q missing from PATH. Check waypost doctor.", clip(bin, 100)))
 		}
 	}
+	if r.Episode != "" && !r.Applied && !p.View.Files[r.Episode].Regular() {
+		r.Steps = append(r.Steps, "Applying this plan creates a blank script page at "+r.Episode+". Fill in the beats and the first shot test.")
+	}
 	if r.Episode != "" && p.View.Files[r.Episode].Regular() {
 		if raw, err := p.View.Read(r.Episode, 64<<10); err == nil && (strings.TrimSpace(string(raw)) == "" || strings.TrimSpace(string(raw)) == strings.TrimSpace(episodeBrief)) {
 			r.Warnings = append(r.Warnings, r.Episode+" has no script yet. Repository checks cannot establish editorial readiness.")
 		}
 	}
 	if p.Config() != nil {
+		r.Warnings = append(r.Warnings, projectInstructionWarnings(p.View)...)
 		items, err := syncer.Check(p.View, p.Policy, p.Map, nil)
 		if err != nil {
 			return err
 		}
 		for _, item := range items {
 			switch item.Kind {
+			case "project_checks_missing":
+				r.Warnings = append(r.Warnings, item.Detail)
 			case "unwired_script", "unmapped_dir", "stale_component", "pin_drift", "preset_outdated", "ui_check_missing", "ui_unwired", "expired_crutch":
 				if len(r.Drift) < 8 {
 					r.Drift = append(r.Drift, clip(item.Kind+" "+item.Subject, 150))
@@ -126,8 +136,11 @@ func preparationTrigger(p *project.Snapshot, paths, components []string) string 
 	if !slices.Contains(cfg.DisableChecks, agentgov.UIStaticCheckID) && !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck) && len(agentgov.UIPackages(p.View)) > 0 {
 		return "UI detected without a check. Run waypost prepare --apply."
 	}
-	if (len(components) >= 3 || len(paths) >= 20) && !p.View.Files["AGENTS.md"].Regular() {
-		return "Broad change. Run waypost prepare --apply to reassess tools, agents, skills and CI for a new phase. Skip mechanical edits."
+	if missing := agentgov.PlanStarterChecks(p.View, cfg, p.Map); missing.Message != "" {
+		return missing.Message
+	}
+	if len(components) >= 3 || len(paths) >= 20 {
+		return "For a new phase, run waypost prepare --apply once to reassess tools, agents, skills and CI. Skip mechanical edits."
 	}
 	return ""
 }

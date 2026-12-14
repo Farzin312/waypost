@@ -53,3 +53,15 @@ func TestStructuredReportChangesTheExecutionObligation(t *testing.T) {
 		t.Fatal("changing the report path must retain both CI obligations")
 	}
 }
+
+func TestAgentEntryPointsEscalateWithGovernance(t *testing.T) {
+	paths := []string{"AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "apps/web/GEMINI.md", ".gemini/settings.json"}
+	cfg := &config.Config{}
+	if got := GovernanceTrustPaths(cfg, paths); len(got) != 0 {
+		t.Fatalf("governance disabled: %v", got)
+	}
+	cfg.AgentsPolicy = &config.AgentsPolicyConfig{Mode: "enforce"}
+	if got := GovernanceTrustPaths(cfg, append(slices.Clone(paths), "notes/gemini.txt")); !slices.Equal(got, paths) {
+		t.Fatalf("entry points: %v", got)
+	}
+}

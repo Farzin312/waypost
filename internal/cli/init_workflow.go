@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/gitdiff"
@@ -43,7 +44,7 @@ func choosePreset(view *repoview.View, cm *compmap.Map) string {
 			hasTS = true
 		}
 	}
-	if hasCPP || hasPython && hasDirectory(view, "tools") {
+	if hasCPP || hasPython && agentgov.HasDirectory(view, "tools") {
 		return "polyglot-native"
 	}
 	for rel, file := range view.Files {
@@ -53,8 +54,8 @@ func choosePreset(view *repoview.View, cm *compmap.Map) string {
 		}
 	}
 	if hasTS {
-		scripts := starterScripts(view, "package.json")
-		if typecheckScript(scripts) != "" && scripts["test"] != "" {
+		scripts := agentgov.StarterScripts(view, "package.json")
+		if agentgov.TypecheckScript(scripts) != "" && scripts["test"] != "" {
 			return "app-ts"
 		}
 	}
@@ -62,7 +63,6 @@ func choosePreset(view *repoview.View, cm *compmap.Map) string {
 }
 
 func deployTrustPaths(view *repoview.View) []string {
-	literalGlob := strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]")
 	var paths []string
 	for _, rel := range view.Paths() {
 		if !view.Files[rel].Regular() {
@@ -72,7 +72,7 @@ func deployTrustPaths(view *repoview.View) []string {
 		if name == "Dockerfile" || name == "vercel.json" || name == "fly.toml" || name == "wrangler.toml" ||
 			strings.HasPrefix(name, ".env") && strings.HasSuffix(name, ".example") ||
 			strings.HasPrefix(name, "docker-compose") && strings.HasSuffix(name, ".yml") {
-			paths = append(paths, literalGlob.Replace(rel))
+			paths = append(paths, compmap.LiteralGlob(rel))
 		}
 	}
 	return paths
@@ -266,6 +266,7 @@ jobs:
 	}
 
 	packages := make(map[string]string)
+	rootPM := compmap.ViewPackageManager(view, ".", "npm")
 	for _, rel := range paths {
 		if view.Files[rel].Regular() && path.Base(rel) == "package.json" && compmap.StaticComponentInput(rel) {
 			dir := path.Dir(rel)
@@ -273,7 +274,10 @@ jobs:
 			if dir != "." && hasNodeWorkspaceLock(view) && !hasNodeLock(view, dir) {
 				continue
 			}
-			packages[dir] = compmap.ViewPackageManager(view, dir, compmap.ViewPackageManager(view, ".", "npm"))
+			packages[dir] = rootPM
+			if dir != "." {
+				packages[dir] = compmap.ViewPackageManager(view, dir, rootPM)
+			}
 		}
 	}
 	needsUI := slices.ContainsFunc(checks, func(c config.Check) bool { return c.RequiresBin == uiprovision.Binary })
@@ -328,8 +332,9 @@ jobs:
 		if !view.Files[rel].Regular() {
 			return false
 		}
-		return path.Base(rel) == "pytest.ini" || path.Base(rel) == "pyproject.toml" ||
-			strings.HasSuffix(rel, ".py") && !strings.Contains("/"+rel, "/node_modules/") && !strings.Contains("/"+rel, "/.venv/")
+		name := path.Base(rel)
+		return (name == "pytest.ini" || name == "pyproject.toml" || name == "setup.cfg" || strings.HasSuffix(name, ".py")) &&
+			compmap.StaticComponentInput(path.Join(path.Dir(rel), "pyproject.toml"))
 	}) {
 		pythonVersion := `python-version: "3.12"`
 		if view.Files[".python-version"].Regular() {

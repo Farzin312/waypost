@@ -33,9 +33,18 @@ as the audience, recurring subjects, sound palette or rights constraints.
 4. **Keep the project recoverable.** Track scripts, source links, licenses, decisions and small reproducible inputs in Git. Back up original media and editor projects with stable references. Keep proxies, caches and exports out of Git unless the project already manages them there. Split off a handoff sheet only when a collaborator needs one.
 5. **Review the delivery.** Watch the actual export on the intended display and phone speakers. Review captions, descriptions of essential visuals, flashes, credits, consent, music rights and current platform disclosure rules. Check that the opening delivers what the packaging promises. Publishing remains a separate decision.
 
-Use the project's existing editor or renderer. A composition project can use
-Remotion and React without needing a browser UI contract. A site that presents
-the film can add `--ui on`. A loose video file in an app won't create an episode.
+Use the project's existing editor or renderer. Detected Remotion tooling earns
+render advice. Only a video request creates a page. A React composition can
+live beside a web app. The nearest package determines which UI files belong
+to the composition. A player or web interface still needs UI checks. A movie
+asset alone triggers neither setup nor a script.
+
+Keep originals backed up outside Git. The guard skips common camera, audio
+and video files with a binary header. Text with those extensions still gets
+scanned within the size limit. Committed media larger than 8 MiB is excluded
+by extension alone. `.ts` and `.mts` remain source extensions. Keep camera
+clips with those names outside the source tree or exclude their specific
+directory with `guard_policy.ignore_paths`.
 
 ```sh
 waypost video check cut.mp4 --size 1920x1080 --fps 24 --require-audio

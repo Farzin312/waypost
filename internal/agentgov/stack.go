@@ -3,6 +3,7 @@ package agentgov
 import (
 	"encoding/json"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -13,6 +14,20 @@ import (
 
 const maxPackageBytes = 512 << 10
 
+// Find Remotion in command position after removing quoted text and comments.
+// Scripts are evidence only and are never run. Unknown wrappers don't count.
+var (
+	scriptText     = regexp.MustCompile(`"[^"]*"|'[^']*'|\B#[^\n]*`)
+	remotionScript = regexp.MustCompile(`(?:^|[;&|\n])\s*(?:(?:\w+=\S*|npx|bunx|pnpx|cross-env|npm exec|bun x|(?:pnpm|yarn)(?: exec| dlx| run)?|-\S*)\s+)*` +
+		`(?:\S*/\.bin/)?remotion\s+(?:render|still|studio|bundle)(?:[\s;&|]|$)`)
+)
+
+// A page, player or app shell needs UI checks even when it also renders video.
+var appDependencies = []string{
+	"next", "expo", "vite", "react-native", "react-scripts", "astro", "gatsby", "react-router", "react-router-dom",
+	"@remix-run/react", "electron", "parcel", "webpack-dev-server", "@remotion/player",
+}
+
 type Package struct {
 	Game    bool
 	Dir     string
@@ -20,13 +35,20 @@ type Package struct {
 }
 
 type stack struct {
-	ui       []Package
-	found    map[string]bool
-	complete bool
+	ui           []Package
+	compositions map[string]bool // package directories that only supply video
+	found        map[string]bool
+	complete     bool
 }
 
 func UIPackages(view *repoview.View) []Package {
-	return scanStack(view, view.Paths(), maxInventoryBytes).ui
+	return UIPackagesIn(view, view.Paths())
+}
+
+// UIPackagesIn limits discovery to the given sorted paths. Files beside a
+// manifest still help to classify it.
+func UIPackagesIn(view *repoview.View, paths []string) []Package {
+	return scanStack(view, paths, maxInventoryBytes).ui
 }
 
 // PreparationStack reuses bounded, static manifest discovery for the agent's
@@ -36,13 +58,32 @@ func PreparationStack(view *repoview.View) ([]Package, map[string]bool) {
 	return s.ui, s.found
 }
 
-func CompositionOnly(view *repoview.View) bool {
-	packages, found := PreparationStack(view)
-	return found["Remotion"] && len(packages) == 0
+// CompositionScope reports whether the package nearest to a path only supplies
+// video. A nearer manifest that is unreadable or out of bounds exempts nothing.
+// The view is scanned once, on first use.
+func CompositionScope(view *repoview.View) func(rel string) bool {
+	var s *stack
+	return func(rel string) bool {
+		if s == nil {
+			s = scanStack(view, view.Paths(), maxInventoryBytes)
+		}
+		// Without a renderer, a composition library may be embedded in an app.
+		if !s.found["Remotion"] {
+			return false
+		}
+		for dir := path.Dir(rel); ; dir = path.Dir(dir) {
+			if _, ok := view.Files[path.Join(dir, "package.json")]; ok {
+				return s.compositions[dir]
+			}
+			if dir == "." || dir == "/" {
+				return false
+			}
+		}
+	}
 }
 
 func scanStack(view *repoview.View, paths []string, remaining int) *stack {
-	s := &stack{complete: true, found: make(map[string]bool)}
+	s := &stack{complete: true, found: make(map[string]bool), compositions: make(map[string]bool)}
 	packages := make(map[string]Package)
 	for _, rel := range paths {
 		if !view.Files[rel].Regular() {
@@ -101,29 +142,45 @@ func scanStack(view *repoview.View, paths []string, remaining int) *stack {
 		if has("express") || has("fastify") || has("@nestjs/core") || has("hono") {
 			s.found["Server"] = true
 		}
-		if has("remotion") && (has("@remotion/cli") || view.Files[path.Join(dir, "remotion.config.ts")].Regular() || view.Files[path.Join(dir, "remotion.config.js")].Regular()) {
-			s.found["Remotion"] = true
-			if !has("next") && !has("expo") && !has("vite") && !has("react-native") && strings.TrimSpace(p.Scripts["waypost:ui"]) == "" {
-				continue
-			}
-		}
 		three := has("three") || has("@react-three/fiber")
 		if three {
 			s.found["Three.js"] = true
 		}
+		app := slices.ContainsFunc(appDependencies, has) || strings.TrimSpace(p.Scripts["waypost:ui"]) != ""
 		game := three || has("phaser") || has("pixi.js") || has("babylonjs") || has("@babylonjs/core")
+		if has("@remotion/renderer") || has("remotion") && (has("@remotion/cli") || rendersVideo(p.Scripts) ||
+			view.Files[path.Join(dir, "remotion.config.ts")].Regular() || view.Files[path.Join(dir, "remotion.config.js")].Regular()) {
+			s.found["Remotion"] = true
+			if (!game || has("@remotion/three")) && !app {
+				s.compositions[dir] = true
+				continue
+			}
+		}
 		if game ||
 			has("next") || has("expo") || has("react-native") || has("react") && has("react-dom") ||
 			has("vite") && slices.ContainsFunc([]string{"react", "svelte", "vue", "solid-js"}, has) ||
 			strings.TrimSpace(p.Scripts["waypost:ui"]) != "" {
 			packages[dir] = Package{Dir: dir, Scripts: p.Scripts, Game: game}
+		} else if has("remotion") && !app {
+			s.compositions[dir] = true
 		}
 	}
 	for _, dir := range sortedKeys(packages) {
+		// A page or UI contract outweighs the manifest.
+		delete(s.compositions, dir)
 		s.ui = append(s.ui, packages[dir])
 	}
 	s.found["UI"] = len(s.ui) > 0
 	return s
+}
+
+func rendersVideo(scripts map[string]string) bool {
+	for _, script := range scripts {
+		if remotionScript.MatchString(scriptText.ReplaceAllString(script, "_")) {
+			return true
+		}
+	}
+	return false
 }
 
 func (i *Inventory) stackFindings(r *Report, cfg *config.Config, registered map[string]metadata) {

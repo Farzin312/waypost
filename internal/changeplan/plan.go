@@ -164,7 +164,7 @@ func governanceTrustGlobs(cfg *config.Config) []string {
 	if cfg == nil || cfg.AgentsPolicy == nil {
 		return nil
 	}
-	paths := []string{".agents", ".agents/**", ".claude", ".claude/**", "**/AGENTS.md", "**/CLAUDE.md", config.DefaultAgentsBaselinePath}
+	paths := []string{".agents", ".agents/**", ".claude", ".claude/**", "**/AGENTS.md", "**/CLAUDE.md", "**/CLAUDE.local.md", "**/GEMINI.md", ".gemini/settings.json", config.DefaultAgentsBaselinePath}
 	return paths
 }
 
