@@ -36,40 +36,44 @@ func PlanStarterChecks(view *repoview.View, cfg *config.Config, cm *compmap.Map)
 	if err != nil {
 		return StarterUpdate{}
 	}
-	if len(cfg.DisableChecks) > 0 {
-		// V1 permits a project to keep a definition while muting it. Preserve
-		// historical locks and make this visible instead of running the check.
-		root, err := config.ParseBytes(raw, config.ConfigFileName)
-		if err != nil {
-			return StarterUpdate{}
-		}
-		for _, check := range root.Checks {
-			if slices.Contains(root.DisableChecks, check.ID) {
-				return StarterUpdate{Message: fmt.Sprintf("Check %q is declared and listed in disable_checks in .waypost.yaml. It will not run. Review which entry to keep.", check.ID)}
-			}
-		}
-	}
-	if !strings.HasPrefix(cfg.Extends, "builtin:") {
+	managed := bytes.HasPrefix(raw, []byte(StarterHeader))
+	if !managed && len(cfg.DisableChecks) == 0 && !bytes.HasPrefix(raw, []byte(contractHeader+"schema_version:")) {
 		return StarterUpdate{}
 	}
-	legacy := legacyEmptyStarter(raw)
-	if !legacy && !bytes.HasPrefix(raw, []byte(StarterHeader)) {
+	root, err := config.ParseBytes(raw, config.ConfigFileName)
+	if err != nil {
 		return StarterUpdate{}
 	}
-	missing, err := missingStarterChecks(view, cfg, cm)
+	// V1 permits a project to keep a muted definition. Preserve historical
+	// locks and make this visible instead of running the check.
+	for _, check := range root.Checks {
+		if slices.Contains(root.DisableChecks, check.ID) {
+			return StarterUpdate{Message: fmt.Sprintf("Check %q is declared and listed in disable_checks in .waypost.yaml. It will not run. Review which entry to keep.", check.ID)}
+		}
+	}
+	if !strings.HasPrefix(root.Extends, "builtin:") {
+		return StarterUpdate{}
+	}
+	legacy := !managed && legacyEmptyStarter(raw, root)
+	if !legacy && !managed {
+		return StarterUpdate{}
+	}
+	missing, err := missingStarterChecks(view, root, cm)
 	if err != nil {
 		return StarterUpdate{Message: err.Error()}
 	}
-	if len(missing) == 0 {
-		if len(cfg.Checks) == 0 && !slices.ContainsFunc(cfg.DisableChecks, func(id string) bool { return id != UIStaticCheckID }) && sourceWithoutRunner(view) {
-			return StarterUpdate{Message: "No project checks cover this code. Add a test script and rerun waypost prepare --apply, or declare the command in .waypost.yaml and review waypost sync."}
-		}
-		return StarterUpdate{}
-	}
+	var dormant map[string]bool
 	if !legacy && len(cfg.DisableChecks) > 0 {
-		dormant := dormantScripts(raw)
-		missing = slices.DeleteFunc(missing, func(c config.Check) bool { return slices.Contains(cfg.DisableChecks, c.ID) && !dormant[c.ID] })
+		dormant = dormantScripts(raw)
 	}
+	optedOut := func(id string) bool {
+		return !legacy && id != UIStaticCheckID && !dormant[id]
+	}
+	if len(missing) == 0 && !slices.ContainsFunc(cfg.Checks, func(c config.Check) bool { return !IsUICheck(c) }) &&
+		!slices.ContainsFunc(cfg.DisableChecks, optedOut) && sourceWithoutRunner(view) {
+		return StarterUpdate{Message: "No project checks for application code. Add tests and rerun waypost prepare --apply, or declare the command in .waypost.yaml and review waypost sync."}
+	}
+	missing = slices.DeleteFunc(missing, func(c config.Check) bool { return slices.Contains(cfg.DisableChecks, c.ID) && optedOut(c.ID) })
 	if len(missing) == 0 {
 		return StarterUpdate{}
 	}
@@ -94,9 +98,12 @@ func sourceWithoutRunner(view *repoview.View) bool {
 		if !file.Regular() || !compmap.StaticComponentInput(path.Join(dir, manifest)) {
 			continue
 		}
+		if manifest == "pyproject.toml" {
+			return true
+		}
 		for ; ; dir = path.Dir(dir) {
 			if view.Files[path.Join(dir, manifest)].Regular() {
-				if manifest == "pyproject.toml" || !composition(rel) {
+				if !composition(rel) {
 					return true
 				}
 				break
@@ -138,12 +145,8 @@ func dormantScripts(raw []byte) map[string]bool {
 // Before 0.6.2 an empty starter didn't distinguish dormant preset checks.
 // Migrate only a byte-identical default scaffold. A single custom edit
 // (including a comment) leaves legacy policy entirely user-managed.
-func legacyEmptyStarter(raw []byte) bool {
+func legacyEmptyStarter(raw []byte, cfg *config.Config) bool {
 	if !bytes.HasPrefix(raw, []byte(contractHeader+"schema_version:")) {
-		return false
-	}
-	cfg, err := config.ParseBytes(raw, config.ConfigFileName)
-	if err != nil {
 		return false
 	}
 	want := config.Config{
@@ -152,10 +155,31 @@ func legacyEmptyStarter(raw []byte) bool {
 		AgentsPolicy: &config.AgentsPolicyConfig{Mode: "enforce"},
 		GuardPolicy:  &config.GuardPolicyConfig{Mode: "enforce"},
 	}
-	if cfg.Extends == "builtin:app-ui@1.3.0" {
+	lateUI := cfg.Extends == want.Extends && len(cfg.Checks) == 1
+	if cfg.Extends == "builtin:app-ui@1.3.0" || lateUI {
 		want.Extends = cfg.Extends
 		want.Policy.TrustPaths = append(want.Policy.TrustPaths, UIContractPath, "**/"+UIContractPath, UIBaselinePath, "**/"+UIBaselinePath)
 		want.Checks = []config.Check{RootUIStaticCheck()}
+		if lateUI {
+			// The old sync editor appended checks after the other fields
+			// and encoded the result with two-space indentation.
+			var node yaml.Node
+			if node.Encode(&want) != nil {
+				return false
+			}
+			for i := 0; i < len(node.Content); i += 2 {
+				if key := node.Content[i]; key.Value == "checks" {
+					value := node.Content[i+1]
+					node.Content = append(slices.Delete(node.Content, i, i+2), key, value)
+					break
+				}
+			}
+			var buf bytes.Buffer
+			buf.WriteString(contractHeader)
+			enc := yaml.NewEncoder(&buf)
+			enc.SetIndent(2)
+			return enc.Encode(&node) == nil && enc.Close() == nil && bytes.Equal(raw, buf.Bytes())
+		}
 		want.DisableChecks = []string{"ts-typecheck", "ts-test"}
 	}
 	body, err := yaml.Marshal(&want)

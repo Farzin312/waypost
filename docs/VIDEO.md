@@ -35,9 +35,11 @@ as the audience, recurring subjects, sound palette or rights constraints.
 
 Use the project's existing editor or renderer. Detected Remotion tooling earns
 render advice. Only a video request creates a page. A React composition can
-live beside a web app. The nearest package determines which UI files belong
-to the composition. A player or web interface still needs UI checks. A movie
-asset alone triggers neither setup nor a script.
+live beside a web app. Waypost uses the nearest package to decide whether
+a new file needs UI setup. A player or web interface still needs UI checks.
+An existing repository-wide UI check can still scan the composition.
+Use workspace contracts when the player and film need different rules.
+A movie asset alone triggers neither setup nor a script.
 
 Keep originals backed up outside Git. The guard skips common camera, audio
 and video files with a binary header. Text with those extensions still gets

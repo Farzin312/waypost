@@ -49,6 +49,9 @@ var ruffTable = regexp.MustCompile(`(?m)^\s*\[tool\.ruff(?:[.\]])`)
 // StarterChecks infers fixed runner commands from static project inputs. It
 // never copies a package script body into policy or executes a manifest.
 func StarterChecks(view *repoview.View, cm *compmap.Map) ([]config.Check, error) {
+	if len(cm.DiscoveryErrors) > 0 {
+		return nil, cm.DiscoveryErrors[0]
+	}
 	var checks []config.Check
 	used := make(map[string]int)
 	add := func(dir, id, command, bin string, required bool, timeout int, patterns ...string) {
@@ -74,8 +77,15 @@ func StarterChecks(view *repoview.View, cm *compmap.Map) ([]config.Check, error)
 			continue
 		}
 		dir, base := path.Dir(rel), path.Base(rel)
-		if strings.HasSuffix(base, ".py") && strings.HasPrefix(base, "test") && path.Base(dir) == "tests" && compmap.StaticComponentInput(path.Join(path.Dir(dir), "pyproject.toml")) {
-			pythonTests[path.Dir(dir)] = true
+		if strings.HasSuffix(base, ".py") && strings.HasPrefix(base, "test") {
+			// The tests package can have nested unit and integration packages.
+			// Bound the project root exactly as for a Python manifest.
+			if prefix, _, ok := strings.Cut("/"+rel, "/tests/"); ok {
+				root := path.Clean(strings.TrimPrefix(prefix, "/"))
+				if compmap.StaticComponentInput(path.Join(root, "pyproject.toml")) {
+					pythonTests[root] = true
+				}
+			}
 		}
 		switch base {
 		case "package.json", "pyproject.toml", "setup.cfg":
@@ -110,7 +120,7 @@ func StarterChecks(view *repoview.View, cm *compmap.Map) ([]config.Check, error)
 		dir := path.Dir(rel)
 		base := path.Base(rel)
 		input := rel
-		if base == "pytest.ini" || base == "setup.cfg" {
+		if base == "pytest.ini" || base == "setup.cfg" || base == "ruff.toml" || base == ".ruff.toml" {
 			input = path.Join(dir, "pyproject.toml")
 		}
 		if !compmap.StaticComponentInput(input) {
@@ -142,11 +152,14 @@ func StarterChecks(view *repoview.View, cm *compmap.Map) ([]config.Check, error)
 			add(dir, "go-test", "go test ./...", "go", true, 180, "**/*.go", "go.mod", "go.sum")
 		case "Cargo.toml":
 			add(dir, "cargo-test", "cargo test", "cargo", true, 300, "**/*.rs", "Cargo.toml", "Cargo.lock")
-		case "pyproject.toml", "pytest.ini", "setup.cfg":
+		case "pyproject.toml", "pytest.ini", "setup.cfg", "ruff.toml", ".ruff.toml":
 			pythonRoots[dir] = true
 		}
 	}
-	if pythonTests["."] || view.Files["conftest.py"].Regular() || view.Files["tests/conftest.py"].Regular() {
+	for dir := range pythonTests {
+		pythonRoots[dir] = true
+	}
+	if view.Files["conftest.py"].Regular() || view.Files["tests/conftest.py"].Regular() {
 		pythonRoots["."] = true
 	}
 	for _, dir := range sortedStarterRoots(pythonRoots) {
@@ -189,36 +202,70 @@ func HasDirectory(view *repoview.View, dir string) bool {
 	return err == nil && info.IsDir()
 }
 
-// missingStarterChecks is intentionally conservative. A project with its
-// own check suite can cover many packages with a single custom command.
-// Never second-guess that suite, transfer an ID to a new workspace or
-// silently change an existing runner after a package-manager change.
-func missingStarterChecks(view *repoview.View, cfg *config.Config, cm *compmap.Map) ([]config.Check, error) {
-	if cfg == nil || cm == nil {
-		return nil, nil
-	}
-	existing := make(map[string]config.Check)
-	for _, c := range cfg.Checks {
-		if !IsUICheck(c) {
-			existing[c.ID] = c
-		}
-	}
-	var missing []config.Check
+var starterSuffix = regexp.MustCompile(`-[0-9]+$`)
+
+// A new workspace can sort before a previous one. Match a runner to its
+// directory, keep its existing ID and allocate new IDs only in free slots.
+// Preset checks are inherited separately and don't belong to the starter.
+func missingStarterChecks(view *repoview.View, root *config.Config, cm *compmap.Map) ([]config.Check, error) {
 	checks, err := StarterChecks(view, cm)
 	if err != nil {
 		return nil, err
 	}
-	for _, c := range checks {
-		if current, ok := existing[c.ID]; ok {
-			if !reflect.DeepEqual(current, c) {
-				return nil, nil
+	type scope struct{ runner, dir string }
+	key := func(c config.Check) scope {
+		return scope{starterSuffix.ReplaceAllString(c.ID, ""), c.Workdir}
+	}
+	existing := make(map[scope]config.Check)
+	used := make(map[string]bool)
+	for _, c := range root.Checks {
+		used[c.ID] = true
+		if !IsUICheck(c) {
+			if _, duplicate := existing[key(c)]; duplicate {
+				return nil, fmt.Errorf("multiple checks share the runner and directory of %q. Review project checks in .waypost.yaml", c.ID)
 			}
-			delete(existing, c.ID)
+			existing[key(c)] = c
+		}
+	}
+	var missing []config.Check
+	next := make(map[string]int)
+	for _, c := range checks {
+		k := key(c)
+		if current, ok := existing[k]; ok {
+			c.ID = current.ID
+			if !reflect.DeepEqual(current, c) {
+				return nil, fmt.Errorf("check %q no longer matches the detected runner in .waypost.yaml. Review the command and any missing checks before verification.", c.ID)
+			}
+			delete(existing, k)
 			continue
 		}
+		for {
+			next[k.runner]++
+			c.ID = k.runner
+			if n := next[k.runner]; n > 1 {
+				c.ID = fmt.Sprintf("%s-%d", k.runner, n)
+			}
+			if !used[c.ID] {
+				break
+			}
+		}
+		used[c.ID] = true
 		missing = append(missing, c)
 	}
+	// Do not move or delete configured checks. If a workspace or script
+	// disappeared, flag the mismatch instead of silently hiding new runners.
 	if len(existing) > 0 {
+		for _, c := range root.Checks {
+			k := key(c)
+			if _, unmatched := existing[k]; !unmatched {
+				continue
+			}
+			switch k.runner {
+			case "go-test", "go-vet", "cargo-test", "python-test", "ruff", "ts-test", "ts-typecheck", "lint":
+				return nil, fmt.Errorf("check %q no longer matches a detected runner. Review .waypost.yaml for moved workspaces or removed scripts before verification.", c.ID)
+			}
+		}
+		// A custom suite may cover every package with a single command.
 		return nil, nil
 	}
 	return missing, nil

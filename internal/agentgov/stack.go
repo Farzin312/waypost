@@ -147,11 +147,12 @@ func scanStack(view *repoview.View, paths []string, remaining int) *stack {
 			s.found["Three.js"] = true
 		}
 		app := slices.ContainsFunc(appDependencies, has) || strings.TrimSpace(p.Scripts["waypost:ui"]) != ""
-		game := three || has("phaser") || has("pixi.js") || has("babylonjs") || has("@babylonjs/core")
+		otherEngine := has("phaser") || has("pixi.js") || has("babylonjs") || has("@babylonjs/core")
+		game := three || otherEngine
 		if has("@remotion/renderer") || has("remotion") && (has("@remotion/cli") || rendersVideo(p.Scripts) ||
 			view.Files[path.Join(dir, "remotion.config.ts")].Regular() || view.Files[path.Join(dir, "remotion.config.js")].Regular()) {
 			s.found["Remotion"] = true
-			if (!game || has("@remotion/three")) && !app {
+			if !app && !otherEngine && (!three || has("@remotion/three")) {
 				s.compositions[dir] = true
 				continue
 			}

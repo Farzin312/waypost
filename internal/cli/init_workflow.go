@@ -333,7 +333,7 @@ jobs:
 			return false
 		}
 		name := path.Base(rel)
-		return (name == "pytest.ini" || name == "pyproject.toml" || name == "setup.cfg" || strings.HasSuffix(name, ".py")) &&
+		return (name == "pytest.ini" || name == "pyproject.toml" || name == "setup.cfg" || name == "ruff.toml" || name == ".ruff.toml" || strings.HasSuffix(name, ".py")) &&
 			compmap.StaticComponentInput(path.Join(path.Dir(rel), "pyproject.toml"))
 	}) {
 		pythonVersion := `python-version: "3.12"`

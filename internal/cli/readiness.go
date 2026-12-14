@@ -23,7 +23,7 @@ func (r *preparation) inspect(p *project.Snapshot, offline bool) error {
 	if cfg == nil {
 		checks, err := agentgov.StarterChecks(p.View, p.Map)
 		if err != nil {
-			return err
+			r.Warnings = append(r.Warnings, err.Error())
 		}
 		cfg = &config.Config{Checks: checks}
 	}

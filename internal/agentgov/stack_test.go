@@ -33,6 +33,7 @@ func TestRemotionPackageSurfaces(t *testing.T) {
 		{"Next app", react + `,"remotion":"4","next":"16"`, "remotion render", true, true},
 		{"router app", react + `,"remotion":"4","@remotion/renderer":"4","react-router":"7"`, "", true, true},
 		{"player app", react + `,"remotion":"4","@remotion/player":"4","@remotion/renderer":"4"`, "", true, true},
+		{"renderer and other game", `"phaser":"3","@remotion/renderer":"4","@remotion/three":"4","three":"1"`, "", true, true},
 		{"2D game", `"phaser":"3","remotion":"4","@remotion/cli":"4"`, "", true, true},
 		{"3D game", `"three":"1","remotion":"4"`, "remotion render", true, true},
 	} {

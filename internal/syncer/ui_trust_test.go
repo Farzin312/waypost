@@ -112,3 +112,15 @@ func TestSyncUIWiringIsAllOrNothing(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareUIRechecksCustomScripts(t *testing.T) {
+	dir := uiSyncFixture(t, "")
+	syncWrite(t, dir, "package.json", `{"scripts":{"waypost:ui":"exit 1"}}`)
+	before := syncRead(t, dir, config.ConfigFileName)
+	for _, apply := range []bool{false, true} {
+		_, err := Run(dir, Options{Apply: apply, UIOnly: true, Offline: true})
+		if err == nil || !strings.Contains(err.Error(), "waypost:ui") || !bytes.Equal(before, syncRead(t, dir, config.ConfigFileName)) {
+			t.Fatalf("prepare approved a custom command: %v", err)
+		}
+	}
+}

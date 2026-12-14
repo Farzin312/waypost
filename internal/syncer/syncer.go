@@ -313,6 +313,13 @@ func Run(repo string, opts Options) (Report, error) {
 		if lockErr != nil || lock == nil || !lockfile.VerifyParsed(lock, digest, res).Valid {
 			return Report{}, errors.New("prepare requires a current lock, review waypost sync first")
 		}
+		if opts.UIOnly {
+			for _, check := range state.uiChecks {
+				if check.RequiresBin != "waypost-ui" {
+					return Report{}, errors.New("review the waypost:ui script with waypost sync before applying")
+				}
+			}
+		}
 		for _, item := range state.Items {
 			if integrityError(item.Kind) {
 				return Report{}, fmt.Errorf("cannot prepare checks with %s. Review waypost sync", item.Kind)

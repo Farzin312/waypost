@@ -307,6 +307,8 @@ func TestStarterWarnsWhenSourceHasNoRunner(t *testing.T) {
 	}{
 		{"node", "package.json", `{"scripts":{"start":"node app.js"}}`, "app.js", true},
 		{"python", "pyproject.toml", "[project]\nname='example'", "app.py", true},
+		{"app", "package.json", `{"dependencies":{"next":"16"}}`, "page.tsx", true},
+		{"requirements", "requirements.txt", "", "app.py", true},
 		{"film", "package.json", `{"dependencies":{"remotion":"4","@remotion/renderer":"4"}}`, "short.tsx", false},
 		{"metadata", "package.json", `{"private":true}`, "README.md", false},
 	} {
@@ -314,6 +316,13 @@ func TestStarterWarnsWhenSourceHasNoRunner(t *testing.T) {
 			dir := t.TempDir()
 			mustWriteFile(t, filepath.Join(dir, tc.path), tc.manifest)
 			mustWriteFile(t, filepath.Join(dir, tc.src), "")
+			if tc.name == "app" {
+				command(t, 0, "init", "--dir", dir, "--ui", "on", "--offline")
+				if raw := command(t, 0, "sync", "--check", "--dir", dir, "--offline"); !strings.Contains(string(raw), "No project checks") {
+					t.Fatalf("UI contract alone cannot test an application: %s", raw)
+				}
+				return
+			}
 			command(t, 0, "prepare", "--apply", "--dir", dir, "--offline")
 			raw := command(t, 0, "verify", "--dir", dir, "--offline", "--format", "json")
 			got := strings.Contains(string(raw), "No project checks")

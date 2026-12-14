@@ -344,11 +344,17 @@ touch ui/contract.v1.yaml design/shape.md
 	if err := os.Chmod(shim, 0755); err != nil {
 		t.Fatal(err)
 	}
-	for _, existing := range []bool{false, true} {
+	for _, issue := range []string{"markers", "alias", "manifest", "first-manifest"} {
 		dir := t.TempDir()
-		if existing {
+		switch issue {
+		case "alias":
 			frozenFixture(t, dir, "checks: &shared []\n")
-		} else {
+		case "manifest", "first-manifest":
+			if issue == "manifest" {
+				frozenFixture(t, dir, "")
+			}
+			mustWriteFile(t, filepath.Join(dir, "package.json"), "{")
+		default:
 			mustWriteFile(t, filepath.Join(dir, "AGENTS.md"), agentsBeginMarker)
 		}
 		command(t, 1, "prepare", "--dir", dir, "--apply", "--offline", "--ui", "on")
@@ -357,7 +363,7 @@ touch ui/contract.v1.yaml design/shape.md
 				t.Fatal("created", rel)
 			}
 		}
-		if !existing {
+		if issue == "markers" || issue == "first-manifest" {
 			if _, err := os.Stat(filepath.Join(dir, ".waypost.yaml")); !os.IsNotExist(err) {
 				t.Fatal("wrote policy")
 			}

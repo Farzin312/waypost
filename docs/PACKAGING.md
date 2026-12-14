@@ -81,8 +81,11 @@ Waypost's governance scanner, mirror validation, and report parser are part of t
 
 `init` marks its generated policy with `# waypost:starter-checks`. Rerun
 `prepare --apply` when the first manifest, test, typecheck or lint script
-arrives. It adds known runner commands for Go, Cargo, Node and Python and
-refreshes the lock. It never runs the discovered scripts during setup.
+arrives, and after adding a workspace. It adds known runner commands for Go,
+Cargo, Node and Python and refreshes the lock. Existing runners keep their IDs
+when a new package sorts ahead of them. If a workspace moves, a script
+disappears or the package manager changes, review the warning and update
+the affected checks yourself. Setup never runs the discovered scripts.
 Review the diff before verification. A command like `npm test` runs project code.
 
 A missing TypeScript script can temporarily disable a preset check. Only a
@@ -93,7 +96,8 @@ review `waypost sync`, then run `waypost sync --apply` to refresh the lock.
 For rollback, restore the policy, lock and generated workflow together.
 
 An untouched empty base or UI starter from 0.6.0 or 0.6.1 can gain checks
-on its next preparation. Edited legacy policies and custom check suites stay
+on its next preparation. This includes a base starter that later gained
+the default UI check. Edited legacy policies and custom check suites stay
 under the project's control. A check declared and disabled in the same v1
 file stays disabled and produces a warning. The receipt's
 `summary.project_checks` counts configured project commands. Consult the

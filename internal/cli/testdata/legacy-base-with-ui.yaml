@@ -1,0 +1,41 @@
+# Waypost v1 repository contract. See https://github.com/Farzin312/waypost
+schema_version: "1"
+name: legacy-video
+extends: builtin:base@1.3.0
+policy:
+  trust_paths:
+    - .agents
+    - .agents/**
+    - .claude
+    - .claude/**
+    - ui/contract.v1.yaml
+    - '**/ui/contract.v1.yaml'
+    - .waypost-ui.baseline.json
+    - '**/.waypost-ui.baseline.json'
+agents_policy:
+  mode: enforce
+guard_policy:
+  mode: enforce
+checks:
+  - id: ui-static
+    command: waypost-ui static --dir . --contract ui/contract.v1.yaml
+    paths:
+      - '**/*.css'
+      - '**/*.scss'
+      - '**/*.ts'
+      - '**/*.tsx'
+      - '**/*.js'
+      - '**/*.jsx'
+      - '**/*.vue'
+      - '**/*.svelte'
+      - '**/*.html'
+      - package.json
+      - ui/**
+      - tokens/**
+      - DESIGN.md
+      - .waypost-ui.baseline.json
+    required: true
+    timeout_seconds: 120
+    description: Static UI contract verification
+    requires_bin: waypost-ui
+    report: .waypost/ui-static.findings.json

@@ -199,6 +199,9 @@ func (r *preparation) steps(packages []agentgov.Package, stack map[string]bool) 
 }
 
 func (r *preparation) apply(p *project.Snapshot, offline, ci bool, ui string) error {
+	if len(p.Map.DiscoveryErrors) > 0 {
+		return p.Map.DiscoveryErrors[0]
+	}
 	repo := p.View.Repo
 	files, err := r.briefs(repo)
 	if err != nil {
@@ -244,6 +247,11 @@ func (r *preparation) apply(p *project.Snapshot, offline, ci bool, ui string) er
 					return err
 				}
 				if err := syncer.CheckUIEdit(raw, p.Config().Policy.TrustPaths); err != nil {
+					return err
+				}
+				// Validate before the UI companion writes any files. The locked
+				// policy update repeats this check against its own snapshot.
+				if _, err := syncer.Run(repo, syncer.Options{UIOnly: true, Offline: offline}); err != nil {
 					return err
 				}
 				for _, pkg := range agentgov.UIPackages(p.View) {
