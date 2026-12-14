@@ -88,10 +88,19 @@ disappears or the package manager changes, review the warning and update
 the affected checks yourself. Setup never runs the discovered scripts.
 Review the diff before verification. A command like `npm test` runs project code.
 
+Setup stops if it cannot read or parse a discovered manifest. This includes
+nested packages that the starter workflow would try to install. Keep malformed
+test inputs under a distinct filename such as `package.json.txt` and copy them
+into a temporary project during the test. For Python's `unittest` runner,
+include `__init__.py` in subdirectories of `tests/` so discovery can enter them.
+
 A missing TypeScript script can temporarily disable a preset check. Only a
 single generated entry marked `# waypost:until-script` can be reactivated.
 Delete that comment to keep the check disabled. Remove the starter header
-line to manage all project commands yourself. After a manual policy edit,
+line to manage all project commands yourself. If an explicit opt-out names
+a check without its workspace, Waypost leaves that runner alone and warns
+when new workspaces make the choice ambiguous. Set the intended command
+and working directory in `.waypost.yaml`. After a manual policy edit,
 review `waypost sync`, then run `waypost sync --apply` to refresh the lock.
 For rollback, restore the policy, lock and generated workflow together.
 

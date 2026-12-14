@@ -73,11 +73,63 @@ func PlanStarterChecks(view *repoview.View, cfg *config.Config, cm *compmap.Map)
 		!slices.ContainsFunc(cfg.DisableChecks, optedOut) && sourceWithoutRunner(view) {
 		return StarterUpdate{Message: "No project checks for application code. Add tests and rerun waypost prepare --apply, or declare the command in .waypost.yaml and review waypost sync."}
 	}
-	missing = slices.DeleteFunc(missing, func(c config.Check) bool { return slices.Contains(cfg.DisableChecks, c.ID) && optedOut(c.ID) })
-	if len(missing) == 0 {
-		return StarterUpdate{}
+	// A removed definition leaves an ID but no directory. Never transfer an
+	// explicit opt-out to another workspace by guessing from path order.
+	disabled := map[string]string{}
+	for _, id := range cfg.DisableChecks {
+		if runner := starterRunner(id); runner != "" && optedOut(id) {
+			disabled[runner] = id
+		}
 	}
-	return StarterUpdate{Checks: missing, Legacy: legacy, Message: missingChecksMessage(missing)}
+	var warning string
+	missing = slices.DeleteFunc(missing, func(c config.Check) bool {
+		id, held := disabled[starterRunner(c.ID)]
+		if held && warning == "" && (!optedOut(c.ID) || !slices.Contains(cfg.DisableChecks, c.ID)) {
+			warning = fmt.Sprintf("Cannot assign %q in disable_checks to a workspace. Kept the opt-out. Review the checks for each workspace in .waypost.yaml.", id)
+		}
+		return held
+	})
+	if len(missing) > 0 {
+		message := strings.TrimSpace(missingChecksMessage(missing) + " " + warning)
+		return StarterUpdate{Checks: missing, Legacy: legacy, Message: message}
+	}
+	if warning == "" {
+		warning = unittestDiscoveryWarning(view, cfg.Checks)
+	}
+	return StarterUpdate{Message: warning}
+}
+
+// unittest discovery can exit successfully after ignoring a nested directory
+// without a package marker, even when tests in the parent directory ran.
+func unittestDiscoveryWarning(view *repoview.View, checks []config.Check) string {
+	roots := make(map[string]bool)
+	for _, c := range checks {
+		if c.Command == "python3 -m unittest discover -s tests" {
+			roots[path.Join(c.Workdir, "tests")] = true
+		}
+	}
+	if len(roots) == 0 {
+		return ""
+	}
+	for _, rel := range view.Paths() {
+		base := path.Base(rel)
+		if !view.Files[rel].Regular() || !strings.HasPrefix(base, "test") || !strings.HasSuffix(base, ".py") {
+			continue
+		}
+		var missing string
+		for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
+			if roots[dir] {
+				if missing != "" {
+					return fmt.Sprintf("unittest may skip %q. Add %q or configure the project's test runner in .waypost.yaml.", rel, missing)
+				}
+				break
+			}
+			if marker := path.Join(dir, "__init__.py"); !view.Files[marker].Regular() {
+				missing = marker
+			}
+		}
+	}
+	return ""
 }
 
 // Bare metadata, briefs and compositions have no implied test command.

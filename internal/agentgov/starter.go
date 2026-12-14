@@ -204,6 +204,16 @@ func HasDirectory(view *repoview.View, dir string) bool {
 
 var starterSuffix = regexp.MustCompile(`-[0-9]+$`)
 
+// Only the standard runner IDs use numeric workspace suffixes. User-defined
+// checks such as e2e-1 and e2e-2 may be independent in the same directory.
+func starterRunner(id string) string {
+	switch name := starterSuffix.ReplaceAllString(id, ""); name {
+	case "go-test", "go-vet", "cargo-test", "python-test", "ruff", "ts-test", "ts-typecheck", "lint":
+		return name
+	}
+	return ""
+}
+
 // A new workspace can sort before a previous one. Match a runner to its
 // directory, keep its existing ID and allocate new IDs only in free slots.
 // Preset checks are inherited separately and don't belong to the starter.
@@ -214,18 +224,24 @@ func missingStarterChecks(view *repoview.View, root *config.Config, cm *compmap.
 	}
 	type scope struct{ runner, dir string }
 	key := func(c config.Check) scope {
-		return scope{starterSuffix.ReplaceAllString(c.ID, ""), c.Workdir}
+		return scope{starterRunner(c.ID), c.Workdir}
 	}
 	existing := make(map[scope]config.Check)
 	used := make(map[string]bool)
 	for _, c := range root.Checks {
 		used[c.ID] = true
-		if !IsUICheck(c) {
-			if _, duplicate := existing[key(c)]; duplicate {
-				return nil, fmt.Errorf("multiple checks share the runner and directory of %q. Review project checks in .waypost.yaml", c.ID)
-			}
-			existing[key(c)] = c
+		if IsUICheck(c) {
+			continue
 		}
+		k := key(c)
+		if k.runner == "" {
+			// A custom suite may cover every package with a single command.
+			return nil, nil
+		}
+		if _, duplicate := existing[k]; duplicate {
+			return nil, fmt.Errorf("multiple checks share the runner and directory of %q. Review project checks in .waypost.yaml", c.ID)
+		}
+		existing[k] = c
 	}
 	var missing []config.Check
 	next := make(map[string]int)
@@ -254,19 +270,10 @@ func missingStarterChecks(view *repoview.View, root *config.Config, cm *compmap.
 	}
 	// Do not move or delete configured checks. If a workspace or script
 	// disappeared, flag the mismatch instead of silently hiding new runners.
-	if len(existing) > 0 {
-		for _, c := range root.Checks {
-			k := key(c)
-			if _, unmatched := existing[k]; !unmatched {
-				continue
-			}
-			switch k.runner {
-			case "go-test", "go-vet", "cargo-test", "python-test", "ruff", "ts-test", "ts-typecheck", "lint":
-				return nil, fmt.Errorf("check %q no longer matches a detected runner. Review .waypost.yaml for moved workspaces or removed scripts before verification.", c.ID)
-			}
+	for _, c := range root.Checks {
+		if _, unmatched := existing[key(c)]; unmatched {
+			return nil, fmt.Errorf("check %q no longer matches a detected runner. Review .waypost.yaml for moved workspaces or removed scripts before verification.", c.ID)
 		}
-		// A custom suite may cover every package with a single command.
-		return nil, nil
 	}
 	return missing, nil
 }
