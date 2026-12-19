@@ -52,12 +52,19 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 		return "", nil, errors.New("ambiguous Waypost markers in AGENTS.md. Keep one waypost:begin and waypost:end pair, then rerun")
 	case preserve:
 		body := text[start:end]
-		previous := "\n" + previousPreparationPointer + "\n"
+		eol := "\n"
+		if strings.Contains(body, "\r\n") {
+			eol = "\r\n"
+		}
+		previous := eol + previousPreparationPointer + eol
 		switch {
 		case strings.Contains(body, previous):
-			body = strings.Replace(body, previous, "\n"+preparationPointer+"\n", 1)
+			body = strings.Replace(body, previous, eol+preparationPointer+eol, 1)
 		case !strings.Contains(body, "waypost prepare"):
-			body += preparationPointer + "\n"
+			if body != "" && !strings.HasSuffix(body, "\n") {
+				body += eol
+			}
+			body += preparationPointer + eol
 		}
 		updated = text[:start] + withCouncilPointer(body) + text[end:]
 	default:

@@ -49,8 +49,13 @@ func runUpgrade(args []string, stdout io.Writer) error {
 		// Any policy write is already published, so a pointer problem only warns.
 		agentsStatus, err = refreshAgentsPointer(absDir, plan.Applied)
 		if err != nil {
-			agentsStatus = "not refreshed"
-			plan.Warnings = append(plan.Warnings, fmt.Sprintf("AGENTS.md was not refreshed: %v. Fix it, then run waypost prepare --apply", err))
+			if plan.Applied {
+				agentsStatus = "not refreshed"
+				plan.Warnings = append(plan.Warnings, fmt.Sprintf("AGENTS.md was not refreshed: %v. Fix it, then run waypost prepare --apply", err))
+			} else {
+				agentsStatus = "would not be refreshed"
+				plan.Warnings = append(plan.Warnings, fmt.Sprintf("AGENTS.md would not be refreshed: %v. Fix it before running --apply", err))
+			}
 		}
 	}
 
