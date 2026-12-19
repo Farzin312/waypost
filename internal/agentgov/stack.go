@@ -14,18 +14,25 @@ import (
 
 const maxPackageBytes = 512 << 10
 
-// Find Remotion in command position after removing quoted text and comments.
+// Find a renderer in command position after removing quoted text and comments.
 // Scripts are evidence only and are never run. Unknown wrappers don't count.
 var (
 	scriptText     = regexp.MustCompile(`"[^"]*"|'[^']*'|\B#[^\n]*`)
-	remotionScript = regexp.MustCompile(`(?:^|[;&|\n])\s*(?:(?:\w+=\S*|npx|bunx|pnpx|cross-env|npm exec|bun x|(?:pnpm|yarn)(?: exec| dlx| run)?|-\S*)\s+)*` +
-		`(?:\S*/\.bin/)?remotion\s+(?:render|still|studio|bundle)(?:[\s;&|]|$)`)
+	remotionScript = regexp.MustCompile(rendererCommand +
+		`remotion\s+(?:render|still|studio|bundle)(?:[\s;&|]|$)`)
+	hyperFramesScript = regexp.MustCompile(rendererCommand +
+		`(?:@heygen/)?hyperframes(?:@[^\s;&|]+)?\s+(?:render|studio|preview|capture)(?:[\s;&|]|$)`)
 )
+
+const rendererCommand = `(?:^|[;&|\n])\s*(?:(?:\w+=\S*|npx|bunx|pnpx|cross-env|npm exec|bun x|(?:pnpm|yarn)(?: exec| dlx| run)?|-\S*)\s+)*` +
+	`(?:\S*/\.bin/)?`
+
+var hyperFramesConfigs = []string{"hyperframes.json", "hyperframes.config.js", "hyperframes.config.ts", "hyperframes.config.mjs"}
 
 // A page, player or app shell needs UI checks even when it also renders video.
 var appDependencies = []string{
 	"next", "expo", "vite", "react-native", "react-scripts", "astro", "gatsby", "react-router", "react-router-dom",
-	"@remix-run/react", "electron", "parcel", "webpack-dev-server", "@remotion/player",
+	"@remix-run/react", "electron", "parcel", "webpack-dev-server", "@remotion/player", "@hyperframes/player",
 }
 
 type Package struct {
@@ -37,6 +44,7 @@ type Package struct {
 type stack struct {
 	ui           []Package
 	compositions map[string]bool // package directories that only supply video
+	htmlFilms    map[string]bool // compositions written as HTML pages
 	found        map[string]bool
 	complete     bool
 }
@@ -62,18 +70,28 @@ func PreparationStack(view *repoview.View) ([]Package, map[string]bool) {
 // video. A nearer manifest that is unreadable or out of bounds exempts nothing.
 // The view is scanned once, on first use.
 func CompositionScope(view *repoview.View) func(rel string) bool {
+	return packageScope(view, func(s *stack) map[string]bool { return s.compositions })
+}
+
+// HTMLCompositionScope is the subset whose pages are the film's source. An HTML
+// page beside a Remotion composition is still a page.
+func HTMLCompositionScope(view *repoview.View) func(rel string) bool {
+	return packageScope(view, func(s *stack) map[string]bool { return s.htmlFilms })
+}
+
+func packageScope(view *repoview.View, dirs func(*stack) map[string]bool) func(rel string) bool {
 	var s *stack
 	return func(rel string) bool {
 		if s == nil {
 			s = scanStack(view, view.Paths(), maxInventoryBytes)
 		}
-		// Without a renderer, a composition library may be embedded in an app.
-		if !s.found["Remotion"] {
-			return false
-		}
 		for dir := path.Dir(rel); ; dir = path.Dir(dir) {
+			// HyperFrames can also mark a composition without a manifest.
+			if dirs(s)[dir] {
+				return true
+			}
 			if _, ok := view.Files[path.Join(dir, "package.json")]; ok {
-				return s.compositions[dir]
+				return false
 			}
 			if dir == "." || dir == "/" {
 				return false
@@ -83,8 +101,10 @@ func CompositionScope(view *repoview.View) func(rel string) bool {
 }
 
 func scanStack(view *repoview.View, paths []string, remaining int) *stack {
-	s := &stack{complete: true, found: make(map[string]bool), compositions: make(map[string]bool)}
+	s := &stack{complete: true, found: make(map[string]bool), compositions: make(map[string]bool), htmlFilms: make(map[string]bool)}
 	packages := make(map[string]Package)
+	var libraries []string
+	page := false
 	for _, rel := range paths {
 		if !view.Files[rel].Regular() {
 			continue
@@ -92,7 +112,7 @@ func scanStack(view *repoview.View, paths []string, remaining int) *stack {
 		dir := path.Dir(rel)
 		switch {
 		case rel == "index.html":
-			packages["."] = Package{Dir: "."}
+			page = true
 		case rel == UIContractPath || strings.HasSuffix(rel, "/"+UIContractPath):
 			dir = path.Dir(dir)
 			if compmap.StaticComponentInput(path.Join(dir, "package.json")) {
@@ -106,6 +126,13 @@ func scanStack(view *repoview.View, paths []string, remaining int) *stack {
 			s.found["Unreal"] = true
 		case path.Ext(rel) == ".blend" || path.Base(rel) == "blender_manifest.toml":
 			s.found["Blender"] = true
+		case mediaProject(rel):
+			s.found["Video/Media"] = true
+		case slices.Contains(hyperFramesConfigs, path.Base(rel)) && compmap.StaticComponentInput(path.Join(dir, "package.json")):
+			s.found["HyperFrames"] = true
+			if !hasFile(view, path.Join(dir, "package.json")) {
+				s.compositions[dir], s.htmlFilms[dir] = true, true
+			}
 		}
 		if path.Base(rel) != "package.json" || !compmap.StaticComponentInput(rel) {
 			continue
@@ -149,13 +176,19 @@ func scanStack(view *repoview.View, paths []string, remaining int) *stack {
 		app := slices.ContainsFunc(appDependencies, has) || strings.TrimSpace(p.Scripts["waypost:ui"]) != ""
 		otherEngine := has("phaser") || has("pixi.js") || has("babylonjs") || has("@babylonjs/core")
 		game := three || otherEngine
-		if has("@remotion/renderer") || has("remotion") && (has("@remotion/cli") || rendersVideo(p.Scripts) ||
-			view.Files[path.Join(dir, "remotion.config.ts")].Regular() || view.Files[path.Join(dir, "remotion.config.js")].Regular()) {
+		remotion := has("@remotion/renderer") || has("remotion") && (has("@remotion/cli") || rendersVideo(p.Scripts, remotionScript) ||
+			view.Files[path.Join(dir, "remotion.config.ts")].Regular() || view.Files[path.Join(dir, "remotion.config.js")].Regular())
+		if remotion {
 			s.found["Remotion"] = true
-			if !app && !otherEngine && (!three || has("@remotion/three")) {
-				s.compositions[dir] = true
-				continue
-			}
+		}
+		hyperFrames := has("hyperframes") || has("@heygen/hyperframes") || rendersVideo(p.Scripts, hyperFramesScript) ||
+			slices.ContainsFunc(hyperFramesConfigs, func(name string) bool { return view.Files[path.Join(dir, name)].Regular() })
+		if hyperFrames {
+			s.found["HyperFrames"] = true
+		}
+		if !app && !otherEngine && (hyperFrames || remotion && (!three || has("@remotion/three"))) {
+			s.compositions[dir], s.htmlFilms[dir] = true, hyperFrames
+			continue
 		}
 		if game ||
 			has("next") || has("expo") || has("react-native") || has("react") && has("react-dom") ||
@@ -164,20 +197,45 @@ func scanStack(view *repoview.View, paths []string, remaining int) *stack {
 			packages[dir] = Package{Dir: dir, Scripts: p.Scripts, Game: game}
 		} else if has("remotion") && !app {
 			s.compositions[dir] = true
+			libraries = append(libraries, dir)
 		}
+	}
+	if _, exists := packages["."]; page && !exists && !s.htmlFilms["."] {
+		packages["."] = Package{Dir: "."}
+	}
+	if !s.found["Remotion"] {
+		// Without its renderer, a composition library may be embedded in an app.
+		for _, dir := range libraries {
+			delete(s.compositions, dir)
+		}
+	}
+	if s.found["Remotion"] || s.found["HyperFrames"] {
+		s.found["Video/Media"] = true
 	}
 	for _, dir := range sortedKeys(packages) {
 		// A page or UI contract outweighs the manifest.
 		delete(s.compositions, dir)
+		delete(s.htmlFilms, dir)
 		s.ui = append(s.ui, packages[dir])
 	}
 	s.found["UI"] = len(s.ui) > 0
 	return s
 }
 
-func rendersVideo(scripts map[string]string) bool {
+// Editor timelines and episode pages mark a video project. Footage alone doesn't.
+func mediaProject(rel string) bool {
+	switch strings.ToLower(path.Ext(rel)) {
+	case ".otio", ".kdenlive", ".mlt", ".fcpxml":
+		return true
+	case ".md":
+		return strings.HasPrefix(rel, "episodes/")
+	}
+	return false
+}
+
+func rendersVideo(scripts map[string]string, command *regexp.Regexp) bool {
 	for _, script := range scripts {
-		if remotionScript.MatchString(scriptText.ReplaceAllString(script, "_")) {
+		if command.MatchString(scriptText.ReplaceAllString(script, "_")) {
 			return true
 		}
 	}
@@ -206,6 +264,8 @@ func (i *Inventory) stackFindings(r *Report, cfg *config.Config, registered map[
 	}
 }
 
+var mediaSkills = []string{"kling", "happy-wan", "happywan", "seedance", "lyria", "ffmpeg", "video-", "audio-", "claude-video"}
+
 func (i *Inventory) checkStack(r *Report, cfg *config.Config, id string) {
 	var family string
 	switch {
@@ -216,6 +276,11 @@ func (i *Inventory) checkStack(r *Report, cfg *config.Config, id string) {
 		family = "Postgres or Supabase"
 	case strings.HasPrefix(id, "remotion"):
 		family = "Remotion"
+	case strings.HasPrefix(id, "hyperframes"):
+		family = "HyperFrames"
+	case id == "motion-doctrine" || id == "seam-craft" ||
+		slices.ContainsFunc(mediaSkills, func(prefix string) bool { return strings.HasPrefix(id, prefix) }):
+		family = "Video/Media"
 	case strings.HasPrefix(id, "threejs") || strings.HasPrefix(id, "r3f"):
 		family = "Three.js"
 	case strings.HasPrefix(id, "blender"):

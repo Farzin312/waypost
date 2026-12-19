@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -18,7 +19,9 @@ import (
 
 const journalName = "sync-transaction.json"
 const maxJournalBytes = 34 << 20
-const maxMutations = 11 // Eight skill files, mirror, config, lock.
+
+// MaxMutations covers the files of a retired skill, its mirror, config and lock.
+const MaxMutations = 128 + 3
 
 type Mutation struct {
 	Path        string
@@ -48,7 +51,7 @@ func transactionDir(repo string) (string, error) {
 		}
 		return meta, nil
 	}
-	path, err := filepath.EvalSymlinks(repo)
+	real, err := filepath.EvalSymlinks(repo)
 	if err != nil {
 		return "", err
 	}
@@ -56,7 +59,7 @@ func transactionDir(repo string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(cache, "waypost", "sync", fmt.Sprintf("%x", sha256.Sum256([]byte(path)))), nil
+	return filepath.Join(cache, "waypost", "sync", fmt.Sprintf("%x", sha256.Sum256([]byte(real)))), nil
 }
 
 // AcquireFileLock takes an exclusive process lock. Close the returned file
@@ -128,14 +131,20 @@ func Read(repo, rel string) ([]byte, error) {
 
 func Same(a, b []byte) bool { return (a == nil) == (b == nil) && bytes.Equal(a, b) }
 
-// Mirrors are create-only. The journal can never redirect a policy write
-// through a link or install a target outside the canonical skill directory.
+// Mirrors are created or removed, never retargeted. The journal can never
+// redirect a policy write through a link, create a target outside the canonical
+// skill directory or restore a link that leaves the repository.
 func (m Mutation) valid() bool {
 	if !repopath.Valid(m.Path) || strings.EqualFold(m.Path, ".waypost.local.yaml") {
 		return false
 	}
 	if !m.SkillMirror {
 		return true
+	}
+	if m.New == nil {
+		dir := path.Dir(m.Path)
+		return m.Old != nil && m.Stage == "" && LinkInside(m.Path, string(m.Old)) &&
+			(dir == ".claude/skills" || dir == ".claude/agents" && path.Ext(m.Path) == ".md")
 	}
 	id := filepath.Base(m.Path)
 	return m.Old == nil && m.Stage == "" && m.Path == ".claude/skills/"+id && string(m.New) == "../../.agents/skills/"+id
@@ -144,6 +153,9 @@ func (m Mutation) valid() bool {
 func (t *Transaction) current(item Mutation) ([]byte, error) {
 	if item.SkillMirror {
 		if target, err := t.root.Readlink(item.Path); err == nil {
+			if err := t.realParents(item.Path); err != nil {
+				return nil, err
+			}
 			return []byte(filepath.ToSlash(target)), nil
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
@@ -178,7 +190,7 @@ func (t *Transaction) recover() error {
 	if err = json.Unmarshal(raw, &mutations); err != nil {
 		return fmt.Errorf("read sync journal: %w", err)
 	}
-	if len(mutations) == 0 || len(mutations) > maxMutations {
+	if len(mutations) == 0 || len(mutations) > MaxMutations {
 		return errors.New("invalid sync journal")
 	}
 	seen := make(map[string]bool)
@@ -209,7 +221,15 @@ func (t *Transaction) recover() error {
 		if !Same(live, item.New) {
 			return fmt.Errorf("cannot recover %s: file changed", item.Path)
 		}
-		if err := t.install(item.Path, item.Old, item.Mode); err != nil {
+		if item.SkillMirror && item.Old != nil {
+			err = t.root.Symlink(string(item.Old), item.Path)
+			if err == nil {
+				err = flushDir(filepath.Join(t.repo, filepath.Dir(item.Path)))
+			}
+		} else {
+			err = t.install(item.Path, item.Old, item.Mode)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -250,7 +270,7 @@ func (t *Transaction) commit() error {
 	if len(t.mutations) == 0 {
 		return nil
 	}
-	if len(t.mutations) > maxMutations {
+	if len(t.mutations) > MaxMutations {
 		return errors.New("too many policy files in one transaction")
 	}
 	seen := make(map[string]bool)
@@ -315,7 +335,7 @@ func (t *Transaction) commit() error {
 		if err == nil && !Same(live, item.Old) {
 			err = fmt.Errorf("%s changed before publication", item.Path)
 		}
-		if err == nil && item.SkillMirror {
+		if err == nil && item.SkillMirror && item.New != nil {
 			if err = t.root.MkdirAll(filepath.Dir(item.Path), 0o755); err == nil {
 				err = t.root.Symlink(string(item.New), item.Path)
 			}

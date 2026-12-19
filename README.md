@@ -251,8 +251,8 @@ waypost outdated
 waypost outdated --offline --format json
 ```
 
-`outdated` reports stale built-in presets, expired rule, skill, and agent
-crutches, and locally observable pin alignment. Its online mode asks Go, npm,
+`outdated` reports stale built-in presets, rule, skill, and agent crutches that
+have expired or are due within 14 days, superseded skills and agents, and locally observable pin alignment. Its online mode asks Go, npm,
 and pip about available updates for ecosystems detected at the repository root.
 Pip reports from the Python environment currently in use. `--offline` skips
 package tools. Findings exit successfully and operational errors exit with code 1.
@@ -268,6 +268,8 @@ Review a local skill with `waypost skills vet ./candidate --offline`. For GitHub
 ```bash
 waypost skills vet "github:owner/repo/tool/SKILL.md@$SHA"
 waypost skills fetch "github:owner/repo/tool/SKILL.md@$SHA" --register
+waypost skills retire old-skill          # preview
+waypost skills retire old-skill --apply  # files, mirror, registration and lock
 ```
 
 `waypost init` detects UI projects, including workspace apps and standalone HTML. Use `--ui on` before adding a manifest or `--ui off` to opt out. For an unwired project, run `waypost prepare --apply`.

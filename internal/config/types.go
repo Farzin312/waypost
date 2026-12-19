@@ -132,6 +132,24 @@ func (c Check) IsRequired() bool {
 	return BoolVal(c.Required, true)
 }
 
+// ActiveProofs lists the superseded_by references backed by a required check or
+// an enabled boundary rule.
+func (c *Config) ActiveProofs() map[string]bool {
+	proofs := make(map[string]bool)
+	if c == nil {
+		return proofs
+	}
+	for _, check := range c.Checks {
+		proofs["check:"+check.ID] = check.IsRequired()
+	}
+	if c.Boundaries.IsEnabled() {
+		for _, rule := range c.Boundaries.Rules {
+			proofs["boundary:"+rule.ID] = true
+		}
+	}
+	return proofs
+}
+
 // SkillRef declares an external or standard agent skill/tool reference.
 // Fetching/locking a skill never auto-authorizes script execution; `authorized: true`
 // must be explicitly set and reviewed.

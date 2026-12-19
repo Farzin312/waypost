@@ -54,6 +54,26 @@ type metadata struct {
 
 func key(category, id string) string { return category + ":" + id }
 
+// RetireCommand names the command that removes a definition such as skill:id. It
+// is empty for any other subject, including an id that is unsafe to repeat.
+func RetireCommand(subject string) string {
+	category, id, _ := strings.Cut(subject, ":")
+	if !config.ValidDefinitionID(id) || category != "skill" && category != "agent" {
+		return ""
+	}
+	if category == "agent" {
+		return "waypost skills retire " + id + " --agent --apply"
+	}
+	return "waypost skills retire " + id + " --apply"
+}
+
+func retireHint(subject string) string {
+	if command := RetireCommand(subject); command != "" {
+		return " with " + command
+	}
+	return ""
+}
+
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
 
 func definitionMetadata(cfg *config.Config) map[string]metadata {
@@ -98,10 +118,10 @@ func (r *Report) incomplete(subject string) {
 func (i *Inventory) Evaluate(cfg *config.Config, cm *compmap.Map, now time.Time, floor *config.Config) Report {
 	limits := cfg.GovernanceLimits()
 	registered := definitionMetadata(cfg)
-	proofs := activeProofs(cfg)
+	proofs := cfg.ActiveProofs()
 	if floor != nil {
 		limits = floor.GovernanceLimits()
-		proofs = activeProofs(floor)
+		proofs = floor.ActiveProofs()
 		for name, m := range definitionMetadata(floor) {
 			if _, exists := i.definitions[name]; exists {
 				registered[name] = m
@@ -211,7 +231,7 @@ func (r *Report) checkMetadata(name string, m metadata, components, proofs map[s
 		case m.review == "":
 			r.add("missing_review_date", name, "", "give the crutch a UTC review_after date", 1, false)
 		case today > m.review:
-			r.add("expired_crutch", name, "", "review_after "+m.review+" has passed; prune or reevaluate the crutch", 1, false)
+			r.add("expired_crutch", name, "", "review_after "+m.review+" has passed; prune or reevaluate the crutch"+retireHint(name), 1, false)
 		}
 	}
 	for _, glob := range m.paths {
@@ -226,27 +246,11 @@ func (r *Report) checkMetadata(name string, m metadata, components, proofs map[s
 	}
 	for _, replacement := range m.superseded {
 		if proofs[replacement] {
-			r.add("superseded_definition", name, replacement, "prune the definition or document the gap remaining after "+replacement, 1, false)
+			r.add("superseded_definition", name, replacement, "prune the definition"+retireHint(name)+" or document the gap remaining after "+replacement, 1, false)
 		} else {
 			r.add("missing_metadata", name, replacement, "superseded_by must reference an active required check or enabled boundary rule", 1, false)
 		}
 	}
-}
-
-func activeProofs(cfg *config.Config) map[string]bool {
-	proofs := make(map[string]bool)
-	if cfg == nil {
-		return proofs
-	}
-	for _, c := range cfg.Checks {
-		proofs["check:"+c.ID] = c.IsRequired()
-	}
-	if cfg.Boundaries.IsEnabled() {
-		for _, b := range cfg.Boundaries.Rules {
-			proofs["boundary:"+b.ID] = true
-		}
-	}
-	return proofs
 }
 
 func (r *Report) checkDefinition(name string, d definition, m metadata, managed bool, limits config.AgentsPolicyConfig) {

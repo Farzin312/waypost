@@ -259,6 +259,16 @@ boundaries:
 	}
 	r = inv.Evaluate(cfg, cm, day.Add(2*time.Minute), nil)
 	requireFindings(t, r, [2]string{"expired_crutch", "skill:old"})
+	for _, f := range r.Findings {
+		if f.Subject == "skill:old" && (f.Code == "expired_crutch" || f.Code == "superseded_definition") && !strings.Contains(f.Message, "waypost skills retire old --apply") {
+			t.Errorf("no retirement command: %+v", f)
+		}
+	}
+	for subject, want := range map[string]string{"agent:critic": "waypost skills retire critic --agent --apply", "skill:a; rm x": "", "rule:old": "", "skills": ""} {
+		if got := RetireCommand(subject); got != want {
+			t.Errorf("RetireCommand(%q) = %q", subject, got)
+		}
+	}
 	forged := r.CurrentBaseline()
 	for _, e := range forged.Entries {
 		if e.Code == "expired_crutch" {
@@ -384,7 +394,7 @@ func TestMirrorIgnoresHelperDirectoriesWithoutSkillDefinitions(t *testing.T) {
 func TestStackFamilies(t *testing.T) {
 	root := t.TempDir()
 	cfg := &config.Config{}
-	for _, id := range []string{"frontend-ui", "frontend-design", "impeccable", "tailwind-css", "react-native", "nextjs-router", "supabase-auth", "postgres-index", "threejs-scene", "r3f-ui", "blender-materials", "unreal-build"} {
+	for _, id := range []string{"frontend-ui", "frontend-design", "impeccable", "tailwind-css", "react-native", "nextjs-router", "supabase-auth", "postgres-index", "threejs-scene", "r3f-ui", "blender-materials", "unreal-build", "hyperframes-cli", "kling-4-prompting", "ffmpeg-cookbook", "video-sound"} {
 		cfg.Skills = append(cfg.Skills, config.SkillRef{ID: id, Source: "example"})
 	}
 	before, _ := Inspect(worktree(t, root), cfg, nil, time.Now())
@@ -395,6 +405,7 @@ func TestStackFamilies(t *testing.T) {
 	}
 	put(t, root, "apps/web/package.json", `{"dependencies":{"three":"1","pg":"1"}}`)
 	put(t, root, "assets/scene.blend", "")
+	put(t, root, "films/intro/package.json", `{"dependencies":{"hyperframes":"1"}}`)
 	put(t, root, "game/Engine.uproject", "{}")
 	after, _ := Inspect(worktree(t, root), cfg, nil, time.Now())
 	if has(after, "possible_stack_mismatch", "") {

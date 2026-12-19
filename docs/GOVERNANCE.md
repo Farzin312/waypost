@@ -58,7 +58,9 @@ the failure verdict. File and network limits always apply. Preview with
 
 `warn` provides diagnostics during adoption. `enforce` treats violations as blocking. `ratchet` permits recorded findings while rejecting new or larger violations. Start a ratchet with `waypost init --agents-policy ratchet` or set the mode and run `waypost skills baseline --write`. Commit `.waypost.agents-baseline.json` with policy. CI checks allowances against the target branch baseline. As debt decreases, rerun the write command to tighten or remove entries. `waypost sync` highlights opportunities to shrink the baseline or promote to enforce.
 
-A crutch expires on the UTC day after `review_after` and blocks both `ratchet` and `enforce`, including when legacy debt is grandfathered. A `superseded_by` entry identifies a replacement as `check:<id>` or `boundary:<id>`. Remove redundant definitions and their registrations together.
+A crutch expires on the UTC day after `review_after` and blocks both `ratchet` and `enforce`, including when legacy debt is grandfathered. A `superseded_by` entry identifies a replacement as `check:<id>` or `boundary:<id>`. Remove redundant definitions and their registrations together with `waypost skills retire ID`.
+
+Retirement previews by default. `--apply` removes every file under `.agents/skills/ID/`, the Claude mirror and the policy entry, then refreshes the lock. Use `--agent` for `.agents/agents/ID.md`. It stops without changes on an invalid lock, an anchored or inherited entry, a symlink in the canonical path or a mirror that leaves the repository. A mirror that is a real directory stays in place with a warning.
 
 ## UI checks and structured reports
 

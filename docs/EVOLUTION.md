@@ -1,5 +1,20 @@
 # Growing With Newer AI Models & Agents
 
+## v0.8.0
+
+- `waypost skills retire ID` previews the removal of a skill's files, Claude
+  mirror and registration. `--apply` publishes it with a refreshed lock in one
+  recoverable transaction. Use `--agent` for an agent. Links are never followed.
+- Stack checks recognize HyperFrames packages and video projects, including
+  editor timelines and pages in `episodes/`. Video, audio and generation skills
+  get a compatibility note elsewhere. A HyperFrames film needs no UI checks,
+  while an app, player or UI contract still does.
+- `waypost outdated` lists crutches due for review within 14 days and skills or
+  agents whose `superseded_by` replacement is active.
+- Policy edits keep comments at the top and bottom of `.waypost.yaml`.
+- Presets stay at 1.4.0. Existing locks, schemas and resolver version 1 are
+  unchanged. Unmodified 0.7.0 starter workflows remain recognized.
+
 ## v0.7.0
 
 - Preset 1.4.0 adds the `consequential-fork-council` invariant. Before a

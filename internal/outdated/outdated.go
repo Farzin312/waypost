@@ -17,13 +17,16 @@ import (
 )
 
 type Report struct {
-	SchemaVersion    string        `json:"schema_version"`
-	Offline          bool          `json:"offline"`
-	StalePresets     []StalePreset `json:"stale_presets"`
-	ExpiredCrutches  []Crutch      `json:"expired_crutches"`
-	PinNotes         []PinNote     `json:"pin_notes,omitempty"`
-	OutdatedPackages []Package     `json:"outdated_packages"`
-	ToolNotes        []ToolNote    `json:"tool_notes"`
+	SchemaVersion   string        `json:"schema_version"`
+	Offline         bool          `json:"offline"`
+	StalePresets    []StalePreset `json:"stale_presets"`
+	ExpiredCrutches []Crutch      `json:"expired_crutches"`
+	// Crutches due within the review window, including today.
+	ExpiringCrutches      []Crutch               `json:"expiring_crutches,omitempty"`
+	SupersededDefinitions []SupersededDefinition `json:"superseded_definitions,omitempty"`
+	PinNotes              []PinNote              `json:"pin_notes,omitempty"`
+	OutdatedPackages      []Package              `json:"outdated_packages"`
+	ToolNotes             []ToolNote             `json:"tool_notes"`
 }
 
 type StalePreset struct {
@@ -36,6 +39,15 @@ type Crutch struct {
 	ID          string `json:"id"`
 	ReviewAfter string `json:"review_after"`
 }
+
+// SupersededDefinition is a skill or agent whose replacement is already active.
+type SupersededDefinition struct {
+	Kind         string   `json:"kind"`
+	ID           string   `json:"id"`
+	SupersededBy []string `json:"superseded_by"`
+}
+
+const reviewWindowDays = 14
 
 type PinNote struct {
 	ID       string `json:"id"`
@@ -126,19 +138,40 @@ func (r *Report) inspectPolicy(view *repoview.View, cfg *config.Config, now time
 		r.StalePresets = append(r.StalePresets, StalePreset{Current: strings.TrimSpace(cfg.Extends), Latest: latest})
 	}
 	today := now.UTC().Format(time.DateOnly)
-	addExpired := func(kind, id, class, date string) {
-		if class == "crutch" && date != "" && date < today {
-			r.ExpiredCrutches = append(r.ExpiredCrutches, Crutch{Kind: kind, ID: id, ReviewAfter: date})
+	soon := now.UTC().AddDate(0, 0, reviewWindowDays).Format(time.DateOnly)
+	addCrutch := func(kind, id, class, date string) {
+		if class != "crutch" || date == "" {
+			return
+		}
+		crutch := Crutch{Kind: kind, ID: id, ReviewAfter: date}
+		if date < today {
+			r.ExpiredCrutches = append(r.ExpiredCrutches, crutch)
+		} else if date <= soon {
+			r.ExpiringCrutches = append(r.ExpiringCrutches, crutch)
+		}
+	}
+	proofs := cfg.ActiveProofs()
+	addSuperseded := func(kind, id string, replacements []string) {
+		var active []string
+		for _, replacement := range replacements {
+			if proofs[replacement] {
+				active = append(active, replacement)
+			}
+		}
+		if len(active) > 0 {
+			r.SupersededDefinitions = append(r.SupersededDefinitions, SupersededDefinition{Kind: kind, ID: id, SupersededBy: active})
 		}
 	}
 	for _, rule := range cfg.Rules {
-		addExpired("rule", rule.ID, rule.Kind, rule.ReviewAfter)
+		addCrutch("rule", rule.ID, rule.Kind, rule.ReviewAfter)
 	}
 	for _, skill := range cfg.Skills {
-		addExpired("skill", skill.ID, skill.Kind, skill.ReviewAfter)
+		addCrutch("skill", skill.ID, skill.Kind, skill.ReviewAfter)
+		addSuperseded("skill", skill.ID, skill.SupersededBy)
 	}
 	for _, agent := range cfg.Agents {
-		addExpired("agent", agent.ID, agent.Kind, agent.ReviewAfter)
+		addCrutch("agent", agent.ID, agent.Kind, agent.ReviewAfter)
+		addSuperseded("agent", agent.ID, agent.SupersededBy)
 	}
 	for _, pin := range pins.Reconcile([]pins.Input{{View: view, Pins: cfg.Pins, Configured: true}}).Pins {
 		r.PinNotes = append(r.PinNotes, PinNote{

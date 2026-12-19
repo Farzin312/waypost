@@ -270,40 +270,54 @@ func registerSkill(p *project.Snapshot, skill config.SkillRef, offline bool) ([]
 	if p.Policy == nil {
 		return nil, errors.New("--register requires .waypost.yaml")
 	}
+	edits, _, err := editPolicy(p, offline, "registering a skill", func(raw []byte) ([]byte, bool, error) {
+		next, err := syncer.RegisterSkill(raw, skill)
+		return next, true, err
+	})
+	return edits, err
+}
+
+// editPolicy plans a registration change with a matching lock and returns the
+// resulting effective config. It refuses a stale snapshot, an invalid lock and
+// any newly granted authorization. An edit that changes nothing plans nothing.
+func editPolicy(p *project.Snapshot, offline bool, action string, edit func([]byte) ([]byte, bool, error)) ([]repowrite.Mutation, *config.Config, error) {
 	old, err := repowrite.Read(p.View.Repo, config.ConfigFileName)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	lock, err := repowrite.Read(p.View.Repo, lockfile.LockFileName)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if fmt.Sprintf("%x", sha256.Sum256(old)) != p.Policy.RawRootSHA256 ||
 		(lock != nil && fmt.Sprintf("%x", sha256.Sum256(lock)) != p.LockDigest) || (lock == nil && p.Lock != nil) {
-		return nil, errors.New("policy changed during vetting")
+		return nil, nil, fmt.Errorf("policy changed before %s", action)
+	}
+	next, changed, err := edit(old)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !changed {
+		return nil, p.Config(), nil
 	}
 	if p.Lock != nil && !lockfile.VerifyParsed(p.Lock, p.LockDigest, p.Policy).Valid {
-		return nil, errors.New("repair the existing lock before registering a skill")
-	}
-	next, err := syncer.RegisterSkill(old, skill)
-	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("repair the existing lock before %s", action)
 	}
 	resolved, err := config.Load(p.View.Repo, config.LoadOptions{Mode: "ci", ReadOnly: true, Offline: offline, RequirePinnedRemote: true,
 		PinnedBuiltins: lockfile.PinnedBuiltins(p.Lock), PinnedRemoteSHAs: lockfile.PinnedRemoteSHAs(p.Lock), HasRootBytes: true, OverrideRootRaw: next})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	previous := p.Lock
 	if previous == nil {
 		previous = &lockfile.Lockfile{}
 	}
 	if len(lockfile.VerifyParsed(previous, p.LockDigest, resolved).AuthorizationEscalation) > 0 {
-		return nil, errors.New("review authorization changes with waypost upgrade before registering a skill")
+		return nil, nil, fmt.Errorf("review authorization changes with waypost upgrade before %s", action)
 	}
 	generated, err := lockfile.Marshal(lockfile.Generate(resolved))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return []repowrite.Mutation{{Path: config.ConfigFileName, Old: old, New: next}, {Path: lockfile.LockFileName, Old: lock, New: generated}}, nil
+	return []repowrite.Mutation{{Path: config.ConfigFileName, Old: old, New: next}, {Path: lockfile.LockFileName, Old: lock, New: generated}}, &resolved.Effective, nil
 }

@@ -64,6 +64,24 @@ func TestVideoPagesNeedARequest(t *testing.T) {
 	}
 }
 
+func TestPrepareDetectedHyperFrames(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "package.json"), `{"scripts":{"render":"npx hyperframes render"}}`)
+	mustWriteFile(t, filepath.Join(dir, "index.html"), "<main/>")
+	raw := command(t, 0, "prepare", "--apply", "--offline", "--dir", dir, "--format", "json")
+	var p preparation
+	if err := json.Unmarshal(raw, &p); err != nil || !p.Video || p.UI || p.Episode != "" ||
+		strings.Count(string(raw), "HyperFrames version") != 1 || strings.Contains(string(raw), "Remotion") {
+		t.Fatal(err, string(raw))
+	}
+	// A timeline earns skill compatibility, while preparation keeps its own signals.
+	dir = t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "cut.otio"), "{}")
+	if raw := command(t, 0, "prepare", "--offline", "--dir", dir, "--format", "json"); !strings.Contains(string(raw), `"video": false`) {
+		t.Fatal(string(raw))
+	}
+}
+
 func TestPrepareDetectedRemotionAddsNoEpisode(t *testing.T) {
 	dir := t.TempDir()
 	mustWriteFile(t, filepath.Join(dir, "package.json"), remotionPackage)

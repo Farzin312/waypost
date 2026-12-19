@@ -76,7 +76,7 @@ func runPrepare(args []string, w io.Writer) error {
 	}
 	plan := preparation{Phase: "new", Preset: choosePreset(p.View, p.Map), Story: *story || p.View.Files[storyPath].Regular()}
 	packages, stack := agentgov.PreparationStack(p.View)
-	plan.Video = stack["Remotion"]
+	plan.Video = stack["Remotion"] || stack["HyperFrames"]
 	if err := plan.selectVideo(p.View, *video, *episode); err != nil {
 		return err
 	}
@@ -187,6 +187,9 @@ func (r *preparation) steps(packages []agentgov.Package, stack map[string]bool) 
 	if r.Video {
 		if stack["Remotion"] {
 			add("Use the installed Remotion version and render command. Render a short range around the hardest transition before the full composition.")
+		}
+		if stack["HyperFrames"] {
+			add("Use the project's HyperFrames version. Preview the hardest transition, then render it before the full composition.")
 		}
 		if r.Episode != "" {
 			add("Use " + r.Episode + " for the viewer promise, timed script, picture and sound. Try the hardest seconds with scratch audio before production.")
@@ -349,6 +352,7 @@ func sameStarter(old, current []byte) bool {
 		{"0.6.1", "0.3.0"},
 		{"0.6.2", "0.3.1"},
 		{"0.6.3", "0.3.1"},
+		{"0.7.0", "0.3.1"},
 	} {
 		pin := []byte(source + previous.cli + "\n")
 		if !bytes.Contains(old, pin) {

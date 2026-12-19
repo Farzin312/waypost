@@ -33,8 +33,8 @@ as the audience, recurring subjects, sound palette or rights constraints.
 4. **Keep the project recoverable.** Track scripts, source links, licenses, decisions and small reproducible inputs in Git. Back up original media and editor projects with stable references. Keep proxies, caches and exports out of Git unless the project already manages them there. Split off a handoff sheet only when a collaborator needs one.
 5. **Review the delivery.** Watch the actual export on the intended display and phone speakers. Review captions, descriptions of essential visuals, flashes, credits, consent, music rights and current platform disclosure rules. Check that the opening delivers what the packaging promises. Publishing remains a separate decision.
 
-Use the project's existing editor or renderer. Detected Remotion tooling earns
-render advice. Only a video request creates a page. A React composition can
+Use the project's existing editor or renderer. Detected Remotion or
+HyperFrames tooling earns render advice. Only a video request creates a page. A React composition can
 live beside a web app. Waypost uses the nearest package to decide whether
 a new file needs UI setup. A player or web interface still needs UI checks.
 An existing repository-wide UI check can still scan the composition.

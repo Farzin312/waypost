@@ -50,6 +50,10 @@ pins:
 	if !slices.Equal(report.ExpiredCrutches, want) {
 		t.Errorf("expired crutches: %+v, want %+v", report.ExpiredCrutches, want)
 	}
+	due := []Crutch{{"rule", "today", "2025-04-01"}, {"agent", "future", "2025-04-02"}}
+	if !slices.Equal(report.ExpiringCrutches, due) || report.SupersededDefinitions != nil {
+		t.Errorf("expiring crutches: %+v, want %+v; superseded: %+v", report.ExpiringCrutches, due, report.SupersededDefinitions)
+	}
 	if len(report.PinNotes) != 1 || report.PinNotes[0].Status != "drift" || report.PinNotes[0].Observed != "1.2.0" {
 		t.Errorf("pin notes: %+v", report.PinNotes)
 	}

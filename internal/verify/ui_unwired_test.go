@@ -108,6 +108,19 @@ func TestVerifyUnwiredUISignals(t *testing.T) {
 	}
 }
 
+func TestVerifyUnwiredUIAllowsHyperFramesPages(t *testing.T) {
+	dir := uiFixture(t, "", map[string]string{"package.json": "{}"})
+	writeBoundaryFixture(t, dir, "index.html", "<main/>")
+	assertUIWiring(t, dir, Options{}, "index.html")
+	writeBoundaryFixture(t, dir, "hyperframes.json", "{}")
+	assertUIWiring(t, dir, Options{}, "")
+	gitBoundaryFixture(t, dir, "add", ".")
+	gitBoundaryFixture(t, dir, "commit", "-m", "film")
+	// A film isn't an existing interface, so a later app still needs wiring.
+	writeBoundaryFixture(t, dir, "apps/web/package.json", `{"dependencies":{"next":"1"}}`)
+	assertUIWiring(t, dir, Options{}, "apps/web/package.json")
+}
+
 func TestVerifyUnwiredUIIgnoresUnrelatedChanges(t *testing.T) {
 	dir := uiFixture(t, "", map[string]string{"index.html": "<main/>", "package.json": `{"dependencies":{"next":"1"}}`})
 	for _, rel := range []string{"README.md", "docs/index.html", "docs/App.tsx", "testdata/src/App.tsx", "src/App.test.tsx", "src/server.ts", "ui/tools.go", "tokens/build.js", "dist/index.html", "vendor/src/App.tsx"} {

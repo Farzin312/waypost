@@ -27,6 +27,8 @@ func runSkills(args []string, stdout, stderr io.Writer) int {
 			run, args = runSkillsBaseline, args[1:]
 		case "vet", "fetch":
 			run = runSkillIntake
+		case "retire":
+			run, args = runSkillRetire, args[1:]
 		}
 	}
 	exit, err := run(args, stdout)

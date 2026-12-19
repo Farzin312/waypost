@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Farzin312/waypost/internal/outdated"
 )
@@ -39,6 +40,26 @@ rules:
 	}
 	if code := Run([]string{"outdated", "--dir", dir, "--format", "xml"}, &out, &stderr); code != 1 {
 		t.Fatalf("invalid format exit %d", code)
+	}
+}
+
+func TestOutdatedTextShowsLifecycleFindings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	run := func(policy string) string {
+		mustWriteFile(t, filepath.Join(dir, ".waypost.yaml"), "schema_version: '1'\n"+policy)
+		return string(command(t, 0, "outdated", "--dir", dir, "--offline"))
+	}
+	if out := run(""); !strings.Contains(out, "No findings.") {
+		t.Fatal(out)
+	}
+	soon := time.Now().UTC().AddDate(0, 0, 7).Format(time.DateOnly)
+	if out := run("rules: [{id: near, kind: crutch, summary: Review, review_after: '" + soon + "'}]\n"); !strings.Contains(out, "rule near review due by "+soon) || strings.Contains(out, "No findings.") {
+		t.Fatal(out)
+	}
+	out := run("agents: [{id: critic, kind: invariant, purpose: context-isolation, superseded_by: ['check:guard']}]\nchecks: [{id: guard, command: 'echo ok'}]\n")
+	if !strings.Contains(out, "agent critic superseded by check:guard") || !strings.Contains(out, "waypost skills retire critic --agent --apply") || strings.Contains(out, "No findings.") {
+		t.Fatal(out)
 	}
 }
 

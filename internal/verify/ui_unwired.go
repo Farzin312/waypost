@@ -50,7 +50,7 @@ func checkUnwiredUI(head, prior, target *project.Snapshot, plan changeplan.Plan,
 
 func newUIInput(head *repoview.View, changes []changeplan.Ownership) string {
 	var manifests []string
-	composition := agentgov.CompositionScope(head)
+	composition, filmPage := agentgov.CompositionScope(head), agentgov.HTMLCompositionScope(head)
 	for _, change := range changes {
 		rel := change.Path
 		if !head.Files[rel].Regular() || !uiProjectPath(rel) {
@@ -58,7 +58,7 @@ func newUIInput(head *repoview.View, changes []changeplan.Ownership) string {
 		}
 		if path.Base(rel) == "package.json" {
 			manifests = append(manifests, rel)
-		} else if change.Status != "M" && (rel == "index.html" || isUIContract(rel) || isUIComponent(rel) && !composition(rel)) {
+		} else if change.Status != "M" && (rel == "index.html" && !filmPage(rel) || isUIContract(rel) || isUIComponent(rel) && !composition(rel)) {
 			return rel
 		}
 	}
@@ -76,10 +76,10 @@ func newUIInput(head *repoview.View, changes []changeplan.Ownership) string {
 
 // Evidence is broader than the signals for new UI. Templates, stylesheets and
 // nested pages show that a project had an interface before Waypost could wire it.
-// Components and styles of a video composition do not.
+// Components and styles of a video composition do not, nor do HyperFrames pages.
 func containsUI(view *repoview.View) bool {
 	var manifests []string
-	composition := agentgov.CompositionScope(view)
+	composition, filmPage := agentgov.CompositionScope(view), agentgov.HTMLCompositionScope(view)
 	for rel, file := range view.Files {
 		if !file.Regular() || !uiProjectPath(rel) {
 			continue
@@ -89,8 +89,12 @@ func containsUI(view *repoview.View) bool {
 			continue
 		}
 		switch path.Ext(rel) {
-		case ".html", ".astro":
+		case ".astro":
 			return true
+		case ".html":
+			if !filmPage(rel) {
+				return true
+			}
 		case ".css", ".scss", ".sass", ".less":
 			if !composition(rel) {
 				return true

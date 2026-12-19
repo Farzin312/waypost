@@ -607,6 +607,14 @@ func (s *inspection) inspectGovernance(cfg *config.Config, cm *compmap.Map, now 
 		if f.Code == "superseded_definition" {
 			hint = "prune the definition after validating the replacement"
 		}
+		if command := agentgov.RetireCommand(f.Subject); command != "" {
+			switch f.Code {
+			case "superseded_definition":
+				hint = "after validating the replacement, run " + command
+			case "expired_crutch":
+				hint = "extend review_after if still needed, or run " + command
+			}
+		}
 		s.Items = append(s.Items, Item{Kind: f.Code, Subject: f.Subject, Detail: f.Message, Hint: hint, Severity: severity})
 	}
 	if report.Mode != "ratchet" || baseline == nil || report.Blocking > 0 || report.Incomplete {
