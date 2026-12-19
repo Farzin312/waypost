@@ -91,6 +91,7 @@ esac
 		{"0.6.0", "0.3.0", "0.3.1"},
 		{"0.6.1", "0.3.0", "0.3.1"},
 		{"0.6.2", "0.3.1", "0.3.0"},
+		{"0.6.3", "0.3.1", "0.3.0"},
 	} {
 		pin := pair.pin
 		previous := strings.Replace(currentUI, "waypost@v"+version.CLIVersion, "waypost@v"+pin, 1)
@@ -420,6 +421,7 @@ func TestPrepareRefreshesOnlyExactGeneratedAdvice(t *testing.T) {
 		if line == old {
 			content = strings.Replace(content, old, preparationPointer, 1)
 		}
+		content = strings.Replace(content, agentsEndMarker, councilPointer+"\n"+agentsEndMarker, 1)
 		if got, err := os.ReadFile(file); err != nil || string(got) != content {
 			t.Fatalf("entry point: %s, %v", got, err)
 		}

@@ -19,7 +19,7 @@ const (
 
 // CLIVersion and Commit may be overridden at link time via -ldflags.
 var (
-	CLIVersion = "0.6.3"
+	CLIVersion = "0.7.0"
 	Commit     = "dev"
 )
 

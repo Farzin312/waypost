@@ -34,7 +34,7 @@ rules:
 	}
 	out.Reset()
 	if code := Run([]string{"outdated", "--dir", dir, "--offline"}, &out, &stderr); code != 0 ||
-		!strings.Contains(out.String(), "past review date passed") || !strings.Contains(out.String(), "builtin:base@1.3.0") {
+		!strings.Contains(out.String(), "past review date passed") || !strings.Contains(out.String(), "builtin:base@1.4.0") {
 		t.Fatalf("text report exit %d: stdout=%s stderr=%s", code, &out, &stderr)
 	}
 	if code := Run([]string{"outdated", "--dir", dir, "--format", "xml"}, &out, &stderr); code != 1 {

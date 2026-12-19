@@ -23,13 +23,13 @@ type BuiltinRef struct {
 	Raw     []byte
 }
 
-const LatestVersion = "1.3.0"
+const LatestVersion = "1.4.0"
 
 var catalog = map[string]map[string]string{
-	"base":            {"1.0.0": "base.yaml", "1.1.0": "base-1.1.0.yaml", "1.2.0": "base-1.2.0.yaml", "1.3.0": "base-1.3.0.yaml"},
-	"app-ts":          {"1.0.0": "app-ts.yaml", "1.1.0": "app-ts-1.1.0.yaml", "1.2.0": "app-ts-1.2.0.yaml", "1.3.0": "app-ts-1.3.0.yaml"},
-	"app-ui":          {"1.2.0": "app-ui-1.2.0.yaml", "1.3.0": "app-ui-1.3.0.yaml"},
-	"polyglot-native": {"1.0.0": "polyglot-native.yaml", "1.1.0": "polyglot-native-1.1.0.yaml", "1.2.0": "polyglot-native-1.2.0.yaml", "1.3.0": "polyglot-native-1.3.0.yaml"},
+	"base":            {"1.0.0": "base.yaml", "1.1.0": "base-1.1.0.yaml", "1.2.0": "base-1.2.0.yaml", "1.3.0": "base-1.3.0.yaml", "1.4.0": "base-1.4.0.yaml"},
+	"app-ts":          {"1.0.0": "app-ts.yaml", "1.1.0": "app-ts-1.1.0.yaml", "1.2.0": "app-ts-1.2.0.yaml", "1.3.0": "app-ts-1.3.0.yaml", "1.4.0": "app-ts-1.4.0.yaml"},
+	"app-ui":          {"1.2.0": "app-ui-1.2.0.yaml", "1.3.0": "app-ui-1.3.0.yaml", "1.4.0": "app-ui-1.4.0.yaml"},
+	"polyglot-native": {"1.0.0": "polyglot-native.yaml", "1.1.0": "polyglot-native-1.1.0.yaml", "1.2.0": "polyglot-native-1.2.0.yaml", "1.3.0": "polyglot-native-1.3.0.yaml", "1.4.0": "polyglot-native-1.4.0.yaml"},
 }
 
 func Floating(ref string) bool {

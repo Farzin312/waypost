@@ -25,7 +25,6 @@ import (
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/repowrite"
 	"github.com/Farzin312/waypost/internal/syncer"
-	"github.com/Farzin312/waypost/internal/upgrade"
 	"github.com/Farzin312/waypost/internal/verify"
 	"github.com/Farzin312/waypost/internal/version"
 )
@@ -1037,78 +1036,6 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
-}
-
-func runUpgrade(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
-	dir := fs.String("dir", ".", "repository root directory")
-	to := fs.String("to", "", "new exact preset reference")
-	target := fs.String("target", "", "optional new extends reference (e.g., builtin:app-ts@1.0.0, github:org/repo/preset.yaml@v1, or ../preset.yaml)")
-	dryRun := fs.Bool("dry-run", true, "preview upgrade plan without modifying files")
-	apply := fs.Bool("apply", false, "write updated .waypost.yaml and .waypost.lock")
-	offline := fs.Bool("offline", false, "restrict remote preset resolution to verified local cache")
-	format := fs.String("format", "text", "output format: text or json")
-	if err := parseCommandFlags(fs, args, stdout); err != nil {
-		return err
-	}
-	_ = dryRun // --apply overrides default dry-run
-	if *to != "" {
-		if *target != "" && *target != *to {
-			return errors.New("--to and --target differ")
-		}
-		*target = *to
-	}
-
-	absDir, err := filepath.Abs(*dir)
-	if err != nil {
-		return err
-	}
-
-	plan, err := upgrade.Run(absDir, upgrade.Options{
-		Target:  *target,
-		Apply:   *apply,
-		Offline: *offline,
-	})
-	if err != nil {
-		return err
-	}
-
-	if *format == "json" {
-		return writeJSON(stdout, plan)
-	}
-
-	modeLabel := "DRY-RUN"
-	if plan.Applied {
-		modeLabel = "APPLIED"
-	}
-	fmt.Fprintf(stdout, "Waypost Upgrade [%s] (changed=%v)\n", modeLabel, plan.Changed)
-	fmt.Fprintf(stdout, "  extends:       %s -> %s\n", nonEmpty(plan.PreviousExtends, "(none)"), nonEmpty(plan.TargetExtends, "(none)"))
-	fmt.Fprintf(stdout, "  policy_digest: %s -> %s\n", shortHash(plan.PreviousPolicyDigest), shortHash(plan.NewPolicyDigest))
-	if plan.NewLockDigest != "" {
-		fmt.Fprintf(stdout, "  lock_digest:   %s -> %s\n", shortHash(plan.PreviousLockDigest), shortHash(plan.NewLockDigest))
-	}
-	printList(stdout, "  added_rules", plan.AddedRules)
-	printList(stdout, "  removed_rules", plan.RemovedRules)
-	printList(stdout, "  changed_rules", plan.ChangedRules)
-	printList(stdout, "  added_checks", plan.AddedChecks)
-	printList(stdout, "  removed_checks", plan.RemovedChecks)
-	printList(stdout, "  changed_checks", plan.ChangedChecks)
-	if len(plan.Warnings) > 0 {
-		fmt.Fprintln(stdout, "  Warnings:")
-		for _, wn := range plan.Warnings {
-			fmt.Fprintf(stdout, "    ! %s\n", wn)
-		}
-	}
-	if len(plan.PermissionChanges) > 0 {
-		fmt.Fprintln(stdout, "  WARNING — permission/authorization changes:")
-		for _, pc := range plan.PermissionChanges {
-			fmt.Fprintf(stdout, "    ! %s\n", pc)
-		}
-	}
-	if !plan.Applied && plan.Changed {
-		fmt.Fprintln(stdout, "\nRe-run with --apply to update .waypost.yaml and .waypost.lock.")
-	}
-	return nil
 }
 
 func writeJSON(w io.Writer, v any) error {

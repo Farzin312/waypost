@@ -169,6 +169,8 @@ func TestStarterPolicyOwnership(t *testing.T) {
 				if tc.legacy {
 					before = strings.Replace(before, "Waypost v1 project policy.", "Waypost v1 repository contract.", 1)
 					before = strings.ReplaceAll(before, " # waypost:until-script", "")
+					// Starters from before 0.6.2 always pinned preset 1.3.0.
+					before = strings.Replace(before, "@1.4.0", "@1.3.0", 1)
 				}
 				if tc.custom {
 					before += "# Manual policy\n"

@@ -43,4 +43,4 @@ Target applications remain in whatever language best fits their domain (TypeScri
 
 ## Independent Versioning for Clean Rollback
 
-`cli_version`, `schema_version`, and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock`, and `receipt.v1.json`. Because upgrades only touch `.waypost.yaml` and `.waypost.lock`, `git revert` always restores the previous verified state cleanly.
+`cli_version`, `schema_version`, and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock`, and `receipt.v1.json`. Because upgrades only touch `.waypost.yaml`, `.waypost.lock` and the managed block of an existing `AGENTS.md`, `git revert` always restores the previous verified state cleanly.

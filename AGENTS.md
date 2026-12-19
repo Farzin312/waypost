@@ -18,5 +18,6 @@
 - Use `waypost spec --component ID` and `waypost history` for contracts, changes and possible reuse. Create an original when it better fits the brief.
 - Inspect architecture with `waypost graph` and reconcile policy with `waypost sync --apply`.
 - Run `waypost skills` before creating or changing skills or repo agents.
+- On consequential multi-option forks (architecture, UX, story, strategy), weigh independent perspectives before committing and record rejected options.
 - Run `waypost verify` before reporting completion. Policy lives in `.waypost.yaml` and `.waypost.lock`.
 <!-- waypost:end -->

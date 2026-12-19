@@ -11,7 +11,7 @@
       "code": "module_size_limit",
       "path": "internal/cli/cli.go",
       "fingerprint": "6257d7de12c9e79b2b3742ce47115af7cbccbc1a2de04eec98d37cda22f9de0c",
-      "count": 1152
+      "count": 1079
     },
     {
       "code": "module_size_limit",

@@ -174,7 +174,7 @@ func TestSyncPolyglotNativeScaffold(t *testing.T) {
 	if got := Run(args, &out, &stderr); got != 0 || strings.Contains(out.String(), "stale_component") {
 		t.Fatalf("config-only example reported actionable drift: exit=%d stdout=%s stderr=%s", got, &out, &stderr)
 	}
-	if !strings.Contains(out.String(), "preset_outdated") || !strings.Contains(out.String(), "run: waypost upgrade --to builtin:polyglot-native@1.3.0 --apply") {
+	if !strings.Contains(out.String(), "preset_outdated") || !strings.Contains(out.String(), "run: waypost upgrade --to builtin:polyglot-native@1.4.0 --apply") {
 		t.Fatalf("missing stale preset advisory: %s", &out)
 	}
 	if after, err := os.ReadFile(lockPath); err != nil || !bytes.Equal(before, after) {

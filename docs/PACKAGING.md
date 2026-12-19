@@ -31,7 +31,7 @@ Skill intake downloads only the pinned `SKILL.md` and directly linked
 It never runs scripts or hooks. The optional `sha256` pins the installed
 `SKILL.md`, and `version` records the source repository and short commit ID.
 
-Waypost 0.6.2 and 0.6.3 carry the UI 0.3.1 source and npm lockfile from
+Waypost 0.6.2 through 0.7.0 carry the UI 0.3.1 source and npm lockfile from
 [`packages/ui`](../packages/ui) in the Go binary. It excludes npm dependencies,
 tests, browsers and built assets. A fresh UI setup needs npm and a compatible
 Node release (22.22.2+, 24.15+ or 26+). The installer builds in isolation with

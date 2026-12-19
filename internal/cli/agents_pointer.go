@@ -14,6 +14,8 @@ const preparationPointer = "- In this project only, infer flags from the brief a
 // Refresh this exact generated line only inside the managed block.
 const previousPreparationPointer = "- In this project only, choose flags from the brief and run `waypost prepare --apply` once before a new build, major phase, first UI or tooling change. Use `--ui on` for a planned interface, `--story` for narrative, `--episode slug` for video and `--ci` for new GitHub CI. Review tools, skills and checks with `waypost doctor`. Skip setup for routine fixes, questions and planning."
 
+const councilPointer = "- On consequential multi-option forks (architecture, UX, story, strategy), weigh independent perspectives before committing and record rejected options."
+
 func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation, error) {
 	const file = "AGENTS.md"
 	block := strings.Join([]string{
@@ -25,6 +27,7 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 		"- Use `waypost spec --component ID` and `waypost history` for contracts, changes and possible reuse. Create an original when it better fits the brief.",
 		"- Inspect architecture with `waypost graph` and reconcile policy with `waypost sync --apply`.",
 		"- Run `waypost skills` before creating or changing skills or repo agents.",
+		councilPointer,
 		"- Run `waypost verify` before reporting completion. Policy lives in `.waypost.yaml` and `.waypost.lock`.",
 		agentsEndMarker,
 	}, "\n")
@@ -52,12 +55,11 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 		previous := "\n" + previousPreparationPointer + "\n"
 		switch {
 		case strings.Contains(body, previous):
-			updated = text[:start] + strings.Replace(body, previous, "\n"+preparationPointer+"\n", 1) + text[end:]
-		case strings.Contains(body, "waypost prepare"):
-			return "unchanged", nil, nil
-		default:
-			updated = text[:end] + preparationPointer + "\n" + text[end:]
+			body = strings.Replace(body, previous, "\n"+preparationPointer+"\n", 1)
+		case !strings.Contains(body, "waypost prepare"):
+			body += preparationPointer + "\n"
 		}
+		updated = text[:start] + withCouncilPointer(body) + text[end:]
 	default:
 		updated = text[:start] + block + text[end+len(agentsEndMarker):]
 	}
@@ -65,4 +67,62 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 		return "unchanged", nil, nil
 	}
 	return status, []repowrite.Mutation{{Path: file, Old: existing, New: []byte(updated)}}, nil
+}
+
+// withCouncilPointer adds the council line to a managed block body unless the
+// block already covers it, including in reworded or rewrapped text. Every
+// existing line keeps its bytes.
+func withCouncilPointer(body string) string {
+	seen := strings.Join(strings.Fields(strings.ToLower(body)), " ")
+	if strings.Contains(seen, "consequential multi-option forks") || strings.Contains(seen, "weigh independent perspectives") {
+		return body
+	}
+	newline := "\n"
+	if strings.Contains(body, "\r\n") {
+		newline = "\r\n"
+	}
+	offset := 0
+	for line := range strings.Lines(body) {
+		if strings.HasPrefix(line, "- ") && strings.Contains(line, "waypost verify") {
+			return body[:offset] + councilPointer + newline + body[offset:]
+		}
+		offset += len(line)
+	}
+	if !strings.HasSuffix(body, "\n") {
+		body += newline
+	}
+	return body + councilPointer + newline
+}
+
+// refreshAgentsPointer updates an existing managed block after a policy upgrade.
+// Projects without a regular AGENTS.md or without Waypost markers opted out of
+// the block, so they are left alone. With apply false it only reports.
+func refreshAgentsPointer(repo string, apply bool) (string, error) {
+	info, err := os.Lstat(filepath.Join(repo, "AGENTS.md"))
+	if errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	raw, err := repowrite.Read(repo, "AGENTS.md")
+	if err != nil {
+		return "", err
+	}
+	if text := string(raw); !strings.Contains(text, agentsBeginMarker) && !strings.Contains(text, agentsEndMarker) {
+		return "", nil
+	}
+	status, changes, err := planAgentsPointer(repo, true)
+	if err != nil || len(changes) == 0 {
+		return status, err
+	}
+	if !apply {
+		return "pending pointer block refresh (existing instructions preserved)", nil
+	}
+	tx, close, err := repowrite.Acquire(repo)
+	if err != nil {
+		return "", err
+	}
+	defer close()
+	return status, tx.Commit(changes...)
 }

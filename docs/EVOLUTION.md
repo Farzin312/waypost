@@ -1,5 +1,18 @@
 # Growing With Newer AI Models & Agents
 
+## v0.7.0
+
+- Preset 1.4.0 adds the `consequential-fork-council` invariant. Before a
+  hard-to-reverse choice that no single test settles, weigh independent
+  perspectives, then record the choice, the rejected options and what would
+  reopen it. The rule names no model or vendor and adds no command.
+- `waypost prepare --apply` and `waypost upgrade --apply` add one matching line
+  to an existing Waypost block in `AGENTS.md`. Custom lines stay in place and
+  repeated runs change nothing. The upgrade preview reports the pending
+  refresh. Files that are absent, linked or have no Waypost markers are left alone.
+- Presets 1.0.0 to 1.3.0, existing locks, and schema and resolver version 1
+  are unchanged. Unmodified 0.6.3 starter workflows remain recognized.
+
 ## v0.6.3
 
 Release builds stage all five binaries outside the checkout. Each binary
