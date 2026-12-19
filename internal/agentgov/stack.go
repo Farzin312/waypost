@@ -21,7 +21,7 @@ var (
 	remotionScript = regexp.MustCompile(rendererCommand +
 		`remotion\s+(?:render|still|studio|bundle)(?:[\s;&|]|$)`)
 	hyperFramesScript = regexp.MustCompile(rendererCommand +
-		`(?:@heygen/)?hyperframes(?:@[^\s;&|]+)?\s+(?:render|studio|preview|capture)(?:[\s;&|]|$)`)
+		`hyperframes(?:@[^\s;&|]+)?\s+(?:render|studio|preview)(?:[\s;&|]|$)`)
 )
 
 const rendererCommand = `(?:^|[;&|\n])\s*(?:(?:\w+=\S*|npx|bunx|pnpx|cross-env|npm exec|bun x|(?:pnpm|yarn)(?: exec| dlx| run)?|-\S*)\s+)*` +
@@ -31,8 +31,9 @@ var hyperFramesConfigs = []string{"hyperframes.json", "hyperframes.config.js", "
 
 // A page, player or app shell needs UI checks even when it also renders video.
 var appDependencies = []string{
-	"next", "expo", "vite", "react-native", "react-scripts", "astro", "gatsby", "react-router", "react-router-dom",
-	"@remix-run/react", "electron", "parcel", "webpack-dev-server", "@remotion/player", "@hyperframes/player",
+	"next", "nuxt", "expo", "vite", "react-native", "react-scripts", "astro", "gatsby", "react-router", "react-router-dom",
+	"@remix-run/react", "@angular/core", "@sveltejs/kit", "@tanstack/react-router", "@tanstack/start",
+	"electron", "parcel", "webpack", "webpack-dev-server", "@rspack/core", "@remotion/player", "@hyperframes/player",
 }
 
 type Package struct {
@@ -181,7 +182,7 @@ func scanStack(view *repoview.View, paths []string, remaining int) *stack {
 		if remotion {
 			s.found["Remotion"] = true
 		}
-		hyperFrames := has("hyperframes") || has("@heygen/hyperframes") || rendersVideo(p.Scripts, hyperFramesScript) ||
+		hyperFrames := has("hyperframes") || has("@hyperframes/producer") || has("@hyperframes/engine") || rendersVideo(p.Scripts, hyperFramesScript) ||
 			slices.ContainsFunc(hyperFramesConfigs, func(name string) bool { return view.Files[path.Join(dir, name)].Regular() })
 		if hyperFrames {
 			s.found["HyperFrames"] = true

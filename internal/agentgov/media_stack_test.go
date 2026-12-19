@@ -14,11 +14,12 @@ func TestHyperFramesPackageSurfaces(t *testing.T) {
 		video, ui                  bool
 	}{
 		{"package", `"hyperframes":"1"`, "", "", true, false},
-		{"scoped package", react + `,"@heygen/hyperframes":"1"`, "", "", true, false},
+		{"producer package", react + `,"@hyperframes/producer":"1"`, "", "", true, false},
+		{"engine package", react + `,"@hyperframes/engine":"1"`, "", "", true, false},
 		{"three composition", react + `,"hyperframes":"1","three":"1"`, "", "", true, false},
 		{"render script", "", "npx --yes hyperframes@latest render -o out.mp4", "", true, false},
 		{"preview script", react, "CI=1 pnpm exec hyperframes preview", "", true, false},
-		{"local binary", "", "tsc && node_modules/.bin/hyperframes capture # final", "", true, false},
+		{"local binary", "", "tsc && node_modules/.bin/hyperframes render # final", "", true, false},
 		{"studio script", "", "hyperframes studio", "", true, false},
 		{"json config", "", "", "hyperframes.json", true, false},
 		{"js config", react, "", "hyperframes.config.js", true, false},
@@ -28,10 +29,12 @@ func TestHyperFramesPackageSurfaces(t *testing.T) {
 		{"quoted text", react, "echo 'x; hyperframes render'", "", false, true},
 		{"argument", react, "echo hyperframes render", "", false, true},
 		{"comment", react, "node x.js # ; hyperframes render", "", false, true},
+		{"capture subcommand", react, "npx hyperframes capture http://localhost:3000", "", false, true},
 		{"other subcommand", react, "hyperframes lint", "", false, true},
 		{"similar command", react, "hyperframes-lint render", "", false, true},
 
 		{"Next app", react + `,"hyperframes":"1","next":"16"`, "", "", true, true},
+		{"webpack app", react + `,"hyperframes":"1","webpack":"5"`, "", "", true, true},
 		{"player app", react + `,"hyperframes":"1","@hyperframes/player":"1"`, "", "", true, true},
 		{"2D game", `"phaser":"3","hyperframes":"1"`, "", "hyperframes.json", true, true},
 		{"contract", `"hyperframes":"1"`, "", UIContractPath, true, true},

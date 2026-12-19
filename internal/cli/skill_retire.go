@@ -270,7 +270,7 @@ func (r *retirement) findSkill() error {
 		switch {
 		case err != nil:
 			return err
-		case d.Name() == ".git":
+		case strings.EqualFold(d.Name(), ".git"):
 			return fmt.Errorf("refusing to remove the nested Git checkout at %q", path.Dir(rel))
 		case d.IsDir():
 			r.dirs = append(r.dirs, rel)
