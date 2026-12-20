@@ -1,0 +1,150 @@
+// Package decisions reads project decision records without executing code.
+//
+// Records are optional. A repository without any behaves as if this package
+// did not exist, and a file without metadata is reported as a pointer whose
+// status stays unknown.
+package decisions
+
+import (
+	"cmp"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/Farzin312/waypost/internal/compmap"
+	"github.com/Farzin312/waypost/internal/repoview"
+)
+
+const (
+	// MaxFileBytes bounds each decision file.
+	MaxFileBytes = 64 << 10
+	// SharedFile may hold one record in frontmatter or one per section.
+	SharedFile = "design/decisions.md"
+)
+
+// Record is one project decision. An empty Status means none was recorded.
+type Record struct {
+	ID         string   `json:"id,omitempty"`
+	Title      string   `json:"title,omitempty"`
+	Status     string   `json:"status,omitempty"`
+	Date       string   `json:"date,omitempty"`
+	Lens       string   `json:"lens,omitempty"`
+	Scope      []string `json:"scope,omitempty"`
+	ReopenWhen string   `json:"reopen_when,omitempty"`
+	Learned    string   `json:"learned,omitempty"`
+	Supersedes string   `json:"supersedes,omitempty"`
+	Path       string   `json:"path,omitempty"`
+}
+
+// Superseded also recognizes the common "superseded by ADR-0002" form.
+func (r Record) Superseded() bool {
+	words := strings.FieldsFunc(r.Status, func(c rune) bool { return !unicode.IsLetter(c) })
+	return len(words) > 0 && strings.EqualFold(words[0], "superseded")
+}
+
+// Result holds the sorted records and one concise diagnostic per unreadable
+// file or section.
+type Result struct {
+	Records     []Record
+	Diagnostics []string
+}
+
+// Discover reads regular Markdown files in docs/decisions and adr, plus
+// design/decisions.md. Malformed input becomes a diagnostic, never an error.
+func Discover(view *repoview.View) Result {
+	var out Result
+	for _, rel := range view.Paths() {
+		if !isDecisionFile(rel) || !view.Files[rel].Regular() {
+			continue
+		}
+		raw, err := view.Read(rel, MaxFileBytes)
+		if err != nil {
+			out.Diagnostics = append(out.Diagnostics, "decision record "+brief(err.Error()))
+			continue
+		}
+		records, problems := parse(rel, raw)
+		out.Records = append(out.Records, records...)
+		for _, problem := range problems {
+			out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("decision record %q: %s", rel, brief(problem.Error())))
+		}
+	}
+	slices.SortStableFunc(out.Records, func(a, b Record) int {
+		if (a.ID == "") != (b.ID == "") {
+			if a.ID == "" {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Title, b.Title))
+	})
+	return out
+}
+
+func isDecisionFile(rel string) bool {
+	if rel == SharedFile {
+		return true
+	}
+	dir, name := path.Split(rel)
+	if (dir != "docs/decisions/" && dir != "adr/") || path.Ext(name) != ".md" {
+		return false
+	}
+	return !strings.EqualFold(name, "README.md") && !strings.EqualFold(name, "template.md") && !strings.EqualFold(name, "_template.md")
+}
+
+// Active drops superseded records. Records with an unknown status remain.
+func Active(records []Record) []Record {
+	var out []Record
+	for _, r := range records {
+		if !r.Superseded() {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// SelectForChanges returns active records scoped to the changed paths or
+// components, then active records without a scope. The count covers relevant
+// records beyond limit. Records scoped elsewhere are not counted.
+func SelectForChanges(records []Record, affectedPaths, components []string, limit int) ([]Record, int) {
+	var scoped, global []Record
+	for _, r := range Active(records) {
+		switch {
+		case len(r.Scope) == 0:
+			global = append(global, r)
+		case slices.ContainsFunc(r.Scope, func(scope string) bool { return matches(scope, affectedPaths, components) }):
+			scoped = append(scoped, r)
+		}
+	}
+	selected := append(scoped, global...)
+	keep := min(len(selected), max(0, limit))
+	return selected[:keep], len(selected) - keep
+}
+
+func matches(scope string, paths, components []string) bool {
+	scope = strings.TrimSpace(scope)
+	if scope == "" {
+		return false
+	}
+	if slices.Contains(components, scope) {
+		return true
+	}
+	prefix := path.Clean(strings.ReplaceAll(scope, "\\", "/"))
+	if prefix == "." {
+		return len(paths) > 0
+	}
+	globs := compmap.CompileGlobs([]string{prefix, prefix + "/**"})
+	return slices.ContainsFunc(paths, func(rel string) bool {
+		// The literal comparison covers names such as app/[id].
+		return rel == prefix || strings.HasPrefix(rel, prefix+"/") || compmap.MatchCompiled(globs, rel)
+	})
+}
+
+func brief(message string) string {
+	message = strings.Join(strings.Fields(message), " ")
+	if runes := []rune(message); len(runes) > 160 {
+		return string(runes[:157]) + "..."
+	}
+	return message
+}

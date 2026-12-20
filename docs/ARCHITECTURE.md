@@ -1,29 +1,30 @@
-# Waypost Architecture (v1 Contract)
+# Waypost Architecture (v1 Contract · CLI v0.9.0)
 
-Waypost is a single-binary, pure-Go (`CGO_ENABLED=0`) control plane for **agent-first repositories**. It replaces vendored per-repo delivery scripts and bloated passive markdown rules with three small, deterministic primitives:
+Waypost is a single-binary, pure-Go (`CGO_ENABLED=0`) control plane for **agent-first repositories**. It replaces vendored per-repo delivery scripts and bloated passive markdown rules with small, deterministic, offline-first primitives:
 
-1. **Inheritable Policy & Frozen Lockfile** (`.waypost.yaml` + `.waypost.lock`)
-2. **Honest Component Map ("What Builds on What")** (`waypost context`)
-3. **Fail-Closed Verification & Provenance Receipts** (`waypost verify` → `receipt.v1.json`)
+1. **Inheritable Policy & Frozen Lockfile** (`.waypost.yaml` + `.waypost.lock`, Preset `1.4.0`)
+2. **Honest Component Map, Architecture Graph & Decision Inheritance** (`waypost context`, `waypost graph`, `waypost decisions`, `waypost spec`, `waypost history`)
+3. **Agent Skill/Guard Governance & Optional UI/Video Gates** (`waypost skills`, `waypost guard`, `waypost ui`, `waypost video`)
+4. **Fail-Closed Verification & Provenance Receipts** (`waypost verify` → `receipt.v1.json`)
 
-## Strict v1 Scope
+## Surface & Modularity (v0.9.0)
 
-Waypost v1 intentionally ships a tight, auditable surface:
+Waypost preserves the v1 schema contract (`schema_version: "1"`, `resolver_version: "1"`) while growing cleanly through pure-Go, boundary-checked internal packages (`waypost-boundaries` enforced on itself with zero cycles):
 
-- **5 CLI commands:** `init`, `context`, `verify`, `upgrade`, `version`
-- **3 versioned JSON schemas:** `waypost.v1.schema.json`, `lock.v1.schema.json`, `receipt.v1.schema.json`
-- **3 embedded presets:** `builtin:base@1.0.0`, `builtin:app-ts@1.0.0`, `builtin:polyglot-native@1.0.0`
-- **1 composite GitHub Action:** `action/action.yml`
+- **Core commands:** `init`, `prepare`, `doctor`, `context` (with `--changed`), `decisions`, `graph`, `spec`, `history`, `sync`, `outdated`, `skills` (`vet` / `fetch` / `retire` / `baseline`), `guard`, `pins`, `ui`, `video`, `verify`, `upgrade`, `version`
+- **Versioned JSON schemas:** `waypost.v1.schema.json`, `lock.v1.schema.json`, `receipt.v1.schema.json`, `spec.v1.schema.json`, `history.v1.schema.json`, `pins.v1.schema.json`
+- **Embedded presets (`1.0.0`–`1.4.0`, older versions byte-immutable):** `builtin:base`, `builtin:app-ts`, `builtin:app-ui`, `builtin:polyglot-native`
+- **Bundled optional UI module:** `packages/ui` (`waypost-ui`, auto-provisioned only for UI projects; zero Node dependency for non-UI repos)
+- **Composite GitHub Action:** `action/action.yml`
 
-### Explicitly Deferred Beyond v1
+### Explicitly Kept Out of Waypost Core
 
-To avoid premature complexity, v1 explicitly does **not** include:
+To keep Waypost fast, deterministic, vendor-neutral, and offline-verifiable in CI, core intentionally does **not** include:
 
 - Multi-parent / diamond preset inheritance (v1 enforces single-parent `extends` only)
-- Client-specific hook compilers (Claude/Cursor/Codex hook syntax varies across releases)
-- Built-in MCP server, cockpit UI, or dashboard server
-- Cross-family AI review orchestration or sandbox container runtimes
-- Static skill/prompt "security scanners" marketed as security boundaries
+- Online skill discovery, automatic upstream package installation, or LLM inference / cross-family council orchestration (those belong in user-level harness tooling, while Waypost owns deterministic offline policy, decision surfacing, and verification)
+- Client-specific hook compilers or background daemons/watchers
+- Hardcoded house visual styles or regex prose/copy-slop linters
 
 ## Policy Authority & Threat Model
 
@@ -33,14 +34,14 @@ Passive markdown rules fail reliably under long context and agent drift, and **a
 2. **Both Sides of Renames & Deletions:** Diff evaluation uses `git diff -M --name-status` and inspects both `old_path` and `new_path` on renames/copies as well as deletions, preventing a PR from moving a file out of a trust boundary to evade checks.
 3. **Fail-Closed Escalation:** Unmapped changed paths (when `fail_closed_on_unmapped: true`), missing merge-bases, or edits to `.waypost.yaml`, `.waypost.lock`, `.github/workflows/**`, or `trust_paths` escalate automatically to full repository verification.
 4. **Zero Local-Override Leakage in CI:** `.waypost.local.yaml` is gitignored and strictly ignored in `--mode ci` (`local_override_ignored: true` in the receipt).
-5. **Honest 4-State Receipts & Redaction:** Every check reports strictly `PASS`, `FAIL`, `WARN`, or `SKIP`. Unavailable required binaries (`requires_bin`) fail closed as `FAIL`, never `PASS` or `SKIP`. Captured excerpts are bounded and scrubbed for common credential patterns before writing `receipt.v1.json`.
+5. **Honest 4-State Receipts, Bounded Reads & Redaction:** Every check reports strictly `PASS`, `FAIL`, `WARN`, or `SKIP`. Unavailable required binaries (`requires_bin`) fail closed as `FAIL`, never `PASS` or `SKIP`. Decision records (`internal/decisions`) are strictly bounded read-only evidence (never executable authority) and omitted completely when absent. Captured excerpts are bounded and scrubbed for common credential patterns before writing `receipt.v1.json`.
 
 ## Why Pure Go for Waypost (While Target Apps Stay Polyglot)
 
-Waypost is written in **Pure Go (`CGO_ENABLED=0`)** because the harness itself must run identically on macOS, Linux CI runners, and Windows developer machines with zero Node/Python/Ruby runtime version friction, sub-50ms startup, deterministic cross-compilation, and strong AI-assisted maintainability.
+Waypost is written in **Pure Go (`CGO_ENABLED=0`)** because the harness itself must run identically on macOS, Linux CI runners, and Windows developer machines with zero Node/Python/Ruby runtime version friction, sub-50ms startup, deterministic cross-compilation, and strong AI-assisted maintainability. Pure leaf packages (`internal/version`, `internal/presets`, `internal/shellcmd`, `internal/remote`) stay zero-dependency by enforced boundary rule.
 
-Target applications remain in whatever language best fits their domain (TypeScript/React Native/Expo, Unreal C++, Rust, Python, Go). Waypost never forces an application's stack—it adapts to each repository through presets, static manifest inference, and external tool providers.
+Target applications remain in whatever language best fits their domain (TypeScript/React Native/Expo, Unreal C++, Rust, Python, Go, video/media pipelines). Waypost never forces an application's stack—it adapts to each repository through static manifest inference, presets, and optional companion tools.
 
 ## Independent Versioning for Clean Rollback
 
-`cli_version`, `schema_version`, and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock`, and `receipt.v1.json`. Because upgrades only touch `.waypost.yaml`, `.waypost.lock` and the managed block of an existing `AGENTS.md`, `git revert` always restores the previous verified state cleanly.
+`cli_version`, `schema_version`, and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock`, and `receipt.v1.json`. Because CLI releases like `v0.9.0` preserve `schema_version: "1"`, `resolver_version: "1"`, and Preset `1.4.0`, existing locks remain valid and `git revert` always restores the previous verified state cleanly.

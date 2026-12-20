@@ -1,5 +1,18 @@
 # Growing With Newer AI Models & Agents
 
+## v0.9.0
+
+- `waypost decisions` lists optional project decision records from
+  `docs/decisions/*.md`, `adr/*.md` and `design/decisions.md`. `context` includes
+  active records. `context --changed` selects those that match the changed paths
+  or components, then project-wide ones.
+- A record without a status is never treated as accepted. Malformed files are
+  reported as coverage gaps. Waypost does not create or edit records.
+- Repositories without records see the same context output as in 0.8.0, apart
+  from the reported CLI version.
+- Presets stay at 1.4.0. Existing locks, schemas and resolver version 1 are
+  unchanged. Unmodified 0.8.0 starter workflows remain recognized.
+
 ## v0.8.0
 
 - `waypost skills retire ID` previews the removal of a skill's files, Claude

@@ -2,8 +2,8 @@
 lock_version: "1"
 schema_version: "1"
 resolver_version: "1"
-config_sha256: 167c2cd11b7dd259163193db1fa013d328714682cd1946497b1151818d4903a8
-policy_digest: 2276a20401a24af2a1b7a1e8b991c14ba1ca6defb9fe6397b08be0c8b7ae8020
+config_sha256: 02b7afe9f9a67bc13bb40e1635ce1cfaf8f1ca1e74e06ffcae5c967ce7eecf58
+policy_digest: 6c4cb380741f1eeb9baebceb46f0c0b187332f01dbeaf2179def5f8c892cd430
 chain:
     - ref: builtin:base@1.4.0
       source: builtin

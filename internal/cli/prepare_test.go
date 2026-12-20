@@ -93,6 +93,7 @@ esac
 		{"0.6.2", "0.3.1", "0.3.0"},
 		{"0.6.3", "0.3.1", "0.3.0"},
 		{"0.7.0", "0.3.1", "0.3.0"},
+		{"0.8.0", "0.3.1", "0.3.0"},
 	} {
 		pin := pair.pin
 		previous := strings.Replace(currentUI, "waypost@v"+version.CLIVersion, "waypost@v"+pin, 1)

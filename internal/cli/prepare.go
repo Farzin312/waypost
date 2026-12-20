@@ -353,6 +353,7 @@ func sameStarter(old, current []byte) bool {
 		{"0.6.2", "0.3.1"},
 		{"0.6.3", "0.3.1"},
 		{"0.7.0", "0.3.1"},
+		{"0.8.0", "0.3.1"},
 	} {
 		pin := []byte(source + previous.cli + "\n")
 		if !bytes.Contains(old, pin) {
@@ -430,4 +431,11 @@ func checkPreparationRoot(dir string) error {
 		}
 	}
 	return nil
+}
+
+func listOrNone(items []string) string {
+	if len(items) == 0 {
+		return "(none)"
+	}
+	return strings.Join(items, ", ")
 }

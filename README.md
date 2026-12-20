@@ -19,7 +19,9 @@ flowchart LR
     Config --> Context["waypost context --changed"]
     Manifests["Static Manifests (package.json, go.mod, Cargo.toml, pyproject.toml, tools/*.py, *.uproject)"] -->|"inferred (zero code exec)"| Context
     Bounds[".bounds/manifests/*.yaml + .agents/skills/*/SKILL.md"] -->|"tool-observed (read-only)"| Context
-    Context -->|"Components, Reverse Deps, Pins, Skills, Coverage Gaps"| Agent["Any AI Agent (AGENTS.md)"]
+    Decisions["Decision records (docs/decisions/*.md, adr/*.md, design/decisions.md)"] -->|"optional, read-only"| Context
+    Context -->|"Components, Reverse Deps, Pins, Skills, Decisions, Coverage Gaps"| Agent["Any AI Agent (AGENTS.md)"]
+    Agent -.->|"records a choice worth keeping"| Decisions
     Lock --> Verify["waypost verify --mode ci --frozen --offline"]
     Base["git show base:.waypost.yaml + base:.waypost.lock (Policy Floor)"] --> Verify
     Verify --> Receipt["receipt.v1.json + PR Markdown"]
@@ -177,6 +179,54 @@ read static inputs and can emit text, Markdown, or JSON. History comparisons
 include bounded samples and omitted counts. `--component` scopes the comparison
 to that component. `spec --history` requires a positive limit.
 
+### Record & inherit project decisions (`waypost decisions`)
+
+A new project needs no decision files, and Waypost never creates them. When a
+choice is worth keeping, add one Markdown file. Later sessions inherit it
+through the commands they already run.
+
+```mermaid
+flowchart LR
+    Day1["Day 1: no files, no extra output"] --> Choice["A choice worth keeping"]
+    Choice --> File["docs/decisions/0001-sessions.md"]
+    File --> Changed["context --changed: matching scope, then project-wide"]
+    File --> Full["context: all active records"]
+    Changed --> Next["The next session starts with the reason"]
+    Full --> Next
+```
+
+```markdown
+---
+id: D-0001
+title: Keep sessions on the server
+status: accepted
+date: 2026-12-20
+lens: security
+scope: [api, internal/auth/**]
+reopen_when: Sign-in moves to an external provider
+learned: Tokens in browser storage leaked into logs
+---
+# Keep sessions on the server
+```
+
+```bash
+waypost decisions                  # active records
+waypost decisions --lens security  # one point of view
+waypost decisions --all --ref HEAD # committed records, including superseded
+```
+
+Every field is optional. `scope` takes component IDs, paths or globs, and a
+record without one applies to the whole project. Waypost reads
+`docs/decisions/*.md`, `adr/*.md` and `design/decisions.md`, skipping `README.md`,
+`template.md` and `_template.md`.
+In `design/decisions.md`, each `##` or `###` section can be a record with
+`key: value` lines directly below its heading.
+
+A file without metadata appears as a pointer with no recorded status. Waypost
+never assumes it was accepted. Superseded records stay in the files and appear
+only with `--all`. Malformed or oversized files become coverage gaps and do not
+fail the command. Changed context shows up to eight records and counts the rest.
+
 ### Keep the repository contract current
 
 ```bash
@@ -285,6 +335,26 @@ See [Repository agent governance](docs/GOVERNANCE.md) for the escalation ladder,
 - **Inheritable & Composable Without Vendoring:** Single-parent `extends` rejects cycles, duplicate IDs, and remote-to-local escapes. Native read-only ingestion for `.bounds/manifests/*.yaml` and `.agents/skills/*/SKILL.md` works out of the box, while active external providers remain behind an explicit `authorized: true` gate pinned in `.waypost.lock`.
 - **Built to Grow With Newer AI:** Rules and skills distinguish `kind: invariant` from `kind: crutch` so model-era scaffolding can be pruned cleanly across repositories as frontier models improve.
 - **Pure Go Harness, Polyglot Target Apps:** `waypost` itself is 100% pure Go (`CGO_ENABLED=0`) for zero-runtime-friction distribution across macOS, Linux, and Windows (`cmd /C` on Windows, `sh -c` on Unix), while supporting TypeScript, Go, Rust, Python, and Unreal C++/native repositories.
+
+---
+
+## Optional companion local tools by project stack
+
+`waypost` is one pure-Go binary with no runtime dependencies. Nothing in this
+table is needed to install it or to run `context`, `decisions`, `graph`, `spec`
+or `guard`. History and change comparison use Git. Add a tool when the project
+itself needs it.
+
+| Project stack | Optional local tools | Used for |
+| --- | --- | --- |
+| Any repository | None | Orientation, policy, decisions and static checks |
+| UI apps | `waypost-ui` (bundled source, built with Node and npm), Chromium | Static UI checks, plus prototypes and browser probes |
+| Video and motion | `ffmpeg` (with `ffprobe`), `hyperframes` | Media metadata checks, editing and code-driven rendering |
+| 3D | `blender` | Modeling and rendering |
+| TypeScript, Go, Rust, Python, native | That language's own toolchain | Running the checks declared in `.waypost.yaml` |
+
+Waypost does not install `ffmpeg`, `blender`, `hyperframes` or a language
+toolchain. A required check whose `requires_bin` is missing reports `FAIL`.
 
 ---
 

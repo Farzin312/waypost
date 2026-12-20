@@ -24,6 +24,7 @@ Usage:
   waypost history [--ref <ref>] [--component <id>] [--since YYYY-MM-DD] [--trust-only] [--all-parents] [--limit N] [--cursor <token>] [--format text|markdown|json] [--dir .]
   waypost pins    [--repo <dir@ref> ...] [--format text|markdown|json] [--dir .]
   waypost context [--changed] [--base <ref>] [--recent N] [--offline] [--providers] [--format text|json] [--dir .]
+  waypost decisions [--ref <ref>] [--lens <name>] [--all] [--format text|markdown|json] [--dir .]
   waypost graph   [--changed] [--base <ref>] [--check-boundaries] [--update-baseline] [--mermaid] [--offline] [--format text|json] [--dir .]
   waypost verify  [--mode local|ci] [--base <ref>] [--frozen] [--offline] [--all] [--jobs N] [--allow-bootstrap] [--providers] [--receipt <path>] [--markdown <path>] [--format text|json] [--dir .]
   waypost doctor  [--dir .] [--offline] [--format text|json]

@@ -12,6 +12,7 @@ import (
 	"github.com/Farzin312/waypost/internal/changeplan"
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/decisions"
 	"github.com/Farzin312/waypost/internal/gitdiff"
 	"github.com/Farzin312/waypost/internal/history"
 	"github.com/Farzin312/waypost/internal/lockfile"
@@ -37,6 +38,7 @@ type ContextChanged struct {
 	Dirty                   bool                   `json:"dirty"`
 	Impact                  compmap.Impact         `json:"impact"`
 	Invariants              []contextRule          `json:"invariants,omitempty"`
+	Decisions               []decisions.Record     `json:"decisions,omitempty"`
 	SelectedChecks          []string               `json:"selected_checks,omitempty"`
 	CoverageGaps            []string               `json:"coverage_gaps,omitempty"`
 	WorkState               *workstate.Status      `json:"work_state,omitempty"`
@@ -142,6 +144,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	if p.Config() == nil {
 		result.CoverageGaps = append(result.CoverageGaps, "no Waypost policy")
 	}
+	result.addDecisions(p.View, snap.AffectedPaths, plan.Impact.DirectComponents)
 	if p.Boundaries().EffectiveMode() == "ratchet" {
 		if _, err := p.RecordedBaseline(); err != nil {
 			result.SyncDrift = append(result.SyncDrift, "boundary baseline: "+err.Error())
@@ -237,6 +240,7 @@ func (r *ContextChanged) bound() {
 		case trim("paths", len(r.AffectedPaths), func() { r.AffectedPaths = r.AffectedPaths[:len(r.AffectedPaths)-1] }):
 		case trim("unmapped_paths", len(r.Impact.UnmappedPaths), func() { r.Impact.UnmappedPaths = r.Impact.UnmappedPaths[:len(r.Impact.UnmappedPaths)-1] }):
 		case trim("recent_commits", len(r.RecentCommits), func() { r.RecentCommits = r.RecentCommits[:len(r.RecentCommits)-1] }):
+		case trim("decisions", len(r.Decisions), func() { r.Decisions = r.Decisions[:len(r.Decisions)-1] }):
 		case trim("invariants", len(r.Invariants), func() { r.Invariants = r.Invariants[:len(r.Invariants)-1] }):
 		case r.Policy != nil:
 			r.Omitted["review_reasons"] += len(r.Policy.Reasons)
@@ -289,6 +293,10 @@ func renderChanged(w io.Writer, r ContextChanged) {
 	}
 	for _, rule := range r.Invariants {
 		fmt.Fprintf(w, "- %s %s\n", rule.ID, rule.Summary)
+	}
+	for _, record := range r.Decisions {
+		fmt.Fprint(w, "Decision ")
+		renderDecision(w, record, "  ", false, true)
 	}
 	if r.WorkState != nil {
 		fmt.Fprintf(w, "Verification %s %s\n", r.WorkState.Verification, r.WorkState.Overall)

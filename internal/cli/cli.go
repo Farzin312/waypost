@@ -17,6 +17,7 @@ import (
 	"github.com/Farzin312/waypost/internal/archgraph"
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/decisions"
 	"github.com/Farzin312/waypost/internal/gitdiff"
 	"github.com/Farzin312/waypost/internal/guard"
 	"github.com/Farzin312/waypost/internal/lockfile"
@@ -57,6 +58,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = runPins(rest, stdout)
 	case "context":
 		err = runContext(rest, stdout)
+	case "decisions":
+		err = runDecisions(rest, stdout)
 	case "graph":
 		return runGraph(rest, stdout, stderr)
 	case "skills":
@@ -516,6 +519,8 @@ type ContextOutput struct {
 	PolicyDigest      string                   `json:"policy_digest,omitempty"`
 	Lock              *lockfile.VerifyResult   `json:"lock,omitempty"`
 	Rules             []config.Rule            `json:"rules,omitempty"`
+	Decisions         []decisions.Record       `json:"decisions,omitempty"`
+	DecisionsOmitted  int                      `json:"decisions_omitted,omitempty"`
 	Components        []compmap.Component      `json:"components"`
 	Pins              []config.CrossRepoPin    `json:"pins,omitempty"`
 	Checks            []config.Check           `json:"checks,omitempty"`
@@ -635,6 +640,7 @@ func runContext(args []string, stdout io.Writer) error {
 		}
 		out.CoverageGaps = append(out.CoverageGaps, rep.ScanErrors...)
 	}
+	out.addDecisions(view, maxItems)
 	if canonical != nil {
 		cm := p.Map
 		if canonical != p.Policy || *providers {
@@ -742,6 +748,7 @@ func renderContextText(w io.Writer, o *ContextOutput) {
 		}
 	}
 
+	renderContextDecisions(w, o)
 	if len(o.Checks) > 0 {
 		fmt.Fprintf(w, "\nChecks (%d):\n", len(o.Checks))
 		for _, c := range o.Checks {
@@ -1069,11 +1076,4 @@ func nonEmpty(s, fallback string) string {
 		return fallback
 	}
 	return s
-}
-
-func listOrNone(items []string) string {
-	if len(items) == 0 {
-		return "(none)"
-	}
-	return strings.Join(items, ", ")
 }
