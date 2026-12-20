@@ -9,6 +9,7 @@
 - Reproduce bugs at the nearest behavioral seam, observe the failure where feasible, and retain the regression test. Add seam tests for behavior changes.
 - Never report `SKIP` or `WARN` as `PASS`, and never let `.waypost.local.yaml` affect `--mode ci`.
 - Preserve the v1 command surface (`init`, `context`, `verify`, `upgrade`, `version`) and versioned schemas under `schemas/`.
+- **Release rollout & active-work inheritance:** Whenever cutting a new Waypost CLI, preset, or rule release, follow `fz-waypost-governance/references/rollout.md` — install the updated binary, upgrade every clean owned Waypost repo (`waypost upgrade --apply` / `waypost sync --apply` / `waypost verify`), track pending repos in `~/agent-skills/state/waypost-rollout.json`, and communicate directly with any live T3 working session (`t3_thread_send`) instead of mutating active work cross-thread.
 
 <!-- waypost:begin -->
 ## Waypost Contract
