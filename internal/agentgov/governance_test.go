@@ -412,3 +412,88 @@ func TestStackFamilies(t *testing.T) {
 		t.Fatalf("unexpected mismatch: %+v", after)
 	}
 }
+
+func TestHiddenTextInSkillsAndReferences(t *testing.T) {
+	const skill = "---\nname: demo\ndescription: Use when checking a demo.\n---\n# Demo\n"
+	const flag = "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
+	for name, tc := range map[string]struct {
+		body, reference, want string
+	}{
+		"emoji, joiners and a leading BOM": {"Ship it \U0001F469\u200D\U0001F4BB " + flag + " \u0645\u06CC\u200C\u062E\n", "\uFEFFnotes\n", ""},
+		"bidi override":                    {"one\ntwo \u202E three\n", "", ".agents/skills/demo/SKILL.md:7 hides U+202E"},
+		"tag text after a flag":            {"ok \U0001F3F4\U000E0067\U000E0062\U000E007F\U000E0041\n", "", "SKILL.md:6 hides U+E0067"},
+		"unfinished flag":                  {"ok \U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\n", "", "SKILL.md:6 hides U+E0067"},
+		"long flag":                        {"ok \U0001F3F4\U000E0069\U000E0067\U000E006E\U000E006F\U000E0072\U000E0065\U000E0061\U000E007F\n", "", "SKILL.md:6 hides U+E0069"},
+		"text after a full flag":           {"ok " + flag + "\U000E0041\n", "", "SKILL.md:6 hides U+E0041"},
+		"tag characters":                   {"ok \U000E0041\n", "", "SKILL.md:6 hides U+E0041"},
+		"reference":                        {"See [notes](references/notes.md)\n", "a\nb\u200Bc\n", "references/notes.md:2 hides U+200B"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			put(t, root, ".agents/skills/demo/SKILL.md", skill+tc.body)
+			if tc.reference != "" {
+				put(t, root, ".agents/skills/demo/references/notes.md", tc.reference)
+			}
+			report, _ := Inspect(worktree(t, root), &config.Config{}, &compmap.Map{}, time.Now())
+			var got []string
+			for _, f := range report.Findings {
+				if f.Code == "hidden_text" {
+					got = append(got, f.Message)
+				}
+			}
+			if tc.want == "" && len(got) != 0 || tc.want != "" && (len(got) != 1 || !strings.Contains(got[0], tc.want)) {
+				t.Fatalf("hidden text = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStarterChecksRunThroughUVWhenLocked(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "pyproject.toml", "[dependency-groups]\ndev = ['pytest>=8']\n[tool.ruff]\n")
+	put(t, root, "uv.lock", "version = 1\n")
+	put(t, root, "tools/pyproject.toml", "[tool.pytest.ini_options]\n")
+	put(t, root, "units/pyproject.toml", "[project]\n")
+	put(t, root, "units/tests/test_a.py", "import unittest\n")
+	checks, err := StarterChecks(worktree(t, root), &compmap.Map{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, c := range checks {
+		got[c.ID] = c.Command + " with " + c.RequiresBin
+	}
+	want := map[string]string{"python-test": "uv run pytest with uv", "python-test-2": "uv run pytest with uv",
+		"python-test-3": "uv run python -m unittest discover -s tests with uv", "ruff": "uv run ruff check . with uv"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("checks = %v, want %v", got, want)
+	}
+	// A project that adopted the bare command earlier keeps it without a warning.
+	for n := range checks {
+		checks[n].Command = strings.Replace(strings.TrimPrefix(checks[n].Command, "uv run "), "python -m", "python3 -m", 1)
+		checks[n].RequiresBin, _, _ = strings.Cut(checks[n].Command, " ")
+	}
+	if missing, err := missingStarterChecks(worktree(t, root), &config.Config{Checks: checks}, &compmap.Map{}); err != nil || len(missing) != 0 {
+		t.Fatalf("bare commands: %+v, %v", missing, err)
+	}
+}
+
+func TestNextReviewMovesWhenACrutchExpires(t *testing.T) {
+	cfg := &config.Config{
+		Rules:  []config.Rule{{ID: "a", Kind: "crutch", ReviewAfter: "2026-03-01"}, {ID: "b", Kind: "invariant", ReviewAfter: "2026-01-02"}},
+		Skills: []config.SkillRef{{ID: "c", Kind: "crutch", ReviewAfter: "2026-02-01"}},
+		Agents: []config.RepoAgent{{ID: "d", Kind: "crutch", ReviewAfter: "2026-04-01"}},
+	}
+	for day, want := range map[string]string{"2026-02-01": "2026-02-01", "2026-02-02": "2026-03-01", "2026-03-02": "2026-04-01", "2026-04-02": ""} {
+		now, err := time.Parse(time.DateOnly, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := NextReview(cfg, now); got != want {
+			t.Errorf("%s: next review %q, want %q", day, got, want)
+		}
+	}
+	if NextReview(nil, time.Now()) != "" {
+		t.Error("no policy has no review date")
+	}
+}

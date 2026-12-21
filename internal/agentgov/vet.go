@@ -65,6 +65,11 @@ func (i *Inventory) VetSkill(cfg *config.Config, skill config.SkillRef, files ma
 	d := definition{Entry: Entry{Category: "skill", ID: skill.ID, Path: "SKILL.md", Trigger: skill.Trigger}}
 	raw := files[d.Path]
 	d.parse(raw, view)
+	for _, rel := range sortedKeys(files) {
+		if rel != d.Path {
+			d.hidden = appendHidden(d.hidden, rel, string(files[rel]))
+		}
+	}
 	skill.ID, skill.SHA256 = d.ID, d.digest
 	name := key("skill", d.ID)
 	limits := cfg.GovernanceLimits()

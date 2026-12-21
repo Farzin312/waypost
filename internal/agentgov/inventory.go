@@ -4,6 +4,7 @@ package agentgov
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -27,6 +28,21 @@ type Inventory struct {
 	incomplete  bool
 	remaining   int
 	stack       *stack
+	unmirrored  []Mirror
+}
+
+// Mirror is a relative link that exposes a canonical definition to Claude Code.
+type Mirror struct {
+	Path   string `json:"path"`
+	Target string `json:"target"`
+}
+
+// MissingMirrors lists valid definitions that Claude Code cannot load. It reads
+// .claude and never .agents.
+func (i *Inventory) MissingMirrors() []Mirror { return i.unmirrored }
+
+func (i *Inventory) usesClaude() bool {
+	return i.dirs[".claude"] || hasFile(i.view, "CLAUDE.md")
 }
 
 type definitionRoot struct {
@@ -112,6 +128,13 @@ func (i *Inventory) scanRoot(root definitionRoot, folded map[string]string) {
 	for _, id := range sortedKeys(canonical) {
 		candidate := canonical[id]
 		i.inspectDefinition(root.category, id, candidate.definition, candidate.entry, root.canonical)
+		if _, mirrored := mirrors[id]; !mirrored && !hasFile(i.view, root.mirror) && i.definitions[key(root.category, id)].err == "" {
+			name := id
+			if root.category == "agent" {
+				name += ".md"
+			}
+			i.unmirrored = append(i.unmirrored, Mirror{path.Join(root.mirror, name), path.Join("../..", root.canonical, name)})
+		}
 	}
 	for _, id := range sortedKeys(mirrors) {
 		entry := mirrors[id]
@@ -223,7 +246,36 @@ func (i *Inventory) inspectDefinition(category, id, rel, entry, dir string) {
 			}
 		}
 	}
+	if category == "skill" && d.err == "" {
+		i.scanReferences(&d)
+	}
 	i.definitions[name] = d
+}
+
+// scanReferences reads the supporting pages because an agent follows them too.
+func (i *Inventory) scanReferences(d *definition) {
+	prefix := path.Join(path.Dir(d.Path), "references") + "/"
+	start, _ := slices.BinarySearch(i.paths, prefix)
+	for _, rel := range i.paths[start:] {
+		if !strings.HasPrefix(rel, prefix) {
+			return
+		}
+		file := i.view.Files[rel]
+		if path.Ext(rel) != ".md" || !file.Regular() {
+			continue
+		}
+		if file.Size > maxDefinitionBytes || file.Size > int64(i.remaining) {
+			i.scanError(rel, "reference or inventory exceeds the scan limit")
+			return
+		}
+		raw, err := i.view.Read(rel, maxDefinitionBytes)
+		if err != nil {
+			i.scanError(rel, err.Error())
+			return
+		}
+		i.remaining -= len(raw)
+		d.hidden = appendHidden(d.hidden, rel, string(raw))
+	}
 }
 
 func (i *Inventory) validateMirror(rel, expected string, exists bool) {

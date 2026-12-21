@@ -125,3 +125,38 @@ func TestDoctorExpiredPolicyAndOptionalUI(t *testing.T) {
 	frozenFixture(t, dir, "checks: [{id: ui-static, command: 'echo check', required: false}]\n")
 	checkDoctor(t, dir, "WARN", "ui_contract")
 }
+
+func TestDoctorResolvesToolsFromTheCheckDirectory(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "AGENTS.md"), preparationPointer)
+	mustWriteFile(t, filepath.Join(dir, "app/tools/run.sh"), "#!/bin/sh\n")
+	const checks = "checks: [{id: tool, command: './tools/run.sh', requires_bin: ./tools/run.sh, workdir: app}]\n"
+	frozenFixture(t, dir, checks)
+	if runtime.GOOS != "windows" {
+		checkDoctor(t, dir, "FAIL", "missing or not executable")
+	}
+	if err := os.Chmod(filepath.Join(dir, "app/tools/run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	checkDoctor(t, dir, "PASS", "tool uses ./tools/run.sh")
+	frozenFixture(t, dir, "checks: [{id: moved, command: 'echo ok', workdir: gone, required: false}]\n")
+	checkDoctor(t, dir, "FAIL", "moved")
+}
+
+func TestDoctorFlagsBroadSharedPermissions(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "AGENTS.md"), preparationPointer)
+	frozenFixture(t, dir, "")
+	settings := filepath.Join(dir, agentSettingsPath)
+	mustWriteFile(t, settings, `{"permissions":{"allow":["Bash(npm run test)","Bash(npm run test:*)","Bash(node scripts/check.mjs *)","Bash(python3 -m pytest *)","Bash(cat /bin/sh *)","Bash(uv run pytest *)","Bash(sudo ls *)","Bash(git status *)","Bash(waypost *)","Read(./src/**)"]}}`)
+	checkDoctor(t, dir, "PASS", "config")
+	for _, rule := range []string{"Bash", "Bash(*)", "Bash(:*)", "Bash(npm *)", "Bash(npx:*)", "Bash(python3 *)", "Bash(/bin/sh *)",
+		"Bash(node -e *)", "Bash(python3 -c:*)", "Bash(bash -c *)", "Bash(npm exec *)", "Bash(uv run *)", "Bash(env A=1 node *)", "Bash(sudo *)"} {
+		mustWriteFile(t, settings, `{"permissions":{"allow":["Bash(git diff *)","`+rule+`"]}}`)
+		checkDoctor(t, dir, "WARN", "allows any code through "+rule)
+	}
+	mustWriteFile(t, settings, `{"permissions":{"defaultMode":"bypassPermissions"}}`)
+	checkDoctor(t, dir, "WARN", "turns off permission prompts")
+	mustWriteFile(t, settings, `{"permissions":`)
+	checkDoctor(t, dir, "WARN", "agent_permissions")
+}

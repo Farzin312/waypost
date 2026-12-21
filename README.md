@@ -144,7 +144,7 @@ waypost spec --component api --history
 waypost history --trust-only --format markdown
 ```
 
-`waypost graph` replaces legacy external boundary tools (like `.bounds` + SQLite cache DBs + generated symbol manifests) with a **built-in, pure-Go polyglot static import engine** (TypeScript/JS with `tsconfig.json` `paths` & `baseUrl`, Go `go/parser` AST, Python, and Rust):
+`waypost graph` replaces legacy external boundary tools (like `.bounds` + SQLite cache DBs + generated symbol manifests) with a **built-in, pure-Go polyglot static import engine** (TypeScript/JS with `tsconfig.json` `paths` & `baseUrl` and npm, pnpm, yarn & bun workspace packages, Go `go/parser` AST, Python, and Rust):
 
 - Computes **live observed component edges**, **high-fan-in hubs**, **file-level + component-level blast radius**, and **circular import cycles with exact `file:line` witnesses** — in milliseconds, with zero cache DBs and zero manifest churn.
 - Enforces declarative `boundaries:` rules (`no_cycles`, `enforce_declared_deps`, `allow_depends_on`, `deny_depends_on`, `public_entrypoints`, `ignore_paths`) inside `waypost verify` as a built-in `waypost-boundaries` check protected by the CI base-branch policy floor.
@@ -167,7 +167,8 @@ Changed context shows touched components, reverse impact, applicable invariants,
 selected checks, and recent commit subjects. Use `--recent 0` to omit history.
 Local verification records its outcome and exact worktree fingerprint in
 `$(git rev-parse --git-dir)/waypost/last-receipt-<prefixhash>.json`.
-Freshness includes the worktree, Git index, comparison base, and selected checks.
+Freshness includes the worktree, Git index, comparison base, selected checks, Waypost
+build and crutch review dates.
 Changed context also reports which production components lack touched tests.
 
 `spec` distinguishes executable entrypoints, public imports, declared dependencies,
@@ -318,13 +319,14 @@ Review a local skill with `waypost skills vet ./candidate --offline`. For GitHub
 ```bash
 waypost skills vet "github:owner/repo/tool/SKILL.md@$SHA"
 waypost skills fetch "github:owner/repo/tool/SKILL.md@$SHA" --register
+waypost skills mirror --apply            # link skills and agents for Claude Code
 waypost skills retire old-skill          # preview
 waypost skills retire old-skill --apply  # files, mirror, registration and lock
 ```
 
 `waypost init` detects UI projects, including workspace apps and standalone HTML. Use `--ui on` before adding a manifest or `--ui off` to opt out. For an unwired project, run `waypost prepare --apply`.
 
-`waypost guard --check` applies deterministic security, migration, and module-size rules from `guard_policy`. Init enables enforce mode for clean projects and seeds a ratchet for existing findings. Commit the baseline and use `waypost guard baseline --write` as debt decreases.
+`waypost guard --check` applies deterministic security, migration, game asset and module-size rules from `guard_policy`. Init enables enforce mode for clean projects and seeds a ratchet for existing findings. Commit the baseline and use `waypost guard baseline --write` as debt decreases.
 
 See [Repository agent governance](docs/GOVERNANCE.md) for the escalation ladder, policy modes, and report format.
 

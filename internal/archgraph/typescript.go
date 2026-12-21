@@ -350,7 +350,9 @@ type tsPathMapping struct {
 	suffix  string
 	hasStar bool
 	baseURL string
-	targets []string
+	// configDir holds the tsconfig that declares the mapping.
+	configDir string
+	targets   []string
 }
 
 type tsConfigLoader struct {
@@ -446,7 +448,7 @@ func (l tsConfigLoader) load(rel string, chain []string) (tsAliasConfig, error) 
 	}
 	for pattern, targets := range doc.CompilerOptions.Paths {
 		prefix, suffix, hasStar := strings.Cut(pattern, "*")
-		paths[pattern] = tsPathMapping{pattern: pattern, prefix: prefix, suffix: suffix, hasStar: hasStar, targets: targets, baseURL: out.baseDir}
+		paths[pattern] = tsPathMapping{pattern: pattern, prefix: prefix, suffix: suffix, hasStar: hasStar, targets: targets, baseURL: out.baseDir, configDir: out.baseDir}
 	}
 	for _, mapping := range paths {
 		if out.baseURL != "" {

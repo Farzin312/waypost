@@ -57,6 +57,12 @@ checks: [{id: ok, command: echo ok, paths: [app/**]}]
 	if state := changedState(t, alpha, "HEAD").WorkState; state == nil || state.Verification != "fresh" {
 		t.Fatalf("missing fresh alpha state: %+v", state)
 	}
+	// The second edit to a file that was already dirty must count in a nested project too.
+	mustWriteFile(t, filepath.Join(alpha, "app/code.go"), "package app\n// changed again\n")
+	if state := changedState(t, alpha, "HEAD").WorkState; state == nil || state.Verification != "stale" {
+		t.Fatalf("second nested edit remained fresh: %+v", state)
+	}
+	command(t, 0, "verify", "--dir", alpha, "--base", "HEAD")
 	if state := changedState(t, alpha, "HEAD^").WorkState; state == nil || state.Verification != "stale" {
 		t.Fatalf("changed base remained fresh: %+v", state)
 	}
@@ -96,9 +102,63 @@ func TestSubmoduleReadsDisableFiltersAndTrackDirt(t *testing.T) {
 		t.Fatalf("dirty gitlink fingerprint: %+v", state)
 	}
 	command(t, 0, "verify", "--dir", dir, "--base", "HEAD")
+	mustWriteFile(t, filepath.Join(sub, "asset.txt"), "second submodule edit\n")
+	if state := changedState(t, dir, "HEAD").WorkState; state == nil || state.Verification != "stale" {
+		t.Fatalf("two dirty edits share a fingerprint: %+v", state)
+	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("clean filter ran: %v", err)
 	}
+	// A submodule inside the submodule counts too, and its filters stay off.
+	mustGit(t, sub, "-c", "protocol.file.allow=always", "submodule", "add", origin, "inner")
+	mustGit(t, sub, "add", ".")
+	mustGit(t, sub, "-c", "filter.fixture.clean=cat", "commit", "-am", "inner")
+	inner := filepath.Join(sub, "inner")
+	mustGit(t, inner, "config", "filter.fixture.clean", "touch '"+marker+"'; cat")
+	if err := os.RemoveAll(marker); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"first inner edit\n", "second inner edit\n"} {
+		command(t, 0, "verify", "--dir", dir, "--base", "HEAD")
+		if state := changedState(t, dir, "HEAD").WorkState; state == nil || state.Verification != "fresh" {
+			t.Fatalf("nested submodule: %+v", state)
+		}
+		mustWriteFile(t, filepath.Join(inner, "asset.txt"), text)
+		if state := changedState(t, dir, "HEAD").WorkState; state == nil || state.Verification != "stale" {
+			t.Fatalf("%q in a nested submodule remained fresh: %+v", text, state)
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("nested clean filter ran: %v", err)
+	}
+}
+
+func TestVerificationDependsOnTheToolAndPendingWrites(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-b", "main")
+	mustWriteFile(t, filepath.Join(dir, ".waypost.yaml"), "schema_version: '1'\nchecks: [{id: ok, command: echo ok}]\n")
+	mustWriteFile(t, filepath.Join(dir, "app.go"), "package app\n")
+	mustGit(t, dir, "add", ".")
+	mustGit(t, dir, "commit", "-m", "policy")
+	mustWriteFile(t, filepath.Join(dir, "app.go"), "package app\n// edit\n")
+	command(t, 0, "verify", "--dir", dir, "--base", "HEAD")
+	expect := func(want, diagnostic string) {
+		t.Helper()
+		state := changedState(t, dir, "HEAD").WorkState
+		if state == nil || state.Verification != want || !strings.Contains(state.Diagnostic, diagnostic) {
+			t.Fatalf("state %+v, want %s %q", state, want, diagnostic)
+		}
+	}
+	expect("fresh", "")
+	release := version.CLIVersion
+	t.Cleanup(func() { version.CLIVersion = release })
+	version.CLIVersion = "0.0.1"
+	expect("stale", "")
+	version.CLIVersion = release
+	expect("fresh", "")
+	journal := filepath.Join(dir, ".git/waypost/sync-transaction.json")
+	mustWriteFile(t, journal, "{}")
+	expect("stale", "interrupted policy write")
 }
 
 func TestHistoricalPolicyStaysInTheSelectedTree(t *testing.T) {

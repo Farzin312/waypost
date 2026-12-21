@@ -2,6 +2,7 @@ package verify
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -256,5 +257,43 @@ func TestReceiptMarkdownEscapesAllRepositoryText(t *testing.T) {
 	if strings.Contains(markdown, "<img") || strings.Contains(markdown, "\x1b") ||
 		strings.Contains(markdown, "a|") || !strings.Contains(markdown, "&#124;") {
 		t.Fatalf("unsafe Markdown: %q", markdown)
+	}
+}
+
+func TestVerifyRejectsInterruptedPublicationAndExpiredPolicy(t *testing.T) {
+	dir := t.TempDir()
+	gitBoundaryFixture(t, dir, "init", "-b", "main")
+	run := func(policy, diagnostic string) {
+		t.Helper()
+		writeBoundaryFixture(t, dir, config.ConfigFileName, "schema_version: '1'\n"+policy)
+		writeBoundaryLock(t, dir)
+		gitBoundaryFixture(t, dir, "add", ".")
+		gitBoundaryFixture(t, dir, "commit", "--allow-empty", "-m", "policy")
+		receipt, err := Run(dir, Options{Base: "HEAD", Offline: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diagnostic == "" && receipt.Summary.Outcome == StatusFail || diagnostic != "" && (receipt.Summary.Outcome != StatusFail || !strings.Contains(string(raw), diagnostic)) {
+			t.Fatalf("policy %q, expected %q, got %s", policy, diagnostic, raw)
+		}
+	}
+	const rule = "rules: [{id: old, summary: Review, kind: crutch, review_after: '2020-01-01'}]\n"
+	run("", "")
+	run("agents_policy: {mode: enforce}\n"+rule, "expired_crutch")
+	run("agents_policy: {mode: warn}\n"+rule, "")
+	journal := filepath.Join(dir, ".git/waypost/sync-transaction.json")
+	if err := os.MkdirAll(filepath.Dir(journal), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(journal, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := Run(dir, Options{Base: "HEAD", Offline: true})
+	if err != nil || receipt.Summary.Outcome != StatusFail || !strings.Contains(strings.Join(receipt.Policy.PreflightFailures, "\n"), "interrupted policy write") {
+		t.Fatalf("interrupted publication: %+v, %v", receipt, err)
 	}
 }

@@ -39,6 +39,11 @@ const (
 	TrackedEnvFile     = "tracked_env_file"
 	EnvTemplateDrift   = "env_template_drift"
 	ScanSkipped        = "guard_scan_skipped"
+	PublicEnvSecret    = "public_env_secret"
+	MissingRLS         = "missing_rls"
+	LargeBinary        = "large_binary"
+	GeneratedTracked   = "generated_tracked"
+	MissingMeta        = "missing_meta"
 )
 
 type Finding struct {
@@ -67,8 +72,16 @@ func (s *scanner) add(code, rel string, line int, subject, message string) {
 	sum := sha256.Sum256([]byte(code + "\x00" + rel + "\x00" + subject))
 	s.report.Findings = append(s.report.Findings, Finding{
 		Entry: Entry{Code: code, Path: rel, Fingerprint: fmt.Sprintf("%x", sum), Count: 1},
-		Line:  line, Message: message, Advisory: code == ModuleSizeWarn || code == EnvTemplateDrift || code == ScanSkipped,
+		Line:  line, Message: message, Advisory: advisory(code),
 	})
+}
+
+func advisory(code string) bool {
+	switch code {
+	case ModuleSizeWarn, EnvTemplateDrift, ScanSkipped, LargeBinary, GeneratedTracked, MissingMeta:
+		return true
+	}
+	return false
 }
 
 func Analyze(view *repoview.View, policy *config.GuardPolicyConfig, changes []gitdiff.Change) Report {
@@ -92,8 +105,12 @@ func Analyze(view *repoview.View, policy *config.GuardPolicyConfig, changes []gi
 	}
 	ignored := compmap.CompileGlobs(p.IgnorePaths)
 	migrations := compmap.CompileGlobs(p.MigrationGlobs())
+	// A loaded policy spells out the defaults, so compare the paths themselves.
+	defaultPaths := slices.Equal(p.MigrationGlobs(), (*config.GuardPolicyConfig)(nil).MigrationGlobs())
 	isMigration := func(rel string) bool {
-		return migrationSource(rel) && compmap.MatchCompiled(migrations, rel)
+		return migrationSource(rel) && compmap.MatchCompiled(migrations, rel) ||
+			// SQL under any migrations directory is a migration. Other languages keep helpers there.
+			defaultPaths && strings.EqualFold(path.Ext(rel), ".sql") && inDir(rel, "migrations") && !testFile(rel)
 	}
 	envHygiene := p.EnvHygieneEnabled()
 	templates := make(envTemplates)
@@ -142,6 +159,13 @@ func Analyze(view *repoview.View, policy *config.GuardPolicyConfig, changes []gi
 		}
 	}
 	s.scanEnvTemplateDrift(templates)
+	skip := func(rel string) bool { return compmap.MatchCompiled(ignored, rel) }
+	if config.BoolVal(p.Assets, true) {
+		s.scanAssets(view, skip)
+	}
+	if config.BoolVal(database.Enabled, true) && config.BoolVal(database.RequireRLS, true) {
+		s.scanRLS(view, skip)
+	}
 	if config.BoolVal(database.Enabled, true) && config.BoolVal(database.ImmutableMigrations, true) {
 		for _, ch := range changes {
 			rel := ch.Path
@@ -171,7 +195,7 @@ func excluded(rel string) bool {
 	return inDir(rel, ".git", ".waypost", "node_modules", "vendor", "vendored", "generated", "dist", "build", ".next", "coverage", ".venv", "target", "testdata") ||
 		strings.Contains(name, ".min.") || strings.HasSuffix(name, ".lock") || strings.HasSuffix(name, ".lock.json") ||
 		slices.Contains([]string{"package-lock.json", "npm-shrinkwrap.json", "go.sum"}, name) ||
-		slices.Contains([]string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".tar", ".mp4", ".woff", ".woff2", ".exe"}, path.Ext(name))
+		packedFile(name)
 }
 
 func testFile(rel string) bool {

@@ -433,6 +433,11 @@
           "type": ["boolean", "null"],
           "description": "Checks tracked dotenv files and sibling template keys. Defaults to security.enabled, or true when security.enabled is omitted."
         },
+        "assets": {
+          "type": ["boolean", "null"],
+          "default": true,
+          "description": "Advises on large binaries outside Git LFS, tracked Unreal, Unity and Godot output, and Unity assets without a .meta file."
+        },
         "security": {
           "type": "object",
           "additionalProperties": false,
@@ -449,9 +454,10 @@
           "additionalProperties": false,
           "properties": {
             "enabled": {"type": ["boolean", "null"], "default": true},
-            "migration_paths": {"type": "array", "items": {"type": "string"}, "default": ["migrations/**", "packages/db/migrations/**", "prisma/migrations/**", "supabase/migrations/**", "drizzle/**"]},
+            "migration_paths": {"type": "array", "items": {"type": "string"}, "default": ["migrations/**", "packages/db/migrations/**", "prisma/migrations/**", "supabase/migrations/**", "drizzle/**"], "description": "When omitted, SQL in any migrations directory is also covered."},
             "immutable_migrations": {"type": ["boolean", "null"], "default": true},
-            "block_destructive_ddl": {"type": ["boolean", "null"], "default": true}
+            "block_destructive_ddl": {"type": ["boolean", "null"], "default": true},
+            "require_rls": {"type": ["boolean", "null"], "default": true, "description": "Reports public tables in supabase/migrations that no migration protects with row level security."}
           }
         },
         "scalability": {

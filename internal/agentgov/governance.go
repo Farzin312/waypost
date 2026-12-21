@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -194,6 +195,13 @@ func (i *Inventory) Evaluate(cfg *config.Config, cm *compmap.Map, now time.Time,
 	}
 	r.compareTriggers(triggers, &work)
 	i.stackFindings(&r, cfg, registered)
+	if missing := i.unmirrored; len(missing) > 0 && i.usesClaude() {
+		names := make([]string, len(missing))
+		for n, m := range missing {
+			names[n] = path.Base(m.Path)
+		}
+		r.add("missing_mirror", ".claude", "", fmt.Sprintf("Claude Code cannot load %s, run waypost skills mirror --apply", strings.Join(names, ", ")), len(missing), true)
+	}
 	for _, f := range r.Findings {
 		if !f.Advisory {
 			bad[f.Subject] = true
@@ -253,6 +261,50 @@ func (r *Report) checkMetadata(name string, m metadata, components, proofs map[s
 	}
 }
 
+// ExpiredPolicy lists crutches past their review date that have no repository
+// definition: rules and external skills. The inventory reports the others.
+func ExpiredPolicy(cfg *config.Config, now time.Time) []string {
+	today := now.UTC().Format(time.DateOnly)
+	var expired []string
+	check := func(name, kind, review string) {
+		if kind == "crutch" && review != "" && review < today {
+			expired = append(expired, name+" review date passed "+review)
+		}
+	}
+	for _, rule := range cfg.Rules {
+		check("rule:"+rule.ID, rule.Kind, rule.ReviewAfter)
+	}
+	for _, skill := range cfg.Skills {
+		if skill.Source != "repo" {
+			check("skill:"+skill.ID, skill.Kind, skill.ReviewAfter)
+		}
+	}
+	return expired
+}
+
+// NextReview returns the first crutch review date that has not passed, or "".
+func NextReview(cfg *config.Config, now time.Time) string {
+	if cfg == nil {
+		return ""
+	}
+	today, next := now.UTC().Format(time.DateOnly), ""
+	check := func(kind, review string) {
+		if kind == "crutch" && review >= today && (next == "" || review < next) {
+			next = review
+		}
+	}
+	for _, rule := range cfg.Rules {
+		check(rule.Kind, rule.ReviewAfter)
+	}
+	for _, skill := range cfg.Skills {
+		check(skill.Kind, skill.ReviewAfter)
+	}
+	for _, agent := range cfg.Agents {
+		check(agent.Kind, agent.ReviewAfter)
+	}
+	return next
+}
+
 func (r *Report) checkDefinition(name string, d definition, m metadata, managed bool, limits config.AgentsPolicyConfig) {
 	if m.digest != "" && d.digest != m.digest {
 		r.add("skill_digest_mismatch", name, "", "SKILL.md differs from its registered sha256", 1, false)
@@ -280,6 +332,9 @@ func (r *Report) checkDefinition(name string, d definition, m metadata, managed 
 	}
 	if d.colorCount >= 8 || d.prohibitionCount >= 6 {
 		r.add("scar_tissue", name, "", "move repeated prohibitions or styling literals into a test, contract, or reference", max(d.colorCount, d.prohibitionCount), true)
+	}
+	for _, h := range d.hidden {
+		r.add("hidden_text", name, h.path, fmt.Sprintf("%s:%d hides U+%04X, which an agent reads and a reviewer cannot see", h.path, h.line, h.char), 1, false)
 	}
 	for _, ref := range d.invalidReferences {
 		r.add("invalid_definition", name, ref, fmt.Sprintf("%s reference %q must name a regular file under references/", d.Path, ref), 1, false)

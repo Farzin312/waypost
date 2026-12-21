@@ -34,7 +34,10 @@ var (
 	fString        = regexp.MustCompile(`(?i)^(?:fr?|rf)(?:'''|"""|'|")`)
 	fInterpolation = regexp.MustCompile(`\{[^{}\n]+\}`)
 	client         = regexp.MustCompile(`^(?:\s|//[^\n]*(?:\n|$)|/\*[^*]*(?:\*+[^*/][^*]*)*\*+/)*(?:'use client'|"use client")(?:\s|;|$)`)
-	env            = regexp.MustCompile(`\bprocess\s*\.\s*env\b`)
+	env            = regexp.MustCompile(`\b(?:process|import\s*\.\s*meta)\s*\.\s*env\b`)
+	envTarget      = regexp.MustCompile(`(\})(?:\s*:\s*[\w$.<>\[\] ]+)?\s*=\s*$`)
+	envBinding     = regexp.MustCompile(`^\s*([A-Za-z_$][\w$]*)`)
+	publicSecret   = regexp.MustCompile(`^(?:NEXT_PUBLIC|EXPO_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC|GATSBY|PUBLIC)_(?:[A-Z0-9]+_)*(?:SECRET(?:_KEY|_TOKEN)?|PASSWORD|PRIVATE_KEY|SERVICE_ROLE(?:_KEY|_SECRET)?|SERVICE_KEY)(?:_(?:LIVE|TEST|PROD|PRODUCTION|STAGING|PREVIEW|DEV|DEVELOPMENT|V?[0-9]+))?$`)
 	envProperty    = regexp.MustCompile(`^\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*(?:'([A-Za-z_$][\w$]*)'|"([A-Za-z_$][\w$]*)")\s*\])`)
 )
 
@@ -102,19 +105,78 @@ func (s *scanner) scanSecurity(rel string, raw []byte, p config.SecurityGuardCon
 			}
 		}
 	}
-	if config.BoolVal(p.ClientEnvLeak, true) && client.Match(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})) {
-		for _, span := range env.FindAllIndex(code, -1) {
-			property := envProperty.FindSubmatch(raw[span[1]:])
-			if property == nil {
-				continue
-			}
-			name := string(bytes.Join(property[1:], nil))
-			if name == "NODE_ENV" || strings.HasPrefix(name, "NEXT_PUBLIC_") || strings.HasPrefix(name, "EXPO_PUBLIC_") || strings.HasPrefix(name, "VITE_") || securityAllowed(raw, span[0]) {
-				continue
-			}
-			s.add(ClientEnvLeak, rel, sourceLine(raw, span[0]), name, "private environment variable referenced by a client module")
+	if !config.BoolVal(p.ClientEnvLeak, true) {
+		return
+	}
+	isClient := client.Match(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}))
+	for _, read := range envReads(raw, code) {
+		if securityAllowed(raw, read.offset) {
+			continue
+		}
+		line := sourceLine(raw, read.offset)
+		if publicSecret.MatchString(read.name) {
+			// The bundler copies a public variable into the browser from any module.
+			s.add(PublicEnvSecret, rel, line, read.name, read.name+" is copied into the browser bundle; rename it and read it on the server")
+		} else if isClient && read.process && !publicEnv(read.name) {
+			s.add(ClientEnvLeak, rel, line, read.name, "private environment variable referenced by a client module")
 		}
 	}
+}
+
+type envRead struct {
+	name    string
+	offset  int
+	process bool // process.env and not import.meta.env
+}
+
+// envReads finds variables read as a property or by destructuring.
+func envReads(raw, code []byte) []envRead {
+	var out []envRead
+	for _, span := range env.FindAllIndex(code, -1) {
+		process := code[span[0]] == 'p'
+		if property := envProperty.FindSubmatch(raw[span[1]:]); property != nil {
+			out = append(out, envRead{string(bytes.Join(property[1:], nil)), span[0], process})
+			continue
+		}
+		const maxPattern = 8 << 10
+		near := max(0, span[0]-200)
+		target := envTarget.FindSubmatchIndex(code[near:span[0]])
+		if target == nil {
+			continue
+		}
+		// Walk back over the pattern. Commas in a default value are nested.
+		depth, end := 0, near+target[2]
+		item := func(start int) {
+			if binding := envBinding.FindSubmatchIndex(code[start:end]); binding != nil {
+				out = append(out, envRead{string(code[start+binding[2] : start+binding[3]]), start + binding[2], process})
+			}
+			end = start - 1
+		}
+	pattern:
+		for i, first := end-1, max(0, end-maxPattern); i >= first; i-- {
+			switch code[i] {
+			case ')', ']', '}':
+				depth++
+			case '(', '[':
+				depth--
+			case '{':
+				if depth == 0 {
+					item(i + 1)
+					break pattern
+				}
+				depth--
+			case ',':
+				if depth == 0 {
+					item(i + 1)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func publicEnv(name string) bool {
+	return name == "NODE_ENV" || strings.HasPrefix(name, "NEXT_PUBLIC_") || strings.HasPrefix(name, "EXPO_PUBLIC_") || strings.HasPrefix(name, "VITE_")
 }
 
 func interpolatedSQLArgument(raw []byte, start int, python bool) ([]byte, int) {

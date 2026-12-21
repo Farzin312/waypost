@@ -19,7 +19,7 @@ const (
 
 // CLIVersion and Commit may be overridden at link time via -ldflags.
 var (
-	CLIVersion = "0.9.0"
+	CLIVersion = "0.10.0"
 	Commit     = "dev"
 )
 
@@ -58,6 +58,16 @@ func Current() Info {
 		GoVersion:       runtime.Version(),
 		Platform:        runtime.GOOS + "/" + runtime.GOARCH,
 	}
+}
+
+// Build names the running release and source revision.
+func Build() string {
+	info := Current()
+	build := info.CLIVersion + "+" + info.Commit
+	if info.Modified {
+		build += ".modified"
+	}
+	return build
 }
 
 // Verifier returns build metadata and the identity of the running executable.

@@ -137,6 +137,8 @@ func TestInitWorkflowSelectsPinnedRuntimeAndBranches(t *testing.T) {
 		{"bare", nil, "", ""},
 		{"Go", map[string]string{"go/go.mod": "module example.test/app\n\ngo 1.26.3\n"}, goAction, "go/go.mod"},
 		{"Python", map[string]string{"app.py": "", "pytest.ini": "[pytest]\n"}, pythonAction, "python -m pip install pytest"},
+		{"uv", map[string]string{"pyproject.toml": "[dependency-groups]\ndev = ['pytest>=8']\n[tool.ruff]\n", "tests/conftest.py": "", "uv.lock": "version = 1\n"}, uvAction, "uv sync --locked"},
+		{"nested uv", map[string]string{"tools/pyproject.toml": "[project]\n", "tools/uv.lock": "version = 1\n"}, uvAction, `working-directory: "tools"`},
 		{"npm", map[string]string{"package.json": `{}`, "package-lock.json": `{}`}, nodeAction, "npm ci"},
 		{"pnpm", map[string]string{"package.json": `{"packageManager":"pnpm@10.3.0"}`, "pnpm-lock.yaml": "lockfileVersion: '9.0'\n"}, nodeAction, "pnpm install --frozen-lockfile"},
 		{"yarn", map[string]string{"package.json": `{}`, "yarn.lock": "", ".yarnrc.yml": ""}, nodeAction, "yarn install --immutable"},

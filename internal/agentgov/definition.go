@@ -25,6 +25,37 @@ type definition struct {
 	unknown, tools, skills, invalidReferences             []string
 	err                                                   string
 	digest                                                string
+	hidden                                                []hiddenText
+}
+
+// hiddenText is a character that an agent reads and a reviewer cannot see.
+type hiddenText struct {
+	path string
+	line int
+	char rune
+}
+
+// appendHidden records the first hidden character in a file. Zero-width joiners
+// stay legal because emoji and several scripts need them. Tag characters are
+// legal only inside a complete emoji flag, which names a region in 3 to 6 of them.
+func appendHidden(out []hiddenText, rel, text string) []hiddenText {
+	line, flagEnd := 1, 0
+	for n, c := range text {
+		if n < flagEnd {
+			continue
+		}
+		switch {
+		case c == '\n':
+			line++
+		case c == 0x1F3F4:
+			flagEnd = n + len(emojiFlag.FindString(text[n:]))
+		case c >= 0xE0000 && c <= 0xE007F:
+			return append(out, hiddenText{rel, line, c})
+		case c >= 0x202A && c <= 0x202E, c >= 0x2066 && c <= 0x2069, c == 0x200B, c == 0x2060, c == 0xFEFF && n > 0:
+			return append(out, hiddenText{rel, line, c})
+		}
+	}
+	return out
 }
 
 var skillFields = map[string]string{
@@ -40,6 +71,7 @@ var agentFields = map[string]string{
 var (
 	hexColor        = regexp.MustCompile(`(?i)#[0-9a-f]{8}\b|#[0-9a-f]{6}\b|#[0-9a-f]{4}\b|#[0-9a-f]{3}\b`)
 	prohibitionItem = regexp.MustCompile(`(?im)^\s*(?:[-+*]|[0-9]+[.)])\s+(?:\*{0,2})(?:never|do not|don't|don’t|must not|avoid)\s+`)
+	emojiFlag       = regexp.MustCompile(`^\x{1F3F4}(?:[\x{E0030}-\x{E0039}\x{E0061}-\x{E007A}]{3,6}\x{E007F})?`)
 	inlineLink      = regexp.MustCompile(`\]\(\s*(<[^>\r\n]+>|[^\s)]+)`)
 	referenceLink   = regexp.MustCompile(`(?m)^ {0,3}\[[^]\r\n]+\]:[ \t]*(<[^>\r\n]+>|\S+)`)
 )
@@ -55,6 +87,7 @@ func (d *definition) parse(raw []byte, view *repoview.View) {
 		return
 	}
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	d.hidden = appendHidden(d.hidden, d.Path, text)
 	header, body, err := splitDefinition(text)
 	if err == nil {
 		err = d.parseHeader(header)

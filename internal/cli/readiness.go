@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/project"
+	"github.com/Farzin312/waypost/internal/shellcmd"
 	"github.com/Farzin312/waypost/internal/syncer"
 	"github.com/Farzin312/waypost/internal/uiprovision"
 	"github.com/Farzin312/waypost/internal/version"
@@ -45,9 +47,11 @@ func (r *preparation) inspect(p *project.Snapshot, offline bool) error {
 			r.Tools = append(r.Tools, s)
 		}
 	}
+	dirs := make(map[string]string)
 	for _, c := range cfg.Checks {
 		if c.IsRequired() {
 			add(c.RequiresBin)
+			dirs[c.RequiresBin] = c.Workdir
 		}
 	}
 	if r.UI {
@@ -59,7 +63,7 @@ func (r *preparation) inspect(p *project.Snapshot, offline bool) error {
 	}
 	slices.Sort(r.Tools)
 	for _, bin := range r.Tools {
-		if _, err := exec.LookPath(bin); err != nil && bin != uiprovision.Binary {
+		if _, err := shellcmd.LookPath(filepath.Join(p.View.Repo, dirs[bin]), bin); err != nil && bin != uiprovision.Binary {
 			r.Warnings = append(r.Warnings, fmt.Sprintf("Required tool %q missing from PATH. Check waypost doctor.", clip(bin, 100)))
 		}
 	}

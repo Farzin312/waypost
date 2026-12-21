@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/lockfile"
 )
 
 func TestOfflineInspectsEffectivePolicyAndPinsWithoutTools(t *testing.T) {
@@ -145,6 +146,44 @@ func TestNativeChecksKeepPartialResultsAndSkipUnavailablePip(t *testing.T) {
 	if len(report.OutdatedPackages) != 2 || report.OutdatedPackages[0].Name != "a" ||
 		!slices.Equal(report.ToolNotes, []ToolNote{{"python3", "pip is unavailable for python3"}}) {
 		t.Fatalf("partial report: %+v", report)
+	}
+}
+
+func TestFloatingPresetIsJudgedByItsLock(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	run := func() (*Report, error) { return inspect(dir, true, time.Now(), nil) }
+	writeFixture(t, dir, config.ConfigFileName, "schema_version: '1'\nextends: builtin:base@latest\n")
+	if report, err := run(); err != nil || len(report.StalePresets) != 0 {
+		t.Fatalf("missing lock: %+v, %v", report, err)
+	}
+	old, err := config.Load(dir, config.LoadOptions{Mode: "ci", Offline: true, PinnedBuiltins: map[string]string{"builtin:base": "builtin:base@1.1.0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockfile.Write(dir, lockfile.Generate(old)); err != nil {
+		t.Fatal(err)
+	}
+	report, err := run()
+	if err != nil || !slices.Equal(report.StalePresets, []StalePreset{{"builtin:base@1.1.0", "builtin:base@1.4.0"}}) {
+		t.Fatalf("locked at 1.1.0: %+v, %v", report, err)
+	}
+	valid, err := os.ReadFile(filepath.Join(dir, lockfile.LockFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(string(valid), "chain:")
+	for name, raw := range map[string]string{
+		"malformed": "lock: [", "empty object": "{}", "null": "null",
+		"other version": strings.Replace(string(valid), "version: 1.1.0", "version: 1.0.0", 1),
+		"no version":    strings.Replace(string(valid), "version: 1.1.0", "version: ''", 1),
+		"no anchor":     head,
+		"no digest":     strings.Replace(string(valid), "config_sha256: ", "config_sha256: x", 1),
+	} {
+		writeFixture(t, dir, lockfile.LockFileName, raw)
+		if report, err := run(); err == nil || !strings.Contains(err.Error(), lockfile.LockFileName) {
+			t.Errorf("%s lock: %+v, %v", name, report, err)
+		}
 	}
 }
 

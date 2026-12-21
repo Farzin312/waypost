@@ -150,7 +150,7 @@ func TestStarterWarnsOnReplacedWorkspace(t *testing.T) {
 	if err := os.Rename(filepath.Join(dir, "web"), filepath.Join(dir, "api")); err != nil {
 		t.Fatal(err)
 	}
-	checkDoctor(t, dir, "WARN", "no longer matches")
+	checkDoctor(t, dir, "FAIL", "no longer matches") // The old directory is gone, so verify would fail too.
 	raw := command(t, 0, cmd...)
 	if !strings.Contains(string(raw), "no longer matches") || len(effectiveConfig(t, dir).Checks) != 2 {
 		t.Fatalf("expected a warning without rewriting existing runners: %s", raw)

@@ -447,7 +447,7 @@ func WorktreeIdentity(repo string) (dir, prefix, head string, ok bool) {
 	return lines[0], strings.Join(lines[2:], "\n"), head, true
 }
 
-// WorktreeChanges returns paths whose worktree stat or mode differs from the index.
+// WorktreeChanges returns repo-relative paths whose worktree stat or mode differs from the index.
 // A cached blob is safe only when the entry also has a normal index stage and flags.
 func WorktreeChanges(repo string) (map[string]bool, error) {
 	opts, err := inertFilters(repo)
@@ -455,7 +455,7 @@ func WorktreeChanges(repo string) (map[string]bool, error) {
 		return nil, err
 	}
 	raw, err := Git(repo, append(opts, "-c", "core.filemode=true", "-c", "core.trustctime=true", "-c", "core.checkStat=default",
-		"diff-files", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", "--name-only", "-z", "--", ".")...)
+		"diff-files", "--relative", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", "--name-only", "-z", "--", ".")...)
 	changed := make(map[string]bool)
 	for name := range bytes.SplitSeq(raw, []byte{0}) {
 		if len(name) > 0 {
@@ -465,8 +465,8 @@ func WorktreeChanges(repo string) (map[string]bool, error) {
 	return changed, err
 }
 
-// SubmoduleState checks a populated gitlink using the submodule's own inert
-// filter configuration. An uninitialized directory has no worktree state.
+// SubmoduleState checks a populated gitlink and the ones inside it. Each uses
+// its own inert filter configuration. An uninitialized directory has no worktree state.
 func SubmoduleState(repo, rel string) (head string, dirty bool, err error) {
 	dir := filepath.Join(repo, filepath.FromSlash(rel))
 	if _, err := os.Lstat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
@@ -483,5 +483,22 @@ func SubmoduleState(repo, rel string) (head string, dirty bool, err error) {
 		return "", false, err
 	}
 	raw, err := Git(dir, append(opts, "status", "--porcelain", "-z", "--ignore-submodules=dirty")...)
-	return head, len(raw) > 0, err
+	if err != nil || len(raw) > 0 {
+		return head, len(raw) > 0, err
+	}
+	// Git would run the filters of a nested submodule, so visit each one here.
+	raw, err = Git(dir, "ls-files", "--stage", "-z")
+	if err != nil {
+		return "", false, err
+	}
+	for entry := range bytes.SplitSeq(raw, []byte{0}) {
+		meta, name, ok := strings.Cut(string(entry), "\t")
+		if !ok || !strings.HasPrefix(meta, "160000 ") {
+			continue
+		}
+		if _, dirty, err := SubmoduleState(dir, name); err != nil || dirty {
+			return head, dirty, err
+		}
+	}
+	return head, false, nil
 }

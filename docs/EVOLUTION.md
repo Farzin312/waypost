@@ -1,5 +1,44 @@
 # Growing With Newer AI Models & Agents
 
+## v0.10.0
+
+Verification fixes:
+
+- A second edit to a file that was already modified now makes a recorded result
+  stale when the policy lives in a subdirectory. The same holds for edits inside
+  a submodule or a submodule inside it. Both could stay `fresh` before.
+- A recorded result also turns stale after a Waypost update, when a crutch
+  expires and while an interrupted policy write waits for recovery.
+- `verify` fails after an interrupted policy write, as `doctor` already did.
+- An expired rule or external skill now blocks `verify` in `enforce` and
+  `ratchet`, as documented.
+- `doctor` finds a relative `requires_bin` from the check's `workdir` and fails
+  when that directory is missing.
+- `outdated` judges a floating preset by its locked version. It reports a lock
+  that is malformed or does not pin the preset.
+- The graph follows imports between npm, pnpm, yarn and bun workspace packages.
+  It respects `exports`, including blocked subpaths. Boundary rules now apply to
+  these imports, so a monorepo can see violations that were there before. Record them with `waypost graph --update-baseline` if needed.
+
+New checks:
+
+- The guard reports missing row level security in Supabase migrations and
+  secrets in public environment variables. Both follow the policy mode and can
+  enter a ratchet baseline. The first replays migrations in order, so it notices
+  a table that a later migration creates, renames or leaves unprotected.
+- Advisory asset findings cover large binaries outside Git LFS, tracked engine
+  output and missing Unity `.meta` files. Binary game, 3D, audio bank and font
+  files no longer produce scan warnings.
+- `missing_mirror` lists skills and agents that Claude Code cannot load because
+  `.claude` has no link to them. `waypost skills mirror --apply` creates the links.
+- `hidden_text` covers skills, references and agents. `doctor` warns about shared
+  permissions that allow any code.
+- Starter checks and CI use `uv` when a project has `uv.lock`.
+
+Presets stay at 1.4.0. Existing locks, schemas and resolver version 1 are
+unchanged. Unmodified 0.9.0 starter workflows remain recognized, except in uv
+projects, where the old workflow is kept as a custom file.
+
 ## v0.9.0
 
 - `waypost decisions` lists optional project decision records from

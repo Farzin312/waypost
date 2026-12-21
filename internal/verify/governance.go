@@ -86,6 +86,11 @@ func checkGovernance(target, head, prior *project.Snapshot, ci bool, now time.Ti
 			}
 		}
 	}
+	for _, item := range agentgov.ExpiredPolicy(cfg, now) {
+		findings++
+		blocked = blocked || check.Required
+		live = append(live, "[expired_crutch] "+item)
+	}
 	ranked := slices.SortedFunc(maps.Values(unique), func(a, b agentgov.Finding) int {
 		return cmp.Or(cmp.Compare(findingRank(a), findingRank(b)), strings.Compare(a.Code, b.Code),
 			strings.Compare(a.Subject, b.Subject), strings.Compare(a.Fingerprint, b.Fingerprint))

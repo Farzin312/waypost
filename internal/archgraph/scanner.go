@@ -106,6 +106,7 @@ func scanRepoImports(repo string, cm *compmap.Map, ignore []string, opts Analyze
 	var goModules []goModuleInfo
 	rustCrates := make(map[string]string)
 	tsFiles := make(map[string]string)
+	var nodeManifests []string
 	addError := func(rel string, err error) {
 		result.errors = append(result.errors, fmt.Sprintf("%s: %v", rel, err))
 	}
@@ -151,6 +152,10 @@ func scanRepoImports(repo string, cm *compmap.Map, ignore []string, opts Analyze
 			if current == "" || tsConfigPriority(base) < tsConfigPriority(path.Base(current)) {
 				tsFiles[dir] = rel
 			}
+			return
+		}
+		if base == "package.json" || base == "pnpm-workspace.yaml" {
+			nodeManifests = append(nodeManifests, rel)
 			return
 		}
 		if !IsSupportedSource(rel) && base != "go.mod" && base != "Cargo.toml" {
@@ -296,6 +301,8 @@ func scanRepoImports(repo string, cm *compmap.Map, ignore []string, opts Analyze
 				if current := tsFiles[dir]; current == "" || tsConfigPriority(base) < tsConfigPriority(path.Base(current)) {
 					tsFiles[dir] = rel
 				}
+			case "package.json", "pnpm-workspace.yaml":
+				nodeManifests = append(nodeManifests, rel)
 			case "go.mod", "Cargo.toml":
 				var name string
 				if !rv.CachedParse(rel, base, &name) {
@@ -345,6 +352,8 @@ func scanRepoImports(repo string, cm *compmap.Map, ignore []string, opts Analyze
 		}
 		return tsConfigs[i].baseDir < tsConfigs[j].baseDir
 	})
+	workspaces, problems := loadNodeWorkspaces(nodeManifests, resolutionRead)
+	result.errors = append(result.errors, problems...)
 	sort.SliceStable(goModules, func(i, j int) bool { return len(goModules[i].modulePath) > len(goModules[j].modulePath) })
 	for _, files := range result.goPackages {
 		sort.Strings(files)
@@ -366,6 +375,9 @@ func scanRepoImports(repo string, cm *compmap.Map, ignore []string, opts Analyze
 				imp.TargetFile = resolveRustImport(rel, ref.spec, result.files, rustCrates)
 			default:
 				imp.TargetFile = resolveTSImport(rel, ref.spec, tc, result.files)
+				if imp.TargetFile == "" {
+					imp.TargetFile = resolveWorkspaceImport(rel, ref.spec, workspaces, result.files)
+				}
 			}
 			if imp.TargetFile != "" && imp.TargetFile != rel {
 				result.imports = append(result.imports, imp)
@@ -391,7 +403,7 @@ func scanRepoImports(repo string, cm *compmap.Map, ignore []string, opts Analyze
 
 func isResolutionInput(rel string) bool {
 	switch path.Base(rel) {
-	case "go.mod", "Cargo.toml", "tsconfig.json", "tsconfig.base.json", "jsconfig.json":
+	case "go.mod", "Cargo.toml", "tsconfig.json", "tsconfig.base.json", "jsconfig.json", "package.json", "pnpm-workspace.yaml":
 		return true
 	default:
 		return false
@@ -474,28 +486,33 @@ func resolveTSImport(fromFile, spec string, tc *tsAliasConfig, fileSet map[strin
 			candidates = append(candidates, joined)
 		}
 	} else if tc != nil {
-		// Try tsconfig paths aliases first.
+		// Try tsconfig paths aliases first. TypeScript reads them relative to an
+		// inherited baseUrl. Bundlers and TypeScript without baseUrl read them
+		// relative to the config that declares them, so try that next.
+		var declared []string
+		add := func(m tsPathMapping, target string) {
+			if joined := path.Join(m.baseURL, target); !outsideRoot(joined) {
+				candidates = append(candidates, joined)
+			}
+			if joined := path.Join(m.configDir, target); m.configDir != m.baseURL && !outsideRoot(joined) {
+				declared = append(declared, joined)
+			}
+		}
 		for _, m := range tc.paths {
 			if m.hasStar {
 				if strings.HasPrefix(spec, m.prefix) && strings.HasSuffix(spec, m.suffix) && len(spec) >= len(m.prefix)+len(m.suffix) {
 					matched := spec[len(m.prefix) : len(spec)-len(m.suffix)]
 					for _, t := range m.targets {
-						sub := strings.Replace(t, "*", matched, 1)
-						joined := filepath.ToSlash(filepath.Clean(filepath.Join(m.baseURL, sub)))
-						if !strings.HasPrefix(joined, "../") && joined != ".." {
-							candidates = append(candidates, joined)
-						}
+						add(m, strings.Replace(t, "*", matched, 1))
 					}
 				}
 			} else if spec == m.prefix {
 				for _, t := range m.targets {
-					joined := filepath.ToSlash(filepath.Clean(filepath.Join(m.baseURL, t)))
-					if !strings.HasPrefix(joined, "../") && joined != ".." {
-						candidates = append(candidates, joined)
-					}
+					add(m, t)
 				}
 			}
 		}
+		candidates = append(candidates, declared...)
 		// Fallback to baseUrl lookup if no alias matched (skipping bare scoped external packages unless file exists).
 		if len(candidates) == 0 && tc.baseURL != "" {
 			joined := filepath.ToSlash(filepath.Clean(filepath.Join(tc.baseURL, spec)))
@@ -505,32 +522,35 @@ func resolveTSImport(fromFile, spec string, tc *tsAliasConfig, fileSet map[strin
 		}
 	}
 
-	tsExts := []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".d.ts"}
 	for _, base := range candidates {
-		base = strings.TrimPrefix(base, "./")
-		if fileSet[base] {
-			return base
+		if file := resolveTSFile(strings.TrimPrefix(base, "./"), fileSet); file != "" {
+			return file
 		}
-		// ESM TypeScript imports often write `./foo.js` to reference `./foo.ts` / `./foo.tsx`.
-		for _, jsExt := range []string{".js", ".jsx", ".mjs", ".cjs"} {
-			if strings.HasSuffix(base, jsExt) {
-				stem := strings.TrimSuffix(base, jsExt)
-				for _, tsExt := range []string{".ts", ".tsx", ".mts", ".cts"} {
-					if fileSet[stem+tsExt] {
-						return stem + tsExt
-					}
+	}
+	return ""
+}
+
+func outsideRoot(p string) bool { return p == ".." || strings.HasPrefix(p, "../") }
+
+func resolveTSFile(base string, fileSet map[string]bool) string {
+	if fileSet[base] {
+		return base
+	}
+	// ESM TypeScript imports often write `./foo.js` to reference `./foo.ts` / `./foo.tsx`.
+	for _, jsExt := range []string{".js", ".jsx", ".mjs", ".cjs"} {
+		if stem, ok := strings.CutSuffix(base, jsExt); ok {
+			for _, tsExt := range []string{".ts", ".tsx", ".mts", ".cts"} {
+				if fileSet[stem+tsExt] {
+					return stem + tsExt
 				}
 			}
 		}
+	}
+	tsExts := []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".d.ts"}
+	for _, suffix := range []string{"", "/index"} {
 		for _, ext := range tsExts {
-			if fileSet[base+ext] {
-				return base + ext
-			}
-		}
-		for _, ext := range tsExts {
-			idxPath := base + "/index" + ext
-			if fileSet[idxPath] {
-				return idxPath
+			if fileSet[base+suffix+ext] {
+				return base + suffix + ext
 			}
 		}
 	}

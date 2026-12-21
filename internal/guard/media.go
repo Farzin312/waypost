@@ -14,13 +14,29 @@ import (
 
 const mediaHeaderBytes = 4096
 
-// mediaFile omits .ts and .mts, which are source here as well as video containers.
+// mediaFile names formats that can be binary. Text variants, such as ASCII FBX or
+// a YAML .asset, are still scanned because binaryMedia checks the content. It omits
+// .ts and .mts, which are source here as well as video containers.
 func mediaFile(rel string) bool {
 	switch strings.ToLower(path.Ext(rel)) {
 	case ".mov", ".mkv", ".avi", ".m4v", ".webm", ".mpg", ".mpeg", ".m2ts", ".mxf", ".wmv", ".flv", ".3gp", ".braw", ".r3d",
 		".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aif", ".aiff", ".wma", ".caf",
 		".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".sr2", ".dng", ".raf", ".orf", ".rw2", ".pef", ".srw", ".3fr", ".iiq", ".x3f",
-		".tif", ".tiff", ".heic", ".heif", ".avif", ".bmp", ".exr", ".psd":
+		".tif", ".tiff", ".heic", ".heif", ".avif", ".bmp", ".exr", ".psd",
+		// Game engines, models, textures, audio banks and fonts.
+		".uasset", ".umap", ".ubulk", ".uexp", ".pak", ".ucas", ".utoc", ".asset", ".unitypackage", ".res", ".scn",
+		".fbx", ".glb", ".blend", ".blend1", ".abc", ".usdc", ".usdz", ".vdb", ".mb", ".max", ".c4d", ".ztl", ".zpr", ".spp", ".sbsar",
+		".dds", ".ktx", ".ktx2", ".basis", ".tga", ".lkr", ".bank", ".bnk", ".wem",
+		".ttf", ".otf", ".ttc", ".eot":
+		return true
+	}
+	return false
+}
+
+// packedFile names formats that are never source text.
+func packedFile(rel string) bool {
+	switch strings.ToLower(path.Ext(rel)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".tar", ".mp4", ".woff", ".woff2", ".exe":
 		return true
 	}
 	return false

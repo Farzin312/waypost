@@ -166,17 +166,43 @@ func StarterChecks(view *repoview.View, cm *compmap.Map) ([]config.Check, error)
 		exists := func(rel string) bool { return view.Files[path.Join(dir, rel)].Regular() }
 		pyproject, _ := view.Read(path.Join(dir, "pyproject.toml"), compmap.MaxStaticDiscoveryBytes)
 		setup, _ := view.Read(path.Join(dir, "setup.cfg"), compmap.MaxStaticDiscoveryBytes)
+		// A uv lock pins the tools too, so run them from its environment.
+		run := func(tool, args string) (command, bin string) {
+			if uvLocked(view, dir) {
+				return "uv run " + tool + args, "uv"
+			}
+			return tool + args, tool
+		}
 		switch {
 		case exists("pytest.ini") || exists("conftest.py") || exists("tests/conftest.py") || pytestDependency.Match(pyproject) || strings.Contains(string(setup), "[tool:pytest]"):
-			add(dir, "python-test", "pytest", "pytest", true, 180, "**/*.py", "pyproject.toml", "pytest.ini")
+			command, bin := run("pytest", "")
+			add(dir, "python-test", command, bin, true, 180, "**/*.py", "pyproject.toml", "pytest.ini")
 		case pythonTests[dir]:
-			add(dir, "python-test", "python3 -m unittest discover -s tests", "python3", true, 180, "**/*.py", "pyproject.toml")
+			command, bin := "python3 -m unittest discover -s tests", "python3"
+			if uvLocked(view, dir) {
+				command, bin = "uv run python -m unittest discover -s tests", "uv"
+			}
+			add(dir, "python-test", command, bin, true, 180, "**/*.py", "pyproject.toml")
 		}
 		if exists("ruff.toml") || exists(".ruff.toml") || ruffTable.Match(pyproject) {
-			add(dir, "ruff", "ruff check .", "ruff", false, 180, "**/*.py", "pyproject.toml", "ruff.toml", ".ruff.toml")
+			command, bin := run("ruff", " check .")
+			add(dir, "ruff", command, bin, false, 180, "**/*.py", "pyproject.toml", "ruff.toml", ".ruff.toml")
 		}
 	}
 	return checks, nil
+}
+
+// uvLocked reports whether a uv project or a workspace above it has a lock.
+func uvLocked(view *repoview.View, dir string) bool {
+	for {
+		if view.Files[path.Join(dir, "uv.lock")].Regular() {
+			return true
+		}
+		if dir == "." {
+			return false
+		}
+		dir = path.Dir(dir)
+	}
 }
 
 func sortedStarterRoots(roots map[string]bool) []string {
@@ -249,6 +275,12 @@ func missingStarterChecks(view *repoview.View, root *config.Config, cm *compmap.
 		k := key(c)
 		if current, ok := existing[k]; ok {
 			c.ID = current.ID
+			bare := strings.Replace(strings.TrimPrefix(c.Command, "uv run "), "python -m", "python3 -m", 1)
+			if c.RequiresBin == "uv" && current.Command == bare {
+				// Releases before 0.10.0 ran the tool directly in uv projects.
+				c.Command = bare
+				c.RequiresBin, _, _ = strings.Cut(bare, " ")
+			}
 			if !reflect.DeepEqual(current, c) {
 				return nil, fmt.Errorf("check %q no longer matches the detected runner in .waypost.yaml. Review the command and any missing checks before verification.", c.ID)
 			}

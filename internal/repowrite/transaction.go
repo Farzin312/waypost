@@ -147,7 +147,8 @@ func (m Mutation) valid() bool {
 			(dir == ".claude/skills" || dir == ".claude/agents" && path.Ext(m.Path) == ".md")
 	}
 	id := filepath.Base(m.Path)
-	return m.Old == nil && m.Stage == "" && m.Path == ".claude/skills/"+id && string(m.New) == "../../.agents/skills/"+id
+	return m.Old == nil && m.Stage == "" && (m.Path == ".claude/skills/"+id && string(m.New) == "../../.agents/skills/"+id ||
+		path.Ext(id) == ".md" && m.Path == ".claude/agents/"+id && string(m.New) == "../../.agents/agents/"+id)
 }
 
 func (t *Transaction) current(item Mutation) ([]byte, error) {

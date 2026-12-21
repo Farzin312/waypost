@@ -3,6 +3,7 @@ package outdated
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -94,11 +95,20 @@ func inspect(repo string, offline bool, now time.Time, runner toolRunner) (*Repo
 		return nil, err
 	}
 	if configured {
-		lockRaw, _, err := view.Lookup(lockfile.LockFileName, repopath.MaxPolicyBytes)
+		lockRaw, locked, err := view.Lookup(lockfile.LockFileName, repopath.MaxPolicyBytes)
 		if err != nil {
 			return nil, err
 		}
-		lock, _, _ := lockfile.ParseBytes(lockRaw)
+		var lock *lockfile.Lockfile
+		if locked {
+			// Without its anchors a floating preset resolves to the newest one and looks current.
+			if lock, _, err = lockfile.ParseBytes(lockRaw); err == nil {
+				err = lock.CheckAnchors()
+			}
+			if err != nil {
+				return nil, fmt.Errorf("read %s: %w", lockfile.LockFileName, err)
+			}
+		}
 		resolved, err := config.Load(abs, config.LoadOptions{
 			Mode: "ci", HasRootBytes: true, OverrideRootRaw: raw, Offline: true, ReadOnly: true,
 			PinnedBuiltins: lockfile.PinnedBuiltins(lock), PinnedRemoteSHAs: lockfile.PinnedRemoteSHAs(lock),
@@ -110,7 +120,10 @@ func inspect(repo string, offline bool, now time.Time, runner toolRunner) (*Repo
 		if err != nil {
 			return nil, err
 		}
-		report.inspectPolicy(view, &resolved.Effective, now)
+		if ref := strings.TrimSpace(resolved.Effective.Extends); locked && presets.IsBuiltin(ref) && presets.Floating(ref) && presets.Anchor(ref, lockfile.PinnedBuiltins(lock)) == ref {
+			return nil, fmt.Errorf("%s does not pin %s; run waypost upgrade --apply", lockfile.LockFileName, ref)
+		}
+		report.inspectPolicy(view, &resolved.Effective, lockfile.PinnedBuiltins(lock), now)
 	}
 	report.ToolNotes = append(report.ToolNotes, shadowedWaypost(abs, runner)...)
 	if offline {
@@ -133,9 +146,11 @@ func inspect(repo string, offline bool, now time.Time, runner toolRunner) (*Repo
 	return report, errors.Join(failures...)
 }
 
-func (r *Report) inspectPolicy(view *repoview.View, cfg *config.Config, now time.Time) {
-	if latest, stale := presets.StaleUpgrade(cfg.Extends); stale {
-		r.StalePresets = append(r.StalePresets, StalePreset{Current: strings.TrimSpace(cfg.Extends), Latest: latest})
+func (r *Report) inspectPolicy(view *repoview.View, cfg *config.Config, pinned map[string]string, now time.Time) {
+	// A floating reference stays on the version its lock recorded until the next upgrade.
+	current := presets.Anchor(strings.TrimSpace(cfg.Extends), pinned)
+	if latest, stale := presets.StaleUpgrade(current); stale {
+		r.StalePresets = append(r.StalePresets, StalePreset{Current: current, Latest: latest})
 	}
 	today := now.UTC().Format(time.DateOnly)
 	soon := now.UTC().AddDate(0, 0, reviewWindowDays).Format(time.DateOnly)

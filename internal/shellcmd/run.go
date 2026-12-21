@@ -3,9 +3,19 @@ package shellcmd
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 )
+
+// LookPath resolves an executable as a command started in dir would. A name
+// with a separator is relative to dir and not to the calling process.
+func LookPath(dir, bin string) (string, error) {
+	if strings.ContainsAny(bin, `/\`) && !filepath.IsAbs(bin) {
+		bin = filepath.Join(dir, filepath.FromSlash(bin))
+	}
+	return exec.LookPath(bin)
+}
 
 // Run waits for the shell and cleans up descendants left in its process group.
 func Run(cmd *exec.Cmd) error {

@@ -152,6 +152,38 @@ func Verify(repoDir string, canonicalRes *config.ResolvedConfig) VerifyResult {
 	return VerifyParsed(lf, digest, canonicalRes)
 }
 
+func (lf *Lockfile) formatMismatches() []string {
+	var out []string
+	if lf.LockVersion != "1" {
+		out = append(out, fmt.Sprintf("unsupported lock_version %q", lf.LockVersion))
+	}
+	if lf.SchemaVersion != version.SchemaVersion {
+		out = append(out, fmt.Sprintf("schema_version mismatch: lock=%q current=%q", lf.SchemaVersion, version.SchemaVersion))
+	}
+	if lf.ResolverVersion != version.ResolverVersion {
+		out = append(out, fmt.Sprintf("resolver_version mismatch: lock=%q current=%q", lf.ResolverVersion, version.ResolverVersion))
+	}
+	return out
+}
+
+// CheckAnchors reports a lock that cannot say which presets it pins. It accepts
+// a lock that is behind the policy, which Verify reports.
+func (lf *Lockfile) CheckAnchors() error {
+	problems := lf.formatMismatches()
+	if !remote.IsValidSHA256Hex(lf.ConfigSHA256) || !remote.IsValidSHA256Hex(lf.PolicyDigest) {
+		problems = append(problems, "config_sha256 and policy_digest are required")
+	}
+	for _, step := range lf.Chain {
+		if _, version, _ := strings.Cut(step.Ref, "@"); step.Source == "builtin" && (step.Version == "" || version != step.Version) {
+			problems = append(problems, fmt.Sprintf("preset %q is recorded as version %q", step.Ref, step.Version))
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
 func VerifyParsed(lf *Lockfile, digest string, canonicalRes *config.ResolvedConfig) VerifyResult {
 	res := VerifyResult{
 		Present:    true,
@@ -159,15 +191,7 @@ func VerifyParsed(lf *Lockfile, digest string, canonicalRes *config.ResolvedConf
 		LockDigest: digest,
 	}
 
-	if lf.LockVersion != "1" {
-		res.Mismatches = append(res.Mismatches, fmt.Sprintf("unsupported lock_version %q", lf.LockVersion))
-	}
-	if lf.SchemaVersion != version.SchemaVersion {
-		res.Mismatches = append(res.Mismatches, fmt.Sprintf("schema_version mismatch: lock=%q current=%q", lf.SchemaVersion, version.SchemaVersion))
-	}
-	if lf.ResolverVersion != version.ResolverVersion {
-		res.Mismatches = append(res.Mismatches, fmt.Sprintf("resolver_version mismatch: lock=%q current=%q", lf.ResolverVersion, version.ResolverVersion))
-	}
+	res.Mismatches = lf.formatMismatches()
 	if lf.ConfigSHA256 != canonicalRes.RawRootSHA256 {
 		res.Mismatches = append(res.Mismatches, fmt.Sprintf(".waypost.yaml sha256 mismatch: lock=%s current=%s", shortHash(lf.ConfigSHA256), shortHash(canonicalRes.RawRootSHA256)))
 	}

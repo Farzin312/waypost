@@ -30,6 +30,7 @@ const (
 	nodeAction            = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
 	pythonAction          = "actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405"
 	bunAction             = "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"
+	uvAction              = "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951"
 )
 
 func choosePreset(view *repoview.View, cm *compmap.Map) string {
@@ -328,8 +329,24 @@ jobs:
 		}
 	}
 
+	var uvDirs []string
+	for _, rel := range paths {
+		if view.Files[rel].Regular() && path.Base(rel) == "uv.lock" && compmap.StaticComponentInput(path.Join(path.Dir(rel), "pyproject.toml")) {
+			uvDirs = append(uvDirs, path.Dir(rel))
+		}
+	}
+	if len(uvDirs) > 0 {
+		fmt.Fprintf(&w, "      - uses: %s\n        with: { enable-cache: false }\n", uvAction)
+	}
+	for _, dir := range uvDirs {
+		w.WriteString("      - run: uv sync --locked\n")
+		if dir != "." {
+			fmt.Fprintf(&w, "        working-directory: %q\n", dir)
+		}
+	}
 	if slices.ContainsFunc(paths, func(rel string) bool {
-		if !view.Files[rel].Regular() {
+		inUV := slices.ContainsFunc(uvDirs, func(dir string) bool { return dir == "." || strings.HasPrefix(rel, dir+"/") })
+		if !view.Files[rel].Regular() || inUV {
 			return false
 		}
 		name := path.Base(rel)

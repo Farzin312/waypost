@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,7 +24,8 @@ const (
 	maxExcerptBytes        = 1200
 )
 
-func validateWorkdir(repo, rel string) error {
+// ValidateWorkdir reports whether a check's workdir is a real repository directory.
+func ValidateWorkdir(repo, rel string) error {
 	if rel == "" || rel == "." {
 		return nil
 	}
@@ -34,6 +36,9 @@ func validateWorkdir(repo, rel string) error {
 	defer root.Close()
 	for name := filepath.FromSlash(rel); name != "."; name = filepath.Dir(name) {
 		info, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("workdir %q does not exist", rel)
+		}
 		if err != nil {
 			return err
 		}
@@ -64,7 +69,7 @@ func executeCheckContext(parent context.Context, repoDir string, sc changeplan.C
 		uiPath = input.uiPath
 	}
 	if chk.RequiresBin != "" && uiPath == "" {
-		if _, err := exec.LookPath(chk.RequiresBin); err != nil || chk.RequiresBin == uiprovision.Binary && input.uiError != nil {
+		if _, err := shellcmd.LookPath(filepath.Join(repoDir, chk.Workdir), chk.RequiresBin); err != nil || chk.RequiresBin == uiprovision.Binary && input.uiError != nil {
 			cr.ExitCode = 127
 			cr.Reason = fmt.Sprintf("required executable %q not found in PATH", chk.RequiresBin)
 			if chk.RequiresBin == uiprovision.Binary && input.uiError != nil {

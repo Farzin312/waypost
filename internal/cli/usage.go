@@ -31,6 +31,7 @@ Usage:
   waypost skills  [--ref REF] [--offline] [--format text|json] [--check] [--dir .]
   waypost skills vet <path|github:owner/repo/path/SKILL.md@SHA> [--dir .] [--offline] [--format text|json]
   waypost skills fetch <github:owner/repo/path/SKILL.md@SHA> [--id ID] [--register] [--kind crutch|invariant] [--review-after YYYY-MM-DD] [--trigger on-demand|auto] [--claude-mirror] [--force] [--dir .] [--format text|json]
+  waypost skills mirror  [--apply] [--dir .]
   waypost skills retire <id> [--agent] [--apply] [--dir .] [--offline] [--format text|json]
   waypost skills baseline --write [--offline] [--dir .]
   waypost guard   [--ref REF] [--base REF] [--offline] [--format text|json] [--check] [--dir .]

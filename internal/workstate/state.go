@@ -35,10 +35,14 @@ type Status struct {
 	UntestedComponents []string `json:"untested_components,omitempty"`
 }
 
+// Selection is what a result depends on besides the files. A newer Waypost can
+// run other checks, and a crutch can expire while nothing changes.
 type Selection struct {
 	BaseSHA    string `json:"base_sha"`
 	TargetSHA  string `json:"target_sha"`
 	PlanDigest string `json:"plan_digest"`
+	Verifier   string `json:"verifier"`
+	NextReview string `json:"next_review,omitempty"`
 }
 
 type record struct {
@@ -95,6 +99,18 @@ func Fingerprint(view *repoview.View) (string, error) {
 			}
 			field(head)
 			field(fmt.Sprint(dirty))
+			if dirty {
+				// HEAD and a dirty flag cannot tell two different edits apart.
+				nested, err := repoview.Working(filepath.Join(view.Repo, filepath.FromSlash(path)))
+				if err != nil {
+					return "", fmt.Errorf("fingerprint submodule %q: %w", path, err)
+				}
+				content, err := Fingerprint(nested)
+				if err != nil {
+					return "", fmt.Errorf("fingerprint submodule %q: %w", path, err)
+				}
+				field(content)
+			}
 		case entry.Clean && !dirty[path]:
 			field("clean")
 		case entry.Mode == "120000":

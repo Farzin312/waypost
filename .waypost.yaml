@@ -77,7 +77,7 @@ components:
     root: internal/cli
     kind: package
     language: go
-    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "decisions", "gitdiff", "guard", "history", "lockfile", "outdated", "pins", "presets", "project", "remote", "repopath", "repoview", "spec", "syncer", "uiprovision", "upgrade", "verify", "version", "workstate", "repowrite"]
+    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "decisions", "gitdiff", "guard", "history", "lockfile", "outdated", "pins", "presets", "project", "remote", "repopath", "repoview", "shellcmd", "spec", "syncer", "uiprovision", "upgrade", "verify", "version", "workstate", "repowrite"]
     paths: ["internal/cli/**"]
     checks: ["go-vet", "go-test-race"]
   - id: agentgov
@@ -157,7 +157,7 @@ components:
     root: internal/verify
     kind: package
     language: go
-    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "gitdiff", "guard", "lockfile", "policy", "project", "repopath", "repoview", "shellcmd", "uiprovision", "version", "workstate"]
+    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "gitdiff", "guard", "lockfile", "policy", "project", "repopath", "repoview", "repowrite", "shellcmd", "uiprovision", "version", "workstate"]
     paths: ["internal/verify/**"]
     checks: ["go-vet", "go-test-race"]
   - id: upgrade

@@ -24,6 +24,7 @@ import (
 	"github.com/Farzin312/waypost/internal/policy"
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repoview"
+	"github.com/Farzin312/waypost/internal/repowrite"
 	"github.com/Farzin312/waypost/internal/uiprovision"
 	"github.com/Farzin312/waypost/internal/version"
 	"github.com/Farzin312/waypost/internal/workstate"
@@ -64,10 +65,10 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 		return nil, fmt.Errorf("jobs must be positive")
 	}
 
-	v := version.Verifier()
+	v, started := version.Verifier(), time.Now().UTC()
 	rec := &Receipt{
 		ReceiptVersion: "1", SchemaVersion: v.SchemaVersion, ResolverVersion: v.ResolverVersion,
-		CLIVersion: v.CLIVersion, Platform: v.Platform, GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+		CLIVersion: v.CLIVersion, Platform: v.Platform, GeneratedAt: started.Format(time.RFC3339),
 		Authority: mode, Verifier: v, Checks: []CheckResult{},
 	}
 	fail := func(err error) {
@@ -88,6 +89,8 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 		return nil, err
 	}
 	fail(err)
+	// A half-published policy can parse and pass, so check for it as doctor does.
+	fail(repowrite.CheckReady(repoDir))
 	rec.Git = ReceiptGit{
 		IsGitRepo: snap.IsGitRepo, HeadSHA: snap.HeadSHA, TreeHash: snap.TreeHash,
 		BaseRef: snap.BaseRef, TargetSHA: snap.TargetSHA, BaseSHA: snap.BaseSHA,
@@ -294,7 +297,7 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 	if opts.Providers && head != nil && head.Config() != nil && len(rec.Policy.PreflightFailures) == 0 {
 		// Discovery can select a previously unselected check.
 		for _, check := range head.Config().Checks {
-			if err := validateWorkdir(repoDir, check.Workdir); err != nil {
+			if err := ValidateWorkdir(repoDir, check.Workdir); err != nil {
 				fail(fmt.Errorf("check %q: %w", check.ID, err))
 			}
 		}
@@ -311,7 +314,7 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 	}
 	for _, check := range plan.Checks {
 		if check.Selected {
-			if err := validateWorkdir(repoDir, check.Check.Workdir); err != nil {
+			if err := ValidateWorkdir(repoDir, check.Check.Workdir); err != nil {
 				fail(fmt.Errorf("check %q: %w", check.Check.ID, err))
 			}
 		}
@@ -332,7 +335,7 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 		if governanceFloor {
 			floor = target
 		}
-		check, governanceFailures := checkGovernance(floor, head, prior, mode == "ci", time.Now().UTC())
+		check, governanceFailures := checkGovernance(floor, head, prior, mode == "ci", started)
 		rec.addCheck(check)
 		rec.Policy.PreflightFailures = append(rec.Policy.PreflightFailures, governanceFailures...)
 		rec.Policy.TamperingFindings = append(rec.Policy.TamperingFindings, governanceFailures...)
@@ -373,7 +376,8 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 			plan = buildPlan()
 		}
 	}
-	selection = workstate.Selection{BaseSHA: snap.BaseSHA, TargetSHA: snap.TargetSHA, PlanDigest: plan.Digest()}
+	selection = workstate.Selection{BaseSHA: snap.BaseSHA, TargetSHA: snap.TargetSHA, PlanDigest: plan.Digest(),
+		Verifier: version.Build(), NextReview: agentgov.NextReview(head.Config(), started)}
 	for _, r := range plan.Invariants {
 		rec.Policy.ApplicableRules = append(rec.Policy.ApplicableRules, r.ID)
 	}

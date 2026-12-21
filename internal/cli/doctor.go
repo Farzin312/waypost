@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -21,6 +20,7 @@ import (
 	"github.com/Farzin312/waypost/internal/repopath"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/repowrite"
+	"github.com/Farzin312/waypost/internal/shellcmd"
 	"github.com/Farzin312/waypost/internal/uiprovision"
 	"github.com/Farzin312/waypost/internal/verify"
 )
@@ -122,6 +122,9 @@ func (r *doctorReport) inspect(p *project.Snapshot, now time.Time) {
 	for _, msg := range projectInstructionWarnings(p.View) {
 		r.add("WARN", "agent_instructions", msg)
 	}
+	for _, msg := range permissionWarnings(p.View) {
+		r.add("WARN", "agent_permissions", msg)
+	}
 
 	g, _ := agentgov.Inspect(p.View, cfg, p.Map, now)
 	if cfg.AgentsPolicy != nil || len(g.Findings) > 0 {
@@ -137,22 +140,12 @@ func (r *doctorReport) inspect(p *project.Snapshot, now time.Time) {
 			r.add(status, f.Code, f.Subject+" "+f.Message)
 		}
 	}
-	checkExpiry := func(name, kind, review string) {
-		if kind == "crutch" && review != "" && review < now.Format(time.DateOnly) {
-			status := "WARN"
-			if g.Mode != "warn" {
-				status = "FAIL"
-			}
-			r.add(status, "expired_crutch", name+" review date passed "+review)
+	for _, item := range agentgov.ExpiredPolicy(cfg, now) {
+		status := "WARN"
+		if g.Mode != "warn" {
+			status = "FAIL"
 		}
-	}
-	for _, rule := range cfg.Rules {
-		checkExpiry("rule:"+rule.ID, rule.Kind, rule.ReviewAfter)
-	}
-	for _, skill := range cfg.Skills {
-		if skill.Source != "repo" { // Repository definitions are covered by agentgov.
-			checkExpiry("skill:"+skill.ID, skill.Kind, skill.ReviewAfter)
-		}
+		r.add(status, "expired_crutch", item)
 	}
 	if cfg.GuardPolicy != nil {
 		report, _ := guard.Inspect(p.View, cfg.GuardPolicy, nil)
@@ -189,6 +182,10 @@ func (r *doctorReport) checkTools(p *project.Snapshot) {
 				r.add("PASS", "ui_contract", rel)
 			}
 		}
+		if err := verify.ValidateWorkdir(p.View.Repo, c.Workdir); err != nil {
+			r.add("FAIL", "workdir", c.ID+": "+err.Error()) // verify aborts on this, required or not.
+			continue
+		}
 		if !c.IsRequired() {
 			continue
 		}
@@ -210,8 +207,8 @@ func (r *doctorReport) checkTools(p *project.Snapshot) {
 			}
 			r.add(status, "waypost_ui", fmt.Sprintf("waypost-ui %s (%s), minimum %s, pinned %s", tool.Version, tool.Source, uiprovision.MinSupportedVersion, uiprovision.PinnedVersion))
 		default:
-			if _, err := exec.LookPath(bin); err != nil {
-				r.add("FAIL", "requires_bin", c.ID+" requires "+bin+" on PATH")
+			if _, err := shellcmd.LookPath(filepath.Join(p.View.Repo, c.Workdir), bin); err != nil {
+				r.add("FAIL", "requires_bin", c.ID+" requires "+bin+", which is missing or not executable")
 			} else {
 				r.add("PASS", "requires_bin", c.ID+" uses "+bin)
 			}

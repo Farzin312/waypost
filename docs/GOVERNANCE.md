@@ -54,6 +54,24 @@ Use `--trigger auto` only with explicit trigger bounds and add scope in policy.
 the failure verdict. File and network limits always apply. Preview with
 `--apply=false`.
 
+## Make skills visible to Claude Code
+
+Claude Code reads `.claude/skills` and `.claude/agents`. It never reads
+`.agents/`, so a skill that exists only there is invisible to it. In a
+repository with a `CLAUDE.md` or `.claude` directory, `missing_mirror` lists
+those definitions as an advisory. `waypost skills mirror` previews the missing
+relative links and `--apply` creates them. Existing files stay in place.
+
+## Hidden text and shared permissions
+
+`hidden_text` reports bidirectional controls, zero-width spaces and Unicode tag
+characters in a skill, its `references/` pages or an agent. An agent reads them
+and a reviewer cannot see them. Emoji and joiners used by written languages are
+allowed. The finding cannot enter a baseline.
+
+`waypost doctor` warns when a tracked `.claude/settings.json` lets an agent run
+any code without asking, for example with `Bash(npm *)`. Name the scripts instead.
+
 ## Prune and ratchet
 
 `warn` provides diagnostics during adoption. `enforce` treats violations as blocking. `ratchet` permits recorded findings while rejecting new or larger violations. Start a ratchet with `waypost init --agents-policy ratchet` or set the mode and run `waypost skills baseline --write`. Commit `.waypost.agents-baseline.json` with policy. CI checks allowances against the target branch baseline. As debt decreases, rerun the write command to tighten or remove entries. `waypost sync` highlights opportunities to shrink the baseline or promote to enforce.
@@ -83,7 +101,9 @@ A check with `report` receives a fresh private file path through `WAYPOST_REPORT
 
 ## Security, migrations, and module size
 
-`guard_policy` enables the built-in `waypost-guard` check. It detects high-confidence secrets, unsafe sinks, interpolated SQL and private client environment references. Database checks protect existing migrations and flag destructive SQL. Module size defaults to an advisory above 450 lines and a limit above 700. Each group can be disabled or configured independently.
+`guard_policy` enables the built-in `waypost-guard` check. It detects high-confidence secrets, unsafe sinks, interpolated SQL, private client environment references and secrets in variables that a bundler copies into the browser, such as `NEXT_PUBLIC_*_SECRET`. Database checks protect existing migrations, flag destructive SQL and report public tables that the Supabase migrations leave without row level security. `FORCE` alone does not enable it, and a loop that enables it covers only the tables created before it. SQL files under any `migrations` directory count as migrations unless `database.migration_paths` names others. Module size defaults to an advisory above 450 lines and a limit above 700. Each group can be disabled or configured independently.
+
+Asset checks are always advisory. They report binaries above 10 MiB stored outside Git LFS, tracked Unreal, Unity and Godot output, and Unity assets or folders without a `.meta` file. Turn off the group with `assets: false`, or the table check with `database.require_rls: false`.
 
 Use `waypost guard --check --base REF` to include migration changes, or use `--ref REF` to inspect a commit. Review intentional exceptions in source with `waypost-security:allow`, `-- waypost-db:allow-destructive` in a migration header or at the affected statement, and `waypost-scale:allow-large` in the first ten lines.
 

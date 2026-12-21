@@ -13,6 +13,9 @@ Instead, Waypost composes actively maintained OSS standards and tools through `.
 | Architecture & Module Boundaries | **Built-in `waypost graph` & `boundaries:`** (replaces legacy `.bounds`) | Native pure-Go polyglot static import scanner (TS/JS, Go, Python, Rust) enforced inside `waypost verify`; use `waypost init --from-bounds` to retire legacy `.bounds/` cleanly |
 | Shared Org Presets | `github:<owner>/<repo>/<path>@<ref>` or `https://...` | Inherited via single-parent `extends`, SHA-256-pinned in `.waypost.lock`, cached content-addressed under `~/.cache/waypost/presets/`, and verifiable `--offline` |
 | Secret Scanning | `gitleaks` | Declared as a required `check` with `requires_bin: gitleaks` (fails closed if missing in CI) |
+| Dependency vulnerabilities | `osv-scanner` | Declared as a check with `requires_bin: osv-scanner`, scheduled apart from pull requests when new advisories should not block unrelated work |
+| GitHub Actions security | `zizmor`, `actionlint` | Declared as checks scoped to `.github/workflows/**` |
+| Game builds and playtests | The engine's own headless runner | Declared as checks with `requires_bin` and `workdir`. A relative `requires_bin` is resolved from the check's `workdir` |
 | Spend / Budget Guards | `costlock` or repo wrapper scripts | Invoked as standard checks or CI steps alongside `waypost verify` |
 
 ## Explicit Execution Authorization Gate
@@ -31,7 +34,7 @@ Skill intake downloads only the pinned `SKILL.md` and directly linked
 It never runs scripts or hooks. The optional `sha256` pins the installed
 `SKILL.md`, and `version` records the source repository and short commit ID.
 
-Waypost 0.6.2 through 0.9.0 carry the UI 0.3.1 source and npm lockfile from
+Waypost 0.6.2 through 0.10.0 carry the UI 0.3.1 source and npm lockfile from
 [`packages/ui`](../packages/ui) in the Go binary. It excludes npm dependencies,
 tests, browsers and built assets. A fresh UI setup needs npm and a compatible
 Node release (22.22.2+, 24.15+ or 26+). The installer builds in isolation with

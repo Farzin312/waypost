@@ -18,6 +18,7 @@ type GuardPolicyConfig struct {
 	IgnorePaths []string                `yaml:"ignore_paths,omitempty" json:"ignore_paths,omitempty"`
 	Security    *SecurityGuardConfig    `yaml:"security,omitempty" json:"security,omitempty"`
 	EnvHygiene  *bool                   `yaml:"env_hygiene,omitempty" json:"env_hygiene,omitempty"`
+	Assets      *bool                   `yaml:"assets,omitempty" json:"assets,omitempty"`
 	Database    *DatabaseGuardConfig    `yaml:"database,omitempty" json:"database,omitempty"`
 	Scalability *ScalabilityGuardConfig `yaml:"scalability,omitempty" json:"scalability,omitempty"`
 }
@@ -35,6 +36,7 @@ type DatabaseGuardConfig struct {
 	MigrationPaths      []string `yaml:"migration_paths,omitempty" json:"migration_paths,omitempty"`
 	ImmutableMigrations *bool    `yaml:"immutable_migrations,omitempty" json:"immutable_migrations,omitempty"`
 	BlockDestructiveDDL *bool    `yaml:"block_destructive_ddl,omitempty" json:"block_destructive_ddl,omitempty"`
+	RequireRLS          *bool    `yaml:"require_rls,omitempty" json:"require_rls,omitempty"`
 }
 
 type ScalabilityGuardConfig struct {
@@ -132,6 +134,7 @@ func mergeGuardPolicy(parent, child *GuardPolicyConfig) *GuardPolicyConfig {
 	}
 	out.IgnorePaths = mergeUniqueStrings(parent.IgnorePaths, child.IgnorePaths)
 	out.EnvHygiene = prefer(parent.EnvHygiene, child.EnvHygiene)
+	out.Assets = prefer(parent.Assets, child.Assets)
 	if p := child.Security; p != nil {
 		var security SecurityGuardConfig
 		if parent.Security != nil {
@@ -152,6 +155,7 @@ func mergeGuardPolicy(parent, child *GuardPolicyConfig) *GuardPolicyConfig {
 		database.Enabled = prefer(database.Enabled, p.Enabled)
 		database.ImmutableMigrations = prefer(database.ImmutableMigrations, p.ImmutableMigrations)
 		database.BlockDestructiveDDL = prefer(database.BlockDestructiveDDL, p.BlockDestructiveDDL)
+		database.RequireRLS = prefer(database.RequireRLS, p.RequireRLS)
 		if p.MigrationPaths != nil {
 			database.MigrationPaths = p.MigrationPaths
 		}

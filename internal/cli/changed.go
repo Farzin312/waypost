@@ -18,7 +18,9 @@ import (
 	"github.com/Farzin312/waypost/internal/lockfile"
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repoview"
+	"github.com/Farzin312/waypost/internal/repowrite"
 	"github.com/Farzin312/waypost/internal/spec"
+	"github.com/Farzin312/waypost/internal/version"
 	"github.com/Farzin312/waypost/internal/workstate"
 )
 
@@ -150,7 +152,13 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 			result.SyncDrift = append(result.SyncDrift, "boundary baseline: "+err.Error())
 		}
 	}
-	state := workstate.Read(p.View, workstate.Selection{BaseSHA: snap.BaseSHA, TargetSHA: snap.TargetSHA, PlanDigest: plan.Digest()})
+	state := workstate.Read(p.View, workstate.Selection{BaseSHA: snap.BaseSHA, TargetSHA: snap.TargetSHA, PlanDigest: plan.Digest(),
+		Verifier: version.Build(), NextReview: agentgov.NextReview(p.Config(), time.Now())})
+	if state.Verification == "fresh" {
+		if err := repowrite.CheckReady(p.View.Repo); err != nil {
+			state.Verification, state.Diagnostic = "stale", err.Error()
+		}
+	}
 	state.Diagnostic = clip(state.Diagnostic, 200)
 	state.UntestedComponents = changeplan.Untested(plan.Changes, project.ProductionFile, project.TestFile)
 	state.Overall = clip(state.Overall, 32)
