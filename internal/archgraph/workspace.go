@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -17,7 +18,7 @@ import (
 type nodePackage struct {
 	dir     string
 	name    string
-	exports map[string][]string // Subpath to targets, in declaration order.
+	exports map[string][]string // Subpath to targets, in declaration order. Nil without the field.
 	entries []string
 }
 
@@ -26,19 +27,40 @@ type nodeWorkspace struct {
 	packages map[string]nodePackage
 }
 
-type nodeManifest struct {
-	Name       string          `json:"name"`
-	Main       string          `json:"main"`
-	Module     string          `json:"module"`
-	Types      string          `json:"types"`
-	Typings    string          `json:"typings"`
-	Source     string          `json:"source"`
-	Exports    json.RawMessage `json:"exports"`
-	Workspaces json.RawMessage `json:"workspaces"`
+type nodeWorkspaces struct {
+	list []nodeWorkspace // Innermost first.
+	// dependencies holds the declared versions of each package directory.
+	dependencies map[string]map[string]string
 }
 
-// loadNodeWorkspaces returns the innermost workspace first.
-func loadNodeWorkspaces(manifests []string, read func(string, int) ([]byte, error)) ([]nodeWorkspace, []string) {
+// nodeManifest keeps fields raw. Tools give several of them more than one shape.
+type nodeManifest map[string]json.RawMessage
+
+// paths reads a string or a list of strings.
+func (m nodeManifest) paths(field string) []string {
+	var one string
+	var list []string
+	if json.Unmarshal(m[field], &one) == nil && one != "" {
+		return []string{one}
+	}
+	if json.Unmarshal(m[field], &list) != nil {
+		return nil
+	}
+	return list
+}
+
+func (m nodeManifest) dependencies() map[string]string {
+	all := make(map[string]string)
+	for _, field := range []string{"peerDependencies", "devDependencies", "optionalDependencies", "dependencies"} {
+		var group map[string]string
+		if json.Unmarshal(m[field], &group) == nil {
+			maps.Copy(all, group)
+		}
+	}
+	return all
+}
+
+func loadNodeWorkspaces(manifests []string, read func(string, int) ([]byte, error)) (nodeWorkspaces, []string) {
 	parsed := make(map[string]nodeManifest)
 	patterns := make(map[string][]string)
 	broken := make(map[string]error)
@@ -65,15 +87,14 @@ func loadNodeWorkspaces(manifests []string, read func(string, int) ([]byte, erro
 			continue
 		}
 		parsed[dir] = manifest
-		var list []string
 		var object struct{ Packages []string }
-		if json.Unmarshal(manifest.Workspaces, &list) == nil {
+		if list := manifest.paths("workspaces"); list != nil {
 			patterns[dir] = list
-		} else if json.Unmarshal(manifest.Workspaces, &object) == nil {
+		} else if json.Unmarshal(manifest["workspaces"], &object) == nil {
 			patterns[dir] = object.Packages
 		}
 	}
-	var workspaces []nodeWorkspace
+	workspaces := nodeWorkspaces{dependencies: make(map[string]map[string]string)}
 	var problems []string
 	for root, globs := range patterns {
 		ws := nodeWorkspace{root: root, packages: make(map[string]nodePackage)}
@@ -87,15 +108,24 @@ func loadNodeWorkspaces(manifests []string, read func(string, int) ([]byte, erro
 				continue
 			}
 			manifest := parsed[dir]
-			if _, exists := ws.packages[manifest.Name]; manifest.Name == "" || exists {
+			workspaces.dependencies[dir] = manifest.dependencies()
+			var name string
+			_ = json.Unmarshal(manifest["name"], &name)
+			if _, exists := ws.packages[name]; name == "" || exists {
 				continue
 			}
-			ws.packages[manifest.Name] = nodePackage{dir: dir, name: manifest.Name, exports: exportTargets(manifest.Exports),
-				entries: []string{manifest.Source, manifest.Module, manifest.Main, manifest.Types, manifest.Typings}}
+			pkg := nodePackage{dir: dir, name: name, exports: exportTargets(manifest["exports"])}
+			for _, field := range []string{"source", "module", "main", "types", "typings"} {
+				pkg.entries = append(pkg.entries, manifest.paths(field)...)
+			}
+			ws.packages[name] = pkg
 		}
-		workspaces = append(workspaces, ws)
+		if manifest := parsed[root]; manifest != nil {
+			workspaces.dependencies[root] = manifest.dependencies()
+		}
+		workspaces.list = append(workspaces.list, ws)
 	}
-	slices.SortFunc(workspaces, func(a, b nodeWorkspace) int {
+	slices.SortFunc(workspaces.list, func(a, b nodeWorkspace) int {
 		if n := len(b.root) - len(a.root); n != 0 {
 			return n
 		}
@@ -161,48 +191,50 @@ func expandBraces(glob string, limit int) []string {
 // so the resolver takes the first target that is source in this repository.
 // A key without targets blocks its subpath.
 func exportTargets(raw json.RawMessage) map[string][]string {
-	out := make(map[string][]string)
-	if len(raw) == 0 {
-		return out
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	leaves := func(raw json.RawMessage) []string {
+		runtime, declarations := exportLeaves(raw, 0)
+		return append(runtime, declarations...)
 	}
 	keys, values, err := orderedObject(raw)
 	if err != nil || !slices.ContainsFunc(keys, func(key string) bool { return strings.HasPrefix(key, ".") }) {
-		out["."] = exportLeaves(raw, 0)
-		return out
+		return map[string][]string{".": leaves(raw)}
 	}
+	out := make(map[string][]string)
 	for i, key := range keys {
-		out[key] = exportLeaves(values[i], 0)
+		out[key] = leaves(values[i])
 	}
 	return out
 }
 
-func exportLeaves(raw json.RawMessage, depth int) []string {
+// exportLeaves separates type declarations, which matter only when no runtime
+// target is source.
+func exportLeaves(raw json.RawMessage, depth int) (runtime, declarations []string) {
 	if depth > 8 {
-		return nil
+		return nil, nil
 	}
 	var leaf string
 	if json.Unmarshal(raw, &leaf) == nil {
 		if leaf == "" { // null blocks a subpath
-			return nil
+			return nil, nil
 		}
-		return []string{leaf}
+		return []string{leaf}, nil
 	}
-	var out []string
-	var list, declarations []json.RawMessage
-	if json.Unmarshal(raw, &list) != nil {
-		conditions, values, _ := orderedObject(raw)
-		for i, condition := range conditions {
-			if condition == "types" || strings.HasPrefix(condition, "types@") {
-				declarations = append(declarations, values[i]) // Runtime source comes first.
-			} else {
-				list = append(list, values[i])
-			}
+	var items []json.RawMessage
+	var conditions []string
+	if json.Unmarshal(raw, &items) != nil {
+		conditions, items, _ = orderedObject(raw)
+	}
+	for i, item := range items {
+		code, types := exportLeaves(item, depth+1)
+		if conditions != nil && (conditions[i] == "types" || strings.HasPrefix(conditions[i], "types@")) {
+			code, types = nil, append(code, types...)
 		}
+		runtime, declarations = append(runtime, code...), append(declarations, types...)
 	}
-	for _, item := range append(list, declarations...) {
-		out = append(out, exportLeaves(item, depth+1)...)
-	}
-	return out
+	return runtime, declarations
 }
 
 func orderedObject(raw json.RawMessage) (keys []string, values []json.RawMessage, err error) {
@@ -227,7 +259,7 @@ func orderedObject(raw json.RawMessage) (keys []string, values []json.RawMessage
 // resolveWorkspaceImport maps a bare package import to repository source. Only
 // the innermost workspace around the importer counts: it installs its own
 // packages, and an outer member can share a name with one of them.
-func resolveWorkspaceImport(from, spec string, workspaces []nodeWorkspace, fileSet map[string]bool) string {
+func resolveWorkspaceImport(from, spec string, workspaces nodeWorkspaces, fileSet map[string]bool) string {
 	if spec == "" || strings.HasPrefix(spec, ".") || strings.HasPrefix(spec, "/") {
 		return ""
 	}
@@ -239,7 +271,8 @@ func resolveWorkspaceImport(from, spec string, workspaces []nodeWorkspace, fileS
 		}
 		name, sub = parts[0]+"/"+parts[1], strings.Join(parts[2:], "/")
 	}
-	for _, ws := range workspaces {
+	name = workspaces.linked(from, name)
+	for _, ws := range workspaces.list {
 		if ws.root != "." && !strings.HasPrefix(from, ws.root+"/") {
 			continue
 		}
@@ -257,6 +290,31 @@ func resolveWorkspaceImport(from, spec string, workspaces []nodeWorkspace, fileS
 		return ""
 	}
 	return ""
+}
+
+// linked follows the version that the importing package declares. An alias or a
+// remote source takes the name away from the workspace, and workspace:other@*
+// gives it to another member.
+func (w nodeWorkspaces) linked(from, name string) string {
+	for dir := path.Dir(from); ; dir = path.Dir(dir) {
+		if declared, ok := w.dependencies[dir][name]; ok {
+			if rest, ok := strings.CutPrefix(declared, "workspace:"); ok {
+				if at := strings.LastIndexByte(rest, '@'); at > 0 {
+					return rest[:at]
+				}
+				return name
+			}
+			for _, remote := range []string{"npm:", "jsr:", "http:", "https:", "git:", "git+", "git@", "github:", "gitlab:", "bitbucket:"} {
+				if strings.HasPrefix(declared, remote) {
+					return ""
+				}
+			}
+			return name
+		}
+		if dir == "." {
+			return name
+		}
+	}
 }
 
 func (p nodePackage) targets(sub string) []string {
@@ -279,17 +337,17 @@ func (p nodePackage) targets(sub string) []string {
 			}
 		}
 		if best != "" {
-			exported = true
 			for _, target := range p.exports[best] {
 				targets = append(targets, strings.ReplaceAll(target, "*", matched))
 			}
 		}
 	}
-	if exported && len(targets) == 0 {
+	// Node refuses a path that exports leaves out or blocks.
+	if p.exports != nil && len(targets) == 0 {
 		return nil
 	}
 	targets = slices.Clone(targets)
-	// A deep import that bypasses exports still depends on the package.
+	// An exported path can name build output that is not in the repository.
 	if sub != "" {
 		return append(targets, sub, "src/"+sub)
 	}

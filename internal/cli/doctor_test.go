@@ -148,10 +148,10 @@ func TestDoctorFlagsBroadSharedPermissions(t *testing.T) {
 	mustWriteFile(t, filepath.Join(dir, "AGENTS.md"), preparationPointer)
 	frozenFixture(t, dir, "")
 	settings := filepath.Join(dir, agentSettingsPath)
-	mustWriteFile(t, settings, `{"permissions":{"allow":["Bash(npm run test)","Bash(npm run test:*)","Bash(node scripts/check.mjs *)","Bash(python3 -m pytest *)","Bash(cat /bin/sh *)","Bash(uv run pytest *)","Bash(sudo ls *)","Bash(git status *)","Bash(waypost *)","Read(./src/**)"]}}`)
+	mustWriteFile(t, settings, `{"permissions":{"allow":["Bash(npm run test)","Bash(npm run test:*)","Bash(node scripts/check.mjs *)","Bash(python3 -m pytest *)","Bash(cat /bin/sh *)","Bash(uv run pytest *)","Bash(sudo ls *)","Bash(npx prettier *)","Bash(uv run python scripts/check.py *)","Bash(pnpm exec tsc *)","Bash(git status *)","Bash(waypost *)","Read(./src/**)"]}}`)
 	checkDoctor(t, dir, "PASS", "config")
 	for _, rule := range []string{"Bash", "Bash(*)", "Bash(:*)", "Bash(npm *)", "Bash(npx:*)", "Bash(python3 *)", "Bash(/bin/sh *)",
-		"Bash(node -e *)", "Bash(python3 -c:*)", "Bash(bash -c *)", "Bash(npm exec *)", "Bash(uv run *)", "Bash(env A=1 node *)", "Bash(sudo *)"} {
+		"Bash(node -e *)", "Bash(python3 -c:*)", "Bash(bash -c *)", "Bash(npm exec *)", "Bash(uv run *)", "Bash(uv run python -c *)", "Bash(npx tsx -e *)", "Bash(pnpm exec node *)", "Bash(poetry run python *)", "Bash(env A=1 node *)", "Bash(sudo *)"} {
 		mustWriteFile(t, settings, `{"permissions":{"allow":["Bash(git diff *)","`+rule+`"]}}`)
 		checkDoctor(t, dir, "WARN", "allows any code through "+rule)
 	}

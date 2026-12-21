@@ -128,6 +128,14 @@ func TestSubmoduleReadsDisableFiltersAndTrackDirt(t *testing.T) {
 			t.Fatalf("%q in a nested submodule remained fresh: %+v", text, state)
 		}
 	}
+	// The submodule can hide untracked files from its own status.
+	mustGit(t, inner, "config", "status.showUntrackedFiles", "no")
+	mustWriteFile(t, filepath.Join(inner, "asset.txt"), "clean\n")
+	command(t, 0, "verify", "--dir", dir, "--base", "HEAD")
+	mustWriteFile(t, filepath.Join(inner, "new.txt"), "untracked\n")
+	if state := changedState(t, dir, "HEAD").WorkState; state == nil || state.Verification != "stale" {
+		t.Fatalf("hidden untracked file remained fresh: %+v", state)
+	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("nested clean filter ran: %v", err)
 	}

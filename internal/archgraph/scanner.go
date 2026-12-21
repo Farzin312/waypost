@@ -374,9 +374,10 @@ func scanRepoImports(repo string, cm *compmap.Map, ignore []string, opts Analyze
 			case ".rs":
 				imp.TargetFile = resolveRustImport(rel, ref.spec, result.files, rustCrates)
 			default:
-				imp.TargetFile = resolveTSImport(rel, ref.spec, tc, result.files)
+				spec, _, _ := strings.Cut(ref.spec, "?") // Vite selects a loader with ?worker or ?raw.
+				imp.TargetFile = resolveTSImport(rel, spec, tc, result.files)
 				if imp.TargetFile == "" {
-					imp.TargetFile = resolveWorkspaceImport(rel, ref.spec, workspaces, result.files)
+					imp.TargetFile = resolveWorkspaceImport(rel, spec, workspaces, result.files)
 				}
 			}
 			if imp.TargetFile != "" && imp.TargetFile != rel {

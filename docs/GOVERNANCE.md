@@ -64,10 +64,10 @@ relative links and `--apply` creates them. Existing files stay in place.
 
 ## Hidden text and shared permissions
 
-`hidden_text` reports bidirectional controls, zero-width spaces and Unicode tag
-characters in a skill, its `references/` pages or an agent. An agent reads them
-and a reviewer cannot see them. Emoji and joiners used by written languages are
-allowed. The finding cannot enter a baseline.
+`hidden_text` reports bidirectional embeddings, overrides and isolates,
+zero-width spaces and Unicode tag characters in a skill, its `references/` pages or an agent. An agent reads them
+and a reviewer cannot see them. Emoji, joiners and the direction marks of Arabic
+and Hebrew text are allowed. The finding cannot enter a baseline.
 
 `waypost doctor` warns when a tracked `.claude/settings.json` lets an agent run
 any code without asking, for example with `Bash(npm *)`. Name the scripts instead.
@@ -101,10 +101,10 @@ A check with `report` receives a fresh private file path through `WAYPOST_REPORT
 
 ## Security, migrations, and module size
 
-`guard_policy` enables the built-in `waypost-guard` check. It detects high-confidence secrets, unsafe sinks, interpolated SQL, private client environment references and secrets in variables that a bundler copies into the browser, such as `NEXT_PUBLIC_*_SECRET`. Database checks protect existing migrations, flag destructive SQL and report public tables that the Supabase migrations leave without row level security. `FORCE` alone does not enable it, and a loop that enables it covers only the tables created before it. SQL files under any `migrations` directory count as migrations unless `database.migration_paths` names others. Module size defaults to an advisory above 450 lines and a limit above 700. Each group can be disabled or configured independently.
+`guard_policy` enables the built-in `waypost-guard` check. It detects high-confidence secrets, unsafe sinks, interpolated SQL, private client environment references and secrets in variables that a bundler copies into the browser, such as `NEXT_PUBLIC_*_SECRET`. Database checks protect existing migrations, flag destructive SQL and report public tables that the Supabase migrations leave without row level security. `FORCE` alone does not enable it, and a loop that enables it covers only the tables created before it. When dynamic SQL hides the answer, the advisory `unclear_rls` names the tables to check. SQL files under any `migrations` directory count as migrations unless `database.migration_paths` names others. Module size defaults to an advisory above 450 lines and a limit above 700. Each group can be disabled or configured independently.
 
 Asset checks are always advisory. They report binaries above 10 MiB stored outside Git LFS, tracked Unreal, Unity and Godot output, and Unity assets or folders without a `.meta` file. Turn off the group with `assets: false`, or the table check with `database.require_rls: false`.
 
-Use `waypost guard --check --base REF` to include migration changes, or use `--ref REF` to inspect a commit. Review intentional exceptions in source with `waypost-security:allow`, `-- waypost-db:allow-destructive` in a migration header or at the affected statement, and `waypost-scale:allow-large` in the first ten lines.
+Use `waypost guard --check --base REF` to include migration changes, or use `--ref REF` to inspect a commit. Review intentional exceptions in source with `waypost-security:allow` on the affected line or on a comment line directly above it, `-- waypost-db:allow-destructive` in a migration header or at the affected statement, and `waypost-scale:allow-large` in the first ten lines.
 
 `warn` reports findings. `enforce` blocks them. `ratchet` allows recorded debt in `.waypost.guard-baseline.json` while blocking new findings and growth. CI evaluates the candidate against the target's policy and baseline. Run `waypost guard baseline --write` to tighten allowances. `waypost sync` surfaces opportunities to shrink or graduate the baseline.

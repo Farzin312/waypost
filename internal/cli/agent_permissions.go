@@ -18,12 +18,17 @@ var anyCode = map[string]bool{
 	"*": true, "bash": true, "sh": true, "zsh": true, "env": true, "eval": true, "sudo": true, "xargs": true,
 	"node": true, "npm": true, "npx": true, "pnpm": true, "yarn": true, "bun": true, "bunx": true, "deno": true, "tsx": true,
 	"python": true, "python3": true, "uv": true, "uvx": true, "pip": true, "ruby": true, "perl": true, "php": true, "make": true,
+	"poetry": true, "pipenv": true,
 }
 
-// codeSubcommands also run any code when their arguments are open.
+// codeSubcommands run the command that follows them.
 var codeSubcommands = map[string][]string{
 	"npm": {"exec", "x"}, "pnpm": {"exec", "dlx"}, "yarn": {"exec", "dlx"}, "bun": {"x", "run"}, "deno": {"run", "eval"}, "uv": {"run"},
+	"poetry": {"run"}, "pipenv": {"run"},
 }
+
+// commandWrappers run their first argument.
+var commandWrappers = []string{"env", "sudo", "xargs", "npx", "bunx", "uvx"}
 
 // permissionWarnings names shared settings that let an agent run anything
 // without asking. Personal settings.local.json files are not repository policy.
@@ -94,6 +99,8 @@ func runsAnyCode(words []string) bool {
 	args := slices.DeleteFunc(slices.Clone(words[1:]), func(word string) bool {
 		return strings.HasPrefix(word, "-") || bin == "env" && strings.Contains(word, "=")
 	})
-	return len(args) == 0 || len(args) == 1 && slices.Contains(codeSubcommands[bin], args[0]) ||
-		(bin == "env" || bin == "sudo" || bin == "xargs") && runsAnyCode(args)
+	if len(args) > 0 && slices.Contains(codeSubcommands[bin], args[0]) {
+		return runsAnyCode(args[1:])
+	}
+	return len(args) == 0 || slices.Contains(commandWrappers, bin) && runsAnyCode(args)
 }

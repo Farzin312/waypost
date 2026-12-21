@@ -105,10 +105,14 @@ func (s *scanner) scanEngine(e engine, root string, paths []string) {
 			}
 		}
 		if e.name == "Unity" && dir == "Assets" {
-			if asset, ok := strings.CutSuffix(rel, ".meta"); ok {
+			asset, meta := strings.CutSuffix(rel, ".meta")
+			if meta {
 				metas[asset] = true
-			} else if !unityIgnores(local) {
-				assets[rel] = true
+			}
+			if !unityIgnores(local) {
+				if !meta {
+					assets[rel] = true
+				}
 				for folder := path.Dir(rel); folder != path.Join(root, "Assets"); folder = path.Dir(folder) {
 					assets[folder] = true
 				}

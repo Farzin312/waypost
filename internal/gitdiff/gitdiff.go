@@ -482,7 +482,7 @@ func SubmoduleState(repo, rel string) (head string, dirty bool, err error) {
 	if err != nil {
 		return "", false, err
 	}
-	raw, err := Git(dir, append(opts, "status", "--porcelain", "-z", "--ignore-submodules=dirty")...)
+	raw, err := Git(dir, append(opts, "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=dirty")...)
 	if err != nil || len(raw) > 0 {
 		return head, len(raw) > 0, err
 	}

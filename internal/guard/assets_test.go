@@ -2,12 +2,15 @@ package guard
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/gitdiff"
@@ -43,6 +46,7 @@ func TestAssetsReportEngineOutputAndLargeBinaries(t *testing.T) {
 		"unity/Assets/Door.cs":                     "class Door {}",
 		"unity/Assets/Door.cs.meta":                "guid: 1",
 		"unity/Assets/Samples~/Skip.cs":            "class Skip {}",
+		"unity/Assets/Sprites/Empty.meta":          "guid: 3",
 		"godot/project.godot":                      "",
 		"godot/.godot/cache.txt":                   "x",
 		"web/Library/notes.txt":                    "not an engine",
@@ -64,7 +68,7 @@ func TestAssetsReportEngineOutputAndLargeBinaries(t *testing.T) {
 	want := []string{
 		"generated_tracked game/Intermediate", "generated_tracked game/Plugins/Kit/Wind/Saved",
 		"generated_tracked game/Plugins/Rain/Intermediate", "generated_tracked game/Saved", "generated_tracked godot/.godot",
-		"generated_tracked unity/Library", "large_binary art/raw.png", "missing_meta unity/Assets/Art", "missing_meta unity/Assets/Hero.cs",
+		"generated_tracked unity/Library", "large_binary art/raw.png", "missing_meta unity/Assets/Art", "missing_meta unity/Assets/Hero.cs", "missing_meta unity/Assets/Sprites",
 	}
 	if got := found(report, LargeBinary, GeneratedTracked, MissingMeta); !slices.Equal(got, want) {
 		t.Errorf("assets = %q, want %q", got, want)
@@ -140,6 +144,24 @@ func TestRLSReplaysMigrations(t *testing.T) {
 		{"event trigger covers later tables", trigger + create, ""},
 		{"event trigger does not cover earlier tables", create + trigger, "notes"},
 		{"dropped event trigger", trigger + "drop event trigger auto_rls;\n" + create, "notes"},
+		{"another trigger dropped", trigger + "drop event trigger if exists obsolete;\n" + create, ""},
+		{"disabled event trigger", trigger + "alter event trigger auto_rls disable;\n" + create, "notes"},
+		{"enabled event trigger", trigger + "alter event trigger auto_rls disable;\nalter event trigger auto_rls enable always;\n" + create, ""},
+		{"replaced trigger function", trigger + "create or replace function auto_rls() returns event_trigger language plpgsql as $$ begin end $$;\n" + create, "notes"},
+		{"create in a quoted value", "select $$create table ghost (id int);$$;\n", ""},
+		{"enable in a quoted value", create + "select $q$alter table notes enable row level security;$q$;\n", "notes"},
+		{"function that nobody calls", create + "create function protect() returns void language sql as $$ alter table notes enable row level security; $$;\n", "notes"},
+		{"executed disable", create + enable + "do $$ begin execute 'alter table notes disable row level security'; end $$;\n", "notes"},
+		{"assembled for one table", create + "create table other (id int);\ndo $$ begin execute format('alter table %I enable row level security', 'other'); end $$;\n", "notes"},
+		{"loop over names", create + "create table tags (id int);\ndo $$ begin foreach t in array array['notes', 'public.tags'] loop\nexecute format('alter table %s enable row level security', t); end loop; end $$;\n", ""},
+		{"static statement in a block", "do $$ begin if true then create table notes (id int); end if; alter table notes enable row level security; end $$;\n", ""},
+		{"search path names another schema", "create schema internal;\nset search_path to internal;\n" + create, ""},
+		{"search path is reset", "set search_path = internal, public;\nreset search_path;\n" + create, "notes"},
+		{"search path finds the table", create + "set search_path = 'internal', public;\n" + enable, ""},
+		{"function setting is not the search path", "create function f() returns int language sql set search_path = '' as $$ select 1 $$;\n" + create, "notes"},
+		{"schema dropped", create + "drop schema public cascade;\n", ""},
+		{"exception on the line before", "create table legacy (id int); -- waypost-security:allow\n" + create, "notes"},
+		{"exception above", "-- waypost-security:allow reference data\n" + create, ""},
 	} {
 		policy := &config.GuardPolicyConfig{Mode: "enforce", Database: &config.DatabaseGuardConfig{BlockDestructiveDDL: config.BoolPtr(false)}}
 		report := Analyze(fixture(t, map[string]string{"supabase/migrations/001.sql": test.sql}), policy, nil)
@@ -153,17 +175,66 @@ func TestRLSReplaysMigrations(t *testing.T) {
 	}
 }
 
-func TestRLSScanIsLinear(t *testing.T) {
-	sql := strings.Repeat("create table if not exists notes (id int); -- one\n", 4000)
-	view := fixture(t, map[string]string{"supabase/migrations/001.sql": sql})
-	bytesPerRun := testing.Benchmark(func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			Analyze(view, &config.GuardPolicyConfig{}, nil)
+// TestRLSReportsWhatItCannotFollow keeps dynamic SQL from blocking or passing silently.
+func TestRLSReportsWhatItCannotFollow(t *testing.T) {
+	const create = "create table notes (id int);\n"
+	const helper = "create function protect(t text) returns void language plpgsql as $$ begin execute format('alter table %I enable row level security', t); end $$;\n"
+	for name, sql := range map[string]string{
+		"called helper":    create + helper + "select protect('notes');\n",
+		"name in variable": create + "do $$ declare t text := current_setting('app.table'); begin execute format('alter table %I enable row level security', t); end $$;\n",
+		"filtered catalog": create + "do $$ begin for t in select tablename from pg_tables where tablename <> 'notes' loop execute format('alter table %I enable row level security', t); end loop; end $$;\n",
+	} {
+		report := Analyze(fixture(t, map[string]string{"supabase/migrations/001.sql": sql}), &config.GuardPolicyConfig{Mode: "enforce"}, nil)
+		if got := found(report, MissingRLS, UnclearRLS); !slices.Equal(got, []string{"unclear_rls supabase/migrations/001.sql"}) || report.Blocking != 0 {
+			t.Errorf("%s: %q, blocking %d", name, got, report.Blocking)
 		}
-	}).AllocedBytesPerOp()
-	if limit := int64(200 * len(sql)); bytesPerRun > limit {
-		t.Errorf("scan of %d bytes allocates %d, limit %d", len(sql), bytesPerRun, limit)
+	}
+}
+
+func TestRLSFollowsTheConfiguredMigrations(t *testing.T) {
+	files := map[string]string{
+		"supabase/migrations/001_notes.sql":       "create table notes (id int);\n",
+		"supabase/migrations/002_enable_test.sql": "alter table notes enable row level security;\n",
+	}
+	policy := &config.GuardPolicyConfig{Mode: "enforce"}
+	if got := found(Analyze(fixture(t, files), policy, nil), MissingRLS); len(got) != 0 {
+		t.Errorf("a migration named _test still runs: %q", got)
+	}
+	delete(files, "supabase/migrations/002_enable_test.sql")
+	policy.Database = &config.DatabaseGuardConfig{MigrationPaths: []string{"db/migrations/**"}}
+	if got := found(Analyze(fixture(t, files), policy, nil), MissingRLS); len(got) != 0 {
+		t.Errorf("paths outside migration_paths: %q", got)
+	}
+}
+
+// TestRLSScanIsLinear compares sizes, because the race detector multiplies both.
+func TestRLSScanIsLinear(t *testing.T) {
+	for name, statement := range map[string]string{
+		"lines":    "create table t%d (id int); -- one\n",
+		"one line": "create table t%d (id int); ",
+	} {
+		cost := func(count int) (time.Duration, int64) {
+			var sql strings.Builder
+			for i := range count {
+				fmt.Fprintf(&sql, statement, i)
+			}
+			view := fixture(t, map[string]string{"supabase/migrations/001.sql": sql.String()})
+			best := time.Hour
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			for range 3 {
+				start := time.Now()
+				Analyze(view, &config.GuardPolicyConfig{}, nil)
+				best = min(best, time.Since(start))
+			}
+			runtime.ReadMemStats(&after)
+			return best, int64(after.TotalAlloc - before.TotalAlloc)
+		}
+		smallTime, smallBytes := cost(500)
+		largeTime, largeBytes := cost(4000)
+		if largeBytes > 16*smallBytes || largeTime > 24*smallTime {
+			t.Errorf("%s: 8 times the statements cost %v and %d bytes, was %v and %d", name, largeTime, largeBytes, smallTime, smallBytes)
+		}
 	}
 }
 
@@ -215,9 +286,11 @@ func TestPublicSecretsAndDestructuredClientEnv(t *testing.T) {
 		"vite.ts":   "const a = import.meta.env.VITE_API_SECRET;\nconst b = import.meta.env.VITE_PASSWORDLESS;\nconst c = import.meta.env.VITE_PUBLIC_KEY;\n",
 		"copy.ts":   "const label = 'NEXT_PUBLIC_CLIENT_SECRET'; // env\n// env VITE_DB_PASSWORD\nconst u = import.meta.env.VITE_PASSWORD_RESET_URL;\n",
 		"pick.ts":   "const { VITE_DB_PASSWORD: p = pick(a, b) }: Env = import.meta.env;\nconst q = import.meta.env['VITE_SERVICE_ROLE_KEY'];\n",
+		"text.ts":   "const url = `https://site/?p=${import.meta.env.VITE_DB_PASSWORD}&q=${pick({ a: `${import.meta.env?.VITE_SECRET}` })}`;\nconst { 'VITE_API_PASSWORD': pass } = import.meta.env;\n",
+		"page.tsx":  "'use client';\nconst { NEXT_PUBLIC_FOO = pick<A, B>(), NEXT_PUBLIC_BAR = a < b } = process.env;\nconst copy = `process.env.HIDDEN ${1}`;\nexport default () => <p>don't</p>;\nconst help = 'set process.env.STRIPE_KEY';\n",
 		"form.tsx":  "'use client';\nconst { NEXT_PUBLIC_URL = pick(a, { b }), STRIPE_KEY: key, NODE_ENV, ...rest } = process.env;\n",
 	}), &config.GuardPolicyConfig{Mode: "enforce"}, nil)
-	want := []string{"client_env_leak form.tsx", "public_env_secret pick.ts", "public_env_secret pick.ts", "public_env_secret server.ts", "public_env_secret vite.ts"}
+	want := []string{"client_env_leak form.tsx", "public_env_secret pick.ts", "public_env_secret pick.ts", "public_env_secret server.ts", "public_env_secret text.ts", "public_env_secret text.ts", "public_env_secret text.ts", "public_env_secret vite.ts"}
 	if got := found(report, PublicEnvSecret, ClientEnvLeak); !slices.Equal(got, want) || report.Blocking != len(want) {
 		t.Fatalf("env = %q, blocking %d, want %q", got, report.Blocking, want)
 	}

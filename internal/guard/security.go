@@ -34,11 +34,12 @@ var (
 	fString        = regexp.MustCompile(`(?i)^(?:fr?|rf)(?:'''|"""|'|")`)
 	fInterpolation = regexp.MustCompile(`\{[^{}\n]+\}`)
 	client         = regexp.MustCompile(`^(?:\s|//[^\n]*(?:\n|$)|/\*[^*]*(?:\*+[^*/][^*]*)*\*+/)*(?:'use client'|"use client")(?:\s|;|$)`)
-	env            = regexp.MustCompile(`\b(?:process|import\s*\.\s*meta)\s*\.\s*env\b`)
+	env            = regexp.MustCompile(`\b(?:process|import\s*\.\s*meta)\s*\??\.\s*env\b`)
 	envTarget      = regexp.MustCompile(`(\})(?:\s*:\s*[\w$.<>\[\] ]+)?\s*=\s*$`)
-	envBinding     = regexp.MustCompile(`^\s*([A-Za-z_$][\w$]*)`)
+	envBinding     = regexp.MustCompile(`^\s*([A-Za-z_$][\w$]*)\s*(?:[:=]|$)`)
+	envQuoted      = regexp.MustCompile(`^\s*(?:'([A-Za-z_$][\w$]*)'|"([A-Za-z_$][\w$]*)")\s*:`)
 	publicSecret   = regexp.MustCompile(`^(?:NEXT_PUBLIC|EXPO_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC|GATSBY|PUBLIC)_(?:[A-Z0-9]+_)*(?:SECRET(?:_KEY|_TOKEN)?|PASSWORD|PRIVATE_KEY|SERVICE_ROLE(?:_KEY|_SECRET)?|SERVICE_KEY)(?:_(?:LIVE|TEST|PROD|PRODUCTION|STAGING|PREVIEW|DEV|DEVELOPMENT|V?[0-9]+))?$`)
-	envProperty    = regexp.MustCompile(`^\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*(?:'([A-Za-z_$][\w$]*)'|"([A-Za-z_$][\w$]*)")\s*\])`)
+	envProperty    = regexp.MustCompile(`^\s*(?:\??\.\s*([A-Za-z_$][\w$]*)|(?:\?\.\s*)?\[\s*(?:'([A-Za-z_$][\w$]*)'|"([A-Za-z_$][\w$]*)")\s*\])`)
 )
 
 func (s *scanner) scanSecurity(rel string, raw []byte, p config.SecurityGuardConfig) {
@@ -144,34 +145,60 @@ func envReads(raw, code []byte) []envRead {
 		if target == nil {
 			continue
 		}
-		// Walk back over the pattern. Commas in a default value are nested.
-		depth, end := 0, near+target[2]
-		item := func(start int) {
-			if binding := envBinding.FindSubmatchIndex(code[start:end]); binding != nil {
-				out = append(out, envRead{string(code[start+binding[2] : start+binding[3]]), start + binding[2], process})
-			}
-			end = start - 1
-		}
-	pattern:
-		for i, first := end-1, max(0, end-maxPattern); i >= first; i-- {
-			switch code[i] {
-			case ')', ']', '}':
+		end := near + target[2]
+		for i, depth := end-1, 0; i >= max(0, end-maxPattern); i-- {
+			if c := code[i]; c == ')' || c == ']' || c == '}' {
 				depth++
-			case '(', '[':
+			} else if c == '{' && depth == 0 {
+				out = append(out, envBindings(raw, code, i+1, end, process)...)
+				break
+			} else if c == '(' || c == '[' || c == '{' {
 				depth--
-			case '{':
-				if depth == 0 {
-					item(i + 1)
-					break pattern
-				}
-				depth--
-			case ',':
-				if depth == 0 {
-					item(i + 1)
-				}
 			}
 		}
 	}
+	return out
+}
+
+// envBindings lists the variables of a destructuring pattern. A comma inside a
+// default value or its type arguments does not start another one.
+func envBindings(raw, code []byte, start, end int, process bool) (out []envRead) {
+	item, depth, angle, fallback := start, 0, 0, false
+	finish := func(stop int) {
+		binding := envBinding.FindSubmatchIndex(code[item:stop])
+		if binding == nil {
+			binding = envQuoted.FindSubmatchIndex(raw[item:stop])
+		}
+		for i := 2; i < len(binding); i += 2 {
+			if binding[i] >= 0 {
+				out = append(out, envRead{string(raw[item+binding[i] : item+binding[i+1]]), item + binding[i], process})
+			}
+		}
+		item, angle, fallback = stop+1, 0, false
+	}
+	for i := start; i < end; i++ {
+		switch code[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case '=':
+			fallback = fallback || depth == 0
+		case '<':
+			if fallback && depth == 0 {
+				angle++
+			}
+		case '>':
+			if angle > 0 && code[i-1] != '=' {
+				angle--
+			}
+		case ',':
+			if depth == 0 && angle == 0 {
+				finish(i)
+			}
+		}
+	}
+	finish(end)
 	return out
 }
 
@@ -231,6 +258,7 @@ func sourceLine(raw []byte, offset int) int {
 }
 
 var allowSecurity = regexp.MustCompile(`(?://|#|/\*|--|<!--).*\bwaypost-security:allow\b`)
+var commentLine = regexp.MustCompile(`^\s*(?:\{\s*)?(?://|#|/\*|\*|--|<!--)`)
 
 func securityAllowed(raw []byte, offset int) bool {
 	start := bytes.LastIndexByte(raw[:offset], '\n') + 1
@@ -242,8 +270,9 @@ func securityAllowed(raw []byte, offset int) bool {
 		return true
 	}
 	if start > 0 {
+		// A comment line covers the line below. A comment after code covers its own line.
 		prev := bytes.LastIndexByte(raw[:start-1], '\n') + 1
-		return allowSecurity.Match(raw[prev : start-1])
+		return commentLine.Match(raw[prev:start-1]) && allowSecurity.Match(raw[prev:start-1])
 	}
 	return false
 }
@@ -266,24 +295,57 @@ func quotedEnd(raw []byte, start, width int) int {
 	return len(raw)
 }
 
-// scriptCode blanks comments and literals while retaining byte offsets.
+// scriptCode blanks comments and literals while retaining byte offsets. The
+// expressions of a template literal are code.
 func scriptCode(raw []byte, python bool) []byte {
 	code := bytes.Clone(raw)
+	var open []int // Braces inside each open template expression.
+	// template blanks literal text up to an expression or the closing backtick.
+	template := func(start, i int) int {
+		for ; i < len(raw); i++ {
+			if raw[i] == '\\' {
+				i++
+			} else if raw[i] == '`' {
+				i++
+				break
+			} else if bytes.HasPrefix(raw[i:], []byte("${")) {
+				open = append(open, 0)
+				i += 2
+				break
+			}
+		}
+		i = min(i, len(raw))
+		blankBytes(code, start, i)
+		return i
+	}
 	for i := 0; i < len(raw); {
 		end := i
-		switch {
-		case raw[i] == '\'' || raw[i] == '"' || raw[i] == '`':
-			width := 1
-			if python && i+2 < len(raw) && raw[i] == raw[i+1] && raw[i] == raw[i+2] {
-				width = 3
-			}
-			end = quotedEnd(raw, i, width)
-		case python && raw[i] == '#' || bytes.HasPrefix(raw[i:], []byte("//")):
+		switch last := len(open) - 1; {
+		case raw[i] == '`' && !python:
+			i = template(i, i+1)
+			continue
+		case last >= 0 && raw[i] == '}' && open[last] == 0:
+			open = open[:last]
+			i = template(i, i+1)
+			continue
+		case last >= 0 && raw[i] == '{':
+			open[last]++
+			i++
+			continue
+		case last >= 0 && raw[i] == '}':
+			open[last]--
+			i++
+			continue
+		case python && (bytes.HasPrefix(raw[i:], []byte("'''")) || bytes.HasPrefix(raw[i:], []byte(`"""`))):
+			end = quotedEnd(raw, i, 3)
+		case raw[i] == '\'' || raw[i] == '"':
+			end = lineStringEnd(raw, i)
+		case python && raw[i] == '#' || !python && bytes.HasPrefix(raw[i:], []byte("//")):
 			end = len(raw)
 			if n := bytes.IndexByte(raw[i:], '\n'); n >= 0 {
 				end = i + n
 			}
-		case bytes.HasPrefix(raw[i:], []byte("/*")):
+		case !python && bytes.HasPrefix(raw[i:], []byte("/*")):
 			end = len(raw)
 			if n := bytes.Index(raw[i+2:], []byte("*/")); n >= 0 {
 				end = i + 2 + n + 2
@@ -292,12 +354,23 @@ func scriptCode(raw []byte, python bool) []byte {
 			i++
 			continue
 		}
-		for j := i; j < end; j++ {
-			if raw[j] != '\n' {
-				code[j] = ' '
-			}
-		}
+		blankBytes(code, i, end)
 		i = end
 	}
 	return code
+}
+
+// lineStringEnd stops at the line end, so an apostrophe in markup hides one line at most.
+func lineStringEnd(raw []byte, start int) int {
+	for i := start + 1; i < len(raw); i++ {
+		switch raw[i] {
+		case '\\':
+			i++
+		case '\n':
+			return i
+		case raw[start]:
+			return i + 1
+		}
+	}
+	return len(raw)
 }

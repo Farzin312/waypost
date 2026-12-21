@@ -41,6 +41,7 @@ const (
 	ScanSkipped        = "guard_scan_skipped"
 	PublicEnvSecret    = "public_env_secret"
 	MissingRLS         = "missing_rls"
+	UnclearRLS         = "unclear_rls"
 	LargeBinary        = "large_binary"
 	GeneratedTracked   = "generated_tracked"
 	MissingMeta        = "missing_meta"
@@ -78,7 +79,7 @@ func (s *scanner) add(code, rel string, line int, subject, message string) {
 
 func advisory(code string) bool {
 	switch code {
-	case ModuleSizeWarn, EnvTemplateDrift, ScanSkipped, LargeBinary, GeneratedTracked, MissingMeta:
+	case ModuleSizeWarn, EnvTemplateDrift, ScanSkipped, LargeBinary, GeneratedTracked, MissingMeta, UnclearRLS:
 		return true
 	}
 	return false
@@ -110,7 +111,7 @@ func Analyze(view *repoview.View, policy *config.GuardPolicyConfig, changes []gi
 	isMigration := func(rel string) bool {
 		return migrationSource(rel) && compmap.MatchCompiled(migrations, rel) ||
 			// SQL under any migrations directory is a migration. Other languages keep helpers there.
-			defaultPaths && strings.EqualFold(path.Ext(rel), ".sql") && inDir(rel, "migrations") && !testFile(rel)
+			defaultPaths && strings.EqualFold(path.Ext(rel), ".sql") && inDir(rel, "migrations") && !testDir(rel)
 	}
 	envHygiene := p.EnvHygieneEnabled()
 	templates := make(envTemplates)
@@ -164,7 +165,7 @@ func Analyze(view *repoview.View, policy *config.GuardPolicyConfig, changes []gi
 		s.scanAssets(view, skip)
 	}
 	if config.BoolVal(database.Enabled, true) && config.BoolVal(database.RequireRLS, true) {
-		s.scanRLS(view, skip)
+		s.scanRLS(view, func(rel string) bool { return isMigration(rel) && !skip(rel) })
 	}
 	if config.BoolVal(database.Enabled, true) && config.BoolVal(database.ImmutableMigrations, true) {
 		for _, ch := range changes {
@@ -198,9 +199,13 @@ func excluded(rel string) bool {
 		packedFile(name)
 }
 
+func testDir(rel string) bool {
+	return inDir(rel, "__tests__", "tests", "fixtures", "__fixtures__", "testdata")
+}
+
 func testFile(rel string) bool {
 	name := strings.ToLower(path.Base(rel))
-	return inDir(rel, "__tests__", "tests", "fixtures", "__fixtures__", "testdata") ||
+	return testDir(rel) ||
 		strings.Contains(name, "_test.") || strings.Contains(name, ".test.") || strings.Contains(name, ".spec.") ||
 		strings.HasPrefix(name, ".env") && strings.HasSuffix(name, ".example")
 }

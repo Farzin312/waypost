@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -19,6 +20,8 @@ import (
 )
 
 const LockFileName = ".waypost.lock"
+
+var exactVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // Lockfile pins inheritance ancestors, effective digests, and execution authorization
 // state so CI runs deterministically and offline without implicit script activation.
@@ -173,10 +176,21 @@ func (lf *Lockfile) CheckAnchors() error {
 	if !remote.IsValidSHA256Hex(lf.ConfigSHA256) || !remote.IsValidSHA256Hex(lf.PolicyDigest) {
 		problems = append(problems, "config_sha256 and policy_digest are required")
 	}
+	pinned := make(map[string]string)
 	for _, step := range lf.Chain {
-		if _, version, _ := strings.Cut(step.Ref, "@"); step.Source == "builtin" && (step.Version == "" || version != step.Version) {
-			problems = append(problems, fmt.Sprintf("preset %q is recorded as version %q", step.Ref, step.Version))
+		if !remote.IsValidSHA256Hex(step.SHA256) {
+			problems = append(problems, fmt.Sprintf("%s %q has no sha256", step.Source, step.Ref))
 		}
+		if step.Source != "builtin" {
+			continue
+		}
+		name, version, _ := strings.Cut(step.Ref, "@")
+		if version != step.Version || !exactVersion.MatchString(version) {
+			problems = append(problems, fmt.Sprintf("preset %q is recorded as version %q", step.Ref, step.Version))
+		} else if other, ok := pinned[name]; ok && other != version {
+			problems = append(problems, fmt.Sprintf("preset %q is pinned to both %s and %s", name, other, version))
+		}
+		pinned[name] = version
 	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
