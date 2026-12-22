@@ -102,6 +102,15 @@ func codes(out ReviewOutput) (list []string) {
 	return list
 }
 
+// An empty comparison is not a clean bill of health.
+func TestReviewNamesAnEmptyComparison(t *testing.T) {
+	dir := reviewFixture(t)
+	got := string(command(t, 0, "review", "--dir", dir, "--base", "HEAD"))
+	if !strings.HasSuffix(got, "tier none · nothing changed since that base, name another with --base\n") {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestReviewStaysSilentOnTestedChange(t *testing.T) {
 	dir := reviewFixture(t)
 	mustWriteFile(t, filepath.Join(dir, "api/api.go"), "package api\n\nvar X = 1\n")

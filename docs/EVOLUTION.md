@@ -1,5 +1,15 @@
 # Growing With Newer AI Models & Agents
 
+## Unreleased
+
+- Without `--base`, `review`, `context`, `graph` and local `verify` compare a
+  work branch with the shared branch it left most recently (the default branch,
+  `main`, `master`, `dev` or `develop`). Before, a pushed branch was compared
+  with its own remote copy, so finished work looked unchanged and `review` said
+  that none was needed. Shared branches still compare with their upstream.
+- `review` says when nothing changed since the base, and no longer calls that
+  "no review needed". CI is unaffected, because it names its base.
+
 ## v0.11.0
 
 - `waypost review [--base REF]` says how much independent review a change

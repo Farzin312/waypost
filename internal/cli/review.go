@@ -412,6 +412,10 @@ func (r *ReviewOutput) bound() ([]byte, error) {
 func renderReview(w io.Writer, r *ReviewOutput) {
 	fmt.Fprintf(w, "Waypost review · base %s · tier %s · ", shortHash(r.BaseSHA), r.Tier)
 	if r.Tier == changeplan.ReviewNone {
+		if r.BaseSHA == r.HeadSHA && !r.Dirty {
+			fmt.Fprintln(w, "nothing changed since that base, name another with --base")
+			return
+		}
 		fmt.Fprintln(w, "no review needed")
 		return
 	}

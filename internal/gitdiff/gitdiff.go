@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -120,7 +122,7 @@ func InspectWorktree(repoDir, baseRef, mode, head string) (*Snapshot, error) {
 		diffBase = strings.TrimSpace(mb)
 		snap.BaseSHA = diffBase
 	} else if mode != "ci" {
-		for _, candidate := range []string{"@{upstream}", "origin/main", "main", "master"} {
+		for _, candidate := range defaultBases(repoDir, head) {
 			if rev, err := ResolveCommit(repoDir, candidate); err == nil {
 				targetSHA := strings.TrimSpace(rev)
 				mb, mbErr := head, error(nil)
@@ -199,6 +201,47 @@ func InspectWorktree(repoDir, baseRef, mode, head string) (*Snapshot, error) {
 	}
 	sort.Strings(snap.AffectedPaths)
 	return snap, nil
+}
+
+// defaultBases orders the refs to compare with when nobody names a base. A
+// pushed work branch tracks its own remote copy, which hides everything already
+// pushed, so it is compared with the shared branch it left most recently.
+func defaultBases(repoDir, head string) []string {
+	shared := []string{"main", "master", "dev", "develop"}
+	name := func(args ...string) string {
+		out, _ := runGit(repoDir, args...)
+		return strings.TrimSpace(out)
+	}
+	branch := name("symbolic-ref", "--quiet", "--short", "HEAD")
+	if main := strings.TrimPrefix(name("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"), "origin/"); main != "" && !slices.Contains(shared, main) {
+		shared = append([]string{main}, shared...)
+	}
+	fallback := []string{"origin/main", "main", "master"}
+	if slices.Contains(shared, branch) {
+		return append([]string{"@{upstream}"}, fallback...)
+	}
+	var bases []string
+	if branch != "" && name("config", "--get", "branch."+branch+".merge") != "refs/heads/"+branch {
+		bases = append(bases, "@{upstream}")
+	}
+	nearest, fewest := "", -1
+	for _, prefix := range []string{"origin/", ""} {
+		for _, ref := range shared {
+			tip, err := ResolveCommit(repoDir, prefix+ref)
+			if err != nil {
+				continue
+			}
+			ahead, err := strconv.Atoi(name("rev-list", "--count", strings.TrimSpace(tip)+".."+head))
+			if err == nil && (fewest < 0 || ahead < fewest) {
+				nearest, fewest = prefix+ref, ahead
+			}
+		}
+		// A stale local copy never outranks the remote branch.
+		if nearest != "" {
+			return append(append(bases, nearest), fallback...)
+		}
+	}
+	return append(bases, fallback...)
 }
 
 // ParseNameStatusZ parses NUL-delimited `git diff -M --name-status -z` output,
