@@ -1,0 +1,176 @@
+package cli
+
+import (
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/Farzin312/waypost/internal/agentgov"
+	"github.com/Farzin312/waypost/internal/changeplan"
+	"github.com/Farzin312/waypost/internal/compmap"
+	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/gitdiff"
+	"github.com/Farzin312/waypost/internal/guard"
+	"github.com/Farzin312/waypost/internal/project"
+	"github.com/Farzin312/waypost/internal/repoview"
+)
+
+// changeInspection attributes one diff for both context and review.
+type changeInspection struct {
+	project     *project.Snapshot
+	snap        *gitdiff.Snapshot
+	base        *repoview.View
+	plan        changeplan.Plan
+	complete    bool
+	untested    []string
+	gaps        []string
+	composition func(rel string) bool
+}
+
+// inspectReview reads the shared policy without local overrides, and only
+// presets that are already verified on this machine.
+func inspectReview(store *repoview.Store, repo, base string) (*changeInspection, error) {
+	view, err := repoview.Working(repo)
+	if err != nil {
+		return nil, err
+	}
+	p, err := project.Load(view, config.LoadOptions{Mode: "ci", Offline: true, RequirePinnedRemote: true, ReadOnly: true}, compmap.BuildOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return inspectChange(store, p, base)
+}
+
+func inspectChange(store *repoview.Store, p *project.Snapshot, base string) (*changeInspection, error) {
+	c := &changeInspection{project: p, snap: &gitdiff.Snapshot{}, composition: agentgov.CompositionScope(p.View)}
+	var err error
+	if p.View.GitDir != "" {
+		c.snap, err = gitdiff.InspectWorktree(p.View.Repo, base, "local", p.View.SHA)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var old changeplan.Side
+	if c.snap.MergeBaseError != "" {
+		c.gaps = append(c.gaps, c.snap.MergeBaseError)
+	} else if c.snap.BaseSHA != "" {
+		c.base, err = store.Tree(c.snap.BaseSHA)
+		if err == nil {
+			// Removed files belong to the packages of the base.
+			head, base := c.composition, agentgov.CompositionScope(c.base)
+			c.composition = func(rel string) bool {
+				if _, ok := p.View.Files[rel]; ok {
+					return head(rel)
+				}
+				return base(rel)
+			}
+			var prior *project.Snapshot
+			prior, err = project.Load(c.base, config.LoadOptions{Offline: true}, compmap.BuildOptions{})
+			if err == nil {
+				old = changeplan.Side{Map: prior.Map, Config: prior.Config()}
+				c.complete = true
+			}
+		}
+		if err != nil {
+			c.gaps = append(c.gaps, "base snapshot unavailable: "+err.Error())
+		}
+	}
+	c.plan = changeplan.Create(old, changeplan.Side{Map: p.Map, Config: p.Config()}, c.snap.Changes, false, c.complete, false)
+	c.untested = changeplan.Untested(c.plan.Changes, project.ProductionFile, project.TestFile)
+	return c, nil
+}
+
+// assess gathers the review signals. The guard scan is the only costly one, so
+// a caller that needs just the tier skips it once the tier cannot rise.
+func (c *changeInspection) assess(allReasons bool) changeplan.ReviewAssessment {
+	signals := changeplan.ReviewSignals{Untested: c.untested, PlanIncomplete: !c.complete}
+	for _, rel := range c.snap.AffectedPaths {
+		switch {
+		case c.mediaSurface(rel):
+			signals.MediaSurface = append(signals.MediaSurface, rel)
+		case uiSurface(rel):
+			signals.UISurface = append(signals.UISurface, rel)
+		}
+	}
+	if allReasons || changeplan.Assess(c.plan, signals).Tier != changeplan.ReviewDeep {
+		var gap string
+		signals.GuardFindings, gap = c.guardFindings()
+		if gap != "" {
+			c.gaps = append(c.gaps, gap)
+			signals.PlanIncomplete = true
+		}
+	}
+	return changeplan.Assess(c.plan, signals)
+}
+
+// mediaSurface covers episode and story pages, editor timelines and the source
+// of packages that only render video.
+func (c *changeInspection) mediaSurface(rel string) bool {
+	ext := strings.ToLower(path.Ext(rel))
+	switch {
+	case strings.HasPrefix(rel, "episodes/"), rel == storyPath:
+		return true
+	case slices.Contains([]string{".otio", ".kdenlive", ".mlt", ".fcpxml"}, ext):
+		return true
+	case project.TestFile(rel):
+		return false
+	}
+	return (agentgov.UIChanged(rel) || slices.Contains([]string{".ts", ".js", ".mjs"}, ext)) && c.composition(rel)
+}
+
+// uiSurface covers interface source and design notes. A decision log or code
+// that happens to live in design/ is not something to look at.
+func uiSurface(rel string) bool {
+	if project.TestFile(rel) {
+		return false
+	}
+	return agentgov.UIChanged(rel) ||
+		strings.HasPrefix(rel, "design/") && rel != "design/decisions.md" && !project.ProductionFile(rel)
+}
+
+// guardFindings lists what this change adds or touches. The scan reads the
+// whole view because migrations only make sense together. A finding elsewhere
+// counts when the base did not have it. Recorded debt and advisories do not.
+func (c *changeInspection) guardFindings() (items []string, gap string) {
+	cfg := c.project.Config()
+	if cfg == nil || cfg.GuardPolicy == nil || len(c.snap.Changes) == 0 {
+		return nil, ""
+	}
+	report, _ := guard.Inspect(c.project.View, cfg.GuardPolicy, c.snap.Changes)
+	if len(report.Diagnostics) > 0 {
+		gap = "guard scan incomplete: " + report.Diagnostics[0]
+	}
+	var before map[string]int
+	seen := make(map[string]int)
+	for _, f := range report.Findings {
+		seen[f.Fingerprint] += f.Count
+		if f.Advisory || f.Grandfathered {
+			continue
+		}
+		touched := slices.Contains(c.snap.AffectedPaths, f.Path)
+		if !touched || report.Mode == "warn" {
+			// Warn mode tolerates old findings, so only new ones matter there.
+			if c.base == nil && !touched {
+				continue
+			}
+			if before == nil {
+				before = make(map[string]int)
+				if c.base != nil {
+					for _, old := range guard.Analyze(c.base, cfg.GuardPolicy, nil).Findings {
+						before[old.Fingerprint] += old.Count
+					}
+				}
+			}
+			if seen[f.Fingerprint] <= before[f.Fingerprint] {
+				continue
+			}
+		}
+		item := f.Code + " " + f.Path
+		if f.Line > 0 {
+			item += fmt.Sprintf(":%d", f.Line)
+		}
+		items = append(items, item)
+	}
+	return items, gap
+}

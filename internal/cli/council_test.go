@@ -47,7 +47,7 @@ func TestUpgradeAddsCouncilRuleAndPointer(t *testing.T) {
 		return agentsBeginMarker + "\n## Waypost Contract\n\n" + preparationPointer + "\n- Custom line I added\n" +
 			council + managedVerifyLine + "\n- Another custom line\n" + agentsEndMarker + "\n"
 	}
-	before, after := head+block("")+tail, head+block(councilPointer+"\n")+tail
+	before, after := head+block("")+tail, head+block(councilPointer+"\n"+reviewPointer+"\n")+tail
 	dir, read := councilFixture(t, before)
 	files := []string{config.ConfigFileName, lockfile.LockFileName, "AGENTS.md"}
 	snapshot := func() (out []string) {
@@ -159,6 +159,20 @@ func TestCouncilPointerPlacement(t *testing.T) {
 		{"other phrase", "\n- Ask me on consequential multi-option forks.\n", "\n- Ask me on consequential multi-option forks.\n"},
 	} {
 		if got := withCouncilPointer(tc.before); got != tc.after {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.after)
+		}
+	}
+}
+
+func TestReviewPointerPlacement(t *testing.T) {
+	for _, tc := range []struct{ name, before, after string }{
+		{"beside council, before verify", "\n- Mine\n" + councilPointer + "\n" + managedVerifyLine + "\n", "\n- Mine\n" + councilPointer + "\n" + reviewPointer + "\n" + managedVerifyLine + "\n"},
+		{"no verify bullet or final newline", "\n- Mine", "\n- Mine\n" + reviewPointer + "\n"},
+		{"crlf", "\r\n- Mine\r\n" + managedVerifyLine + "\r\n", "\r\n- Mine\r\n" + reviewPointer + "\r\n" + managedVerifyLine + "\r\n"},
+		{"present", "\n" + reviewPointer + "\n", "\n" + reviewPointer + "\n"},
+		{"reworded", "\n- Always start with `waypost\n  review --base main`.\n", "\n- Always start with `waypost\n  review --base main`.\n"},
+	} {
+		if got := withReviewPointer(tc.before); got != tc.after {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.after)
 		}
 	}

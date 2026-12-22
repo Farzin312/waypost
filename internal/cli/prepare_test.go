@@ -424,7 +424,7 @@ func TestPrepareRefreshesOnlyExactGeneratedAdvice(t *testing.T) {
 		if line == old {
 			content = strings.Replace(content, old, preparationPointer, 1)
 		}
-		content = strings.Replace(content, agentsEndMarker, councilPointer+"\n"+agentsEndMarker, 1)
+		content = strings.Replace(content, agentsEndMarker, councilPointer+"\n"+reviewPointer+"\n"+agentsEndMarker, 1)
 		if got, err := os.ReadFile(file); err != nil || string(got) != content {
 			t.Fatalf("entry point: %s, %v", got, err)
 		}

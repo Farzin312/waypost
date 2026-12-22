@@ -102,3 +102,13 @@ func runUpgrade(args []string, stdout io.Writer) error {
 	}
 	return nil
 }
+
+func printList(w io.Writer, label string, items []string) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "%s:\n", label)
+	for _, it := range items {
+		fmt.Fprintf(w, "    - %s\n", it)
+	}
+}

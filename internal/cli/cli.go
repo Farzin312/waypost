@@ -60,6 +60,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = runContext(rest, stdout)
 	case "decisions":
 		err = runDecisions(rest, stdout)
+	case "review":
+		err = runReview(rest, stdout)
 	case "graph":
 		return runGraph(rest, stdout, stderr)
 	case "skills":
@@ -1037,6 +1039,9 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		}
 	} else {
 		fmt.Fprint(stdout, verify.RenderMarkdown(rec))
+		if *mode == "local" && rec.Summary.Outcome != verify.StatusFail {
+			reviewFooter(stdout, absDir, *base)
+		}
 	}
 
 	if rec.Summary.Outcome == verify.StatusFail {
@@ -1049,16 +1054,6 @@ func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
-}
-
-func printList(w io.Writer, label string, items []string) {
-	if len(items) == 0 {
-		return
-	}
-	fmt.Fprintf(w, "%s:\n", label)
-	for _, it := range items {
-		fmt.Fprintf(w, "    - %s\n", it)
-	}
 }
 
 func shortHash(s string) string {

@@ -137,7 +137,7 @@ func TestExactOlderBuiltinPresetIsAnAdvisory(t *testing.T) {
 		want bool
 	}{
 		{"builtin:base@1.0.0", true}, {"builtin:base@1.1.0", true},
-		{"builtin:base@1.2.0", true}, {"builtin:base@1.3.0", true}, {"builtin:base@1.4.0", false}, {"builtin:base@latest", false}, {"preset.yaml", false},
+		{"builtin:base@1.2.0", true}, {"builtin:base@1.3.0", true}, {"builtin:base@1.4.0", true}, {"builtin:base@1.5.0", false}, {"builtin:base@latest", false}, {"preset.yaml", false},
 	} {
 		t.Run(tc.ref, func(t *testing.T) {
 			dir := t.TempDir()
@@ -159,7 +159,7 @@ func TestExactOlderBuiltinPresetIsAnAdvisory(t *testing.T) {
 					}
 					found = true
 					if item.Subject != "extends" || item.Severity != "advisory" || item.Applied || item.Fixable ||
-						!strings.Contains(item.Detail, tc.ref) || item.Hint != "run: waypost upgrade --to builtin:base@1.4.0 --apply" {
+						!strings.Contains(item.Detail, tc.ref) || item.Hint != "run: waypost upgrade --to builtin:base@1.5.0 --apply" {
 						t.Fatalf("unusable advisory: %+v", item)
 					}
 				}

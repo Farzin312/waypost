@@ -1,5 +1,27 @@
 # Growing With Newer AI Models & Agents
 
+## v0.11.0
+
+- `waypost review [--base REF]` says how much independent review a change
+  deserves. It runs offline, ignores local overrides and writes nothing.
+  - `none` prints one line. A tested change in one component stays there.
+  - `focused` covers untested components, impact on other components, UI, video
+    and story work, and a diff that could not be fully attributed.
+  - `deep` covers trust paths, policy and contract changes, new guard findings
+    and unmapped files that already escalate verification.
+- Above `none` it lists the matching invariants, scoped decisions, skills and
+  agents of the project, and a loop of at most 2 passes. It leaves out skills
+  and agents with hidden text, a digest mismatch or an expired review date.
+- Rules from the project come before preset rules. A rule whose proof tests
+  belong to other components is left out.
+- `context --changed` adds `review_tier`. Under size pressure it now shortens
+  review reasons and keeps each trigger. Before, it dropped them all.
+- A passing local `verify` in text form ends with one line when a review is
+  advised. Exit codes, JSON, receipts and Markdown files are unchanged.
+- Preset 1.5.0 adds the `adaptive-review-loop` invariant. `prepare --apply` and
+  `upgrade --apply` add one line to a managed `AGENTS.md` block and keep custom
+  lines. Presets 1.0.0 to 1.4.0, schemas and resolver version 1 are unchanged.
+
 ## v0.10.0
 
 Verification fixes:

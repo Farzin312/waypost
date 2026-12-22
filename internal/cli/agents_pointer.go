@@ -16,6 +16,8 @@ const previousPreparationPointer = "- In this project only, choose flags from th
 
 const councilPointer = "- On consequential multi-option forks (architecture, UX, story, strategy), weigh independent perspectives before committing and record rejected options."
 
+const reviewPointer = "- Run `waypost review` before reporting completion; skip when tier is none, otherwise follow its project-adaptive review loop (reproduce findings, fix confirmed issues, re-verify, max 2 passes)."
+
 func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation, error) {
 	const file = "AGENTS.md"
 	block := strings.Join([]string{
@@ -28,6 +30,7 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 		"- Inspect architecture with `waypost graph` and reconcile policy with `waypost sync --apply`.",
 		"- Run `waypost skills` before creating or changing skills or repo agents.",
 		councilPointer,
+		reviewPointer,
 		"- Run `waypost verify` before reporting completion. Policy lives in `.waypost.yaml` and `.waypost.lock`.",
 		agentsEndMarker,
 	}, "\n")
@@ -66,7 +69,7 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 			}
 			body += preparationPointer + eol
 		}
-		updated = text[:start] + withCouncilPointer(body) + text[end:]
+		updated = text[:start] + withReviewPointer(withCouncilPointer(body)) + text[end:]
 	default:
 		updated = text[:start] + block + text[end+len(agentsEndMarker):]
 	}
@@ -80,9 +83,22 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 // block already covers it, including in reworded or rewrapped text. Every
 // existing line keeps its bytes.
 func withCouncilPointer(body string) string {
+	return withPointer(body, councilPointer, "consequential multi-option forks", "weigh independent perspectives")
+}
+
+// withReviewPointer adds the review line under the same rules.
+func withReviewPointer(body string) string {
+	return withPointer(body, reviewPointer, "waypost review")
+}
+
+// withPointer inserts a line before the verify bullet, or at the end, unless
+// the body already contains one of the phrases.
+func withPointer(body, pointer string, phrases ...string) string {
 	seen := strings.Join(strings.Fields(strings.ToLower(body)), " ")
-	if strings.Contains(seen, "consequential multi-option forks") || strings.Contains(seen, "weigh independent perspectives") {
-		return body
+	for _, phrase := range phrases {
+		if strings.Contains(seen, phrase) {
+			return body
+		}
 	}
 	newline := "\n"
 	if strings.Contains(body, "\r\n") {
@@ -91,14 +107,14 @@ func withCouncilPointer(body string) string {
 	offset := 0
 	for line := range strings.Lines(body) {
 		if strings.HasPrefix(line, "- ") && strings.Contains(line, "waypost verify") {
-			return body[:offset] + councilPointer + newline + body[offset:]
+			return body[:offset] + pointer + newline + body[offset:]
 		}
 		offset += len(line)
 	}
 	if !strings.HasSuffix(body, "\n") {
 		body += newline
 	}
-	return body + councilPointer + newline
+	return body + pointer + newline
 }
 
 // refreshAgentsPointer updates an existing managed block after a policy upgrade.

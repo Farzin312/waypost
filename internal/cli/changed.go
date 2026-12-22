@@ -13,7 +13,6 @@ import (
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/decisions"
-	"github.com/Farzin312/waypost/internal/gitdiff"
 	"github.com/Farzin312/waypost/internal/history"
 	"github.com/Farzin312/waypost/internal/lockfile"
 	"github.com/Farzin312/waypost/internal/project"
@@ -52,6 +51,7 @@ type ContextChanged struct {
 	Governance              *governanceContext     `json:"agent_governance,omitempty"`
 	AutoEntries             []agentgov.Entry       `json:"auto_entries,omitempty"`
 	Policy                  *contextReview         `json:"policy,omitempty"`
+	ReviewTier              string                 `json:"review_tier,omitempty"`
 	Omitted                 map[string]int         `json:"omitted,omitempty"`
 }
 
@@ -66,49 +66,23 @@ type contextRule struct {
 }
 
 func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResult, base string, recent int, format string) error {
-	snap := &gitdiff.Snapshot{}
-	var err error
-	if p.View.GitDir != "" {
-		snap, err = gitdiff.InspectWorktree(p.View.Repo, base, "local", p.View.SHA)
-	}
+	store := repoview.NewStore(p.View.Repo)
+	defer store.Close()
+	change, err := inspectChange(store, p, base)
 	if err != nil {
 		return err
 	}
+	snap, plan := change.snap, change.plan
 	result := ContextChanged{
 		SchemaVersion: "1", Snapshot: p.View.Identity, BaseRef: clip(snap.BaseRef, 160), BaseSHA: snap.BaseSHA, HeadSHA: snap.HeadSHA,
 		Dirty: snap.Dirty, AffectedPaths: slices.Clone(snap.AffectedPaths), CoverageGaps: slices.Clone(p.Map.CoverageGaps),
 		Omitted: make(map[string]int),
 	}
-	store := repoview.NewStore(p.View.Repo)
-	defer store.Close()
-	var old changeplan.Side
-	composition := agentgov.CompositionScope(p.View)
-	if snap.MergeBaseError != "" {
-		result.CoverageGaps = append(result.CoverageGaps, snap.MergeBaseError)
-	} else if snap.BaseSHA != "" {
-		view, err := store.Tree(snap.BaseSHA)
-		if err == nil {
-			// Removed files belong to the packages of the base.
-			head, base := composition, agentgov.CompositionScope(view)
-			composition = func(rel string) bool {
-				if _, ok := p.View.Files[rel]; ok {
-					return head(rel)
-				}
-				return base(rel)
-			}
-			var prior *project.Snapshot
-			prior, err = project.Load(view, config.LoadOptions{Offline: true}, compmap.BuildOptions{})
-			if err == nil {
-				old = changeplan.Side{Map: prior.Map, Config: prior.Config()}
-				result.PlanComplete = true
-			}
-		}
-		if err != nil {
-			result.CoverageGaps = append(result.CoverageGaps, "base snapshot unavailable: "+err.Error())
-		}
+	if tier := change.assess(false).Tier; tier != changeplan.ReviewNone {
+		result.ReviewTier = tier
 	}
-	side := changeplan.Side{Map: p.Map, Config: p.Config()}
-	plan := changeplan.Create(old, side, snap.Changes, false, result.PlanComplete, false)
+	result.CoverageGaps = append(result.CoverageGaps, change.gaps...)
+	result.PlanComplete = change.complete
 	result.Impact = plan.Impact
 	result.Reuse = spec.ReuseFor(p, plan.Impact.DirectComponents, snap.AffectedPaths)
 	result.Preparation = preparationTrigger(p, snap.AffectedPaths, plan.Impact.DirectComponents)
@@ -119,7 +93,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	for _, rule := range plan.Invariants {
 		result.Invariants = append(result.Invariants, contextRule{clip(rule.ID, 96), clip(rule.Summary, 220)})
 	}
-	if cfg := p.Config(); slices.ContainsFunc(snap.AffectedPaths, func(rel string) bool { return agentgov.UIChanged(rel) && !composition(rel) }) && (cfg == nil ||
+	if cfg := p.Config(); slices.ContainsFunc(snap.AffectedPaths, func(rel string) bool { return agentgov.UIChanged(rel) && !change.composition(rel) }) && (cfg == nil ||
 		!slices.Contains(cfg.DisableChecks, agentgov.UIStaticCheckID) && !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck)) {
 		result.UIGuidance = "UI files changed without a wired waypost-ui check — run waypost prepare --apply --ui on (or disable_checks: [ui-static] to opt out)"
 	}
@@ -160,7 +134,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 		}
 	}
 	state.Diagnostic = clip(state.Diagnostic, 200)
-	state.UntestedComponents = changeplan.Untested(plan.Changes, project.ProductionFile, project.TestFile)
+	state.UntestedComponents = change.untested
 	state.Overall = clip(state.Overall, 32)
 	if len(snap.Changes) > 0 || snap.Dirty || state.Verification == "stale" || state.Diagnostic != "" || state.Overall != "" && state.Overall != "PASS" {
 		result.WorkState = &state
@@ -250,9 +224,8 @@ func (r *ContextChanged) bound() {
 		case trim("recent_commits", len(r.RecentCommits), func() { r.RecentCommits = r.RecentCommits[:len(r.RecentCommits)-1] }):
 		case trim("decisions", len(r.Decisions), func() { r.Decisions = r.Decisions[:len(r.Decisions)-1] }):
 		case trim("invariants", len(r.Invariants), func() { r.Invariants = r.Invariants[:len(r.Invariants)-1] }):
-		case r.Policy != nil:
-			r.Omitted["review_reasons"] += len(r.Policy.Reasons)
-			r.Policy = nil
+		case r.Policy != nil && changeplan.TrimReasons(r.Policy.Reasons):
+			r.Omitted["review_items"]++
 		default:
 			for i := range groups {
 				group := &groups[i]
@@ -337,6 +310,9 @@ func renderChanged(w io.Writer, r ContextChanged) {
 		for _, reason := range r.Policy.Reasons {
 			fmt.Fprintf(w, "Review %s %s\n", reason.Code, strings.Join(reason.Items, ", "))
 		}
+	}
+	if r.ReviewTier != "" {
+		fmt.Fprintf(w, "Review tier %s, run waypost review before reporting completion\n", r.ReviewTier)
 	}
 	if r.FailClosedWouldEscalate {
 		fmt.Fprintln(w, "Full verification selected")
