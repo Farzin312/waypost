@@ -144,6 +144,13 @@ func TestInspectDefaultBase(t *testing.T) {
 	git("switch", "--detach")
 	check("detached", "origin/dev", "one.txt", "two.txt")
 
+	git("tag", "origin/dev", "HEAD")
+	git("tag", "dev", "HEAD")
+	check("tags named like the shared branch", "origin/dev", "one.txt", "two.txt")
+	git("switch", "dev")
+	check("a shared branch with a tag of the same name", "@{upstream}")
+	git("tag", "-d", "origin/dev", "dev")
+
 	git("switch", "-c", "feat/on-top", "feat/renamed")
 	commit("top.txt")
 	upstream("feat/on-top", ".", "feat/renamed")
@@ -166,6 +173,7 @@ func TestInspectDefaultBase(t *testing.T) {
 	check("a shared branch without an upstream", "origin/dev", "local.txt")
 
 	// A fork: origin is behind the project it came from.
+	git("config", "remote.upstream.url", "https://example.invalid/upstream.git")
 	git("switch", "-c", "fork-tip", "main")
 	commit("newer.txt")
 	git("update-ref", "refs/remotes/upstream/main", "HEAD")
@@ -175,24 +183,32 @@ func TestInspectDefaultBase(t *testing.T) {
 	check("a fork whose origin is behind", "upstream/main", "fork.txt")
 
 	// One remote that is not called origin, with its own default branch.
-	git("update-ref", "refs/remotes/host/trunk", "fork-tip")
-	git("symbolic-ref", "refs/remotes/host/HEAD", "refs/remotes/host/trunk")
+	git("config", "remote.corp/host.url", "https://example.invalid/host.git")
+	git("update-ref", "refs/remotes/corp/host/trunk", "fork-tip")
+	git("symbolic-ref", "refs/remotes/corp/host/HEAD", "refs/remotes/corp/host/trunk")
 	for _, ref := range []string{"origin/main", "origin/dev", "upstream/main"} {
 		git("update-ref", "-d", "refs/remotes/"+ref)
 	}
 	git("branch", "-D", "main", "dev")
-	check("another remote name and default branch", "host/trunk", "fork.txt")
+	check("another remote name and default branch", "corp/host/trunk", "fork.txt")
 
-	// The default branch wins a tie.
-	git("update-ref", "refs/remotes/host/main", "fork-tip")
-	check("two shared branches at the same commit", "host/trunk", "fork.txt")
+	// A remote's default branch wins a tie, whatever other remotes prefer.
+	git("update-ref", "refs/remotes/corp/host/main", "fork-tip")
+	git("symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main")
+	check("two shared branches at the same commit", "corp/host/trunk", "fork.txt")
+
+	// A branch below a shared name is not that shared branch.
+	git("switch", "-c", "dev/topic")
+	publish("dev/topic")
+	check("a work branch called dev/topic", "corp/host/trunk", "fork.txt")
+	git("switch", "feat/fork")
 
 	// A shared branch without common history gives way to one that has it.
 	git("switch", "--orphan", "unrelated")
 	commit("other.txt")
-	git("update-ref", "refs/remotes/host/main", "HEAD")
-	git("update-ref", "-d", "refs/remotes/host/trunk")
-	git("symbolic-ref", "--delete", "refs/remotes/host/HEAD")
+	git("update-ref", "refs/remotes/corp/host/main", "HEAD")
+	git("update-ref", "-d", "refs/remotes/corp/host/trunk")
+	git("symbolic-ref", "--delete", "refs/remotes/corp/host/HEAD")
 	git("switch", "feat/fork")
 	git("branch", "develop", "fork-tip")
 	check("unrelated history on the remote", "develop", "fork.txt")
