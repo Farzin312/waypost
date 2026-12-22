@@ -18,7 +18,8 @@
 - Run `waypost context --changed` to orient and resume work.
 - Use `waypost spec --component ID` and `waypost history` for contracts, changes and possible reuse. Create an original when it better fits the brief.
 - Inspect architecture with `waypost graph` and reconcile policy with `waypost sync --apply`.
-- Run `waypost skills` before creating or changing skills or repo agents.
+- When a mistake recurs, let a type, test or check catch it. If only judgement can, correct the line in the skill or agent that allowed it instead of adding one. Run `waypost skills --changed` before and after.
 - On consequential multi-option forks (architecture, UX, story, strategy), weigh independent perspectives before committing and record rejected options.
+- Run `waypost review` before reporting completion; skip when tier is none, otherwise follow its project-adaptive review loop (reproduce findings, fix confirmed issues, re-verify, max 2 passes).
 - Run `waypost verify` before reporting completion. Policy lives in `.waypost.yaml` and `.waypost.lock`.
 <!-- waypost:end -->

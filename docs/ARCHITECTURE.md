@@ -1,19 +1,19 @@
-# Waypost Architecture (v1 Contract · CLI v0.10.0)
+# Waypost Architecture (v1 Contract · CLI v0.11.0)
 
 Waypost is a single-binary, pure-Go (`CGO_ENABLED=0`) control plane for **agent-first repositories**. It replaces vendored per-repo delivery scripts and bloated passive markdown rules with small, deterministic, offline-first primitives:
 
-1. **Inheritable Policy & Frozen Lockfile** (`.waypost.yaml` + `.waypost.lock`, Preset `1.4.0`)
-2. **Honest Component Map, Architecture Graph & Decision Inheritance** (`waypost context`, `waypost graph`, `waypost decisions`, `waypost spec`, `waypost history`)
+1. **Inheritable Policy & Frozen Lockfile** (`.waypost.yaml` + `.waypost.lock`, Preset `1.5.0`)
+2. **Honest Component Map, Architecture Graph & Decision Inheritance** (`waypost context`, `waypost graph`, `waypost decisions`, `waypost spec`, `waypost history`, `waypost review`)
 3. **Agent Skill/Guard Governance & Optional UI/Video Gates** (`waypost skills`, `waypost guard`, `waypost ui`, `waypost video`)
 4. **Fail-Closed Verification & Provenance Receipts** (`waypost verify` → `receipt.v1.json`)
 
-## Surface & Modularity (v0.10.0)
+## Surface & Modularity (v0.11.0)
 
 Waypost preserves the v1 schema contract (`schema_version: "1"`, `resolver_version: "1"`) while growing cleanly through pure-Go, boundary-checked internal packages (`waypost-boundaries` enforced on itself with zero cycles):
 
-- **Core commands:** `init`, `prepare`, `doctor`, `context` (with `--changed`), `decisions`, `graph`, `spec`, `history`, `sync`, `outdated`, `skills` (`vet` / `fetch` / `retire` / `baseline`), `guard`, `pins`, `ui`, `video`, `verify`, `upgrade`, `version`
+- **Core commands:** `init`, `prepare`, `doctor`, `context` (with `--changed`), `review`, `decisions`, `graph`, `spec`, `history`, `sync`, `outdated`, `skills` (`--changed` / `vet` / `fetch` / `mirror` / `retire` / `baseline`), `guard`, `pins`, `ui`, `video`, `verify`, `upgrade`, `version`
 - **Versioned JSON schemas:** `waypost.v1.schema.json`, `lock.v1.schema.json`, `receipt.v1.schema.json`, `spec.v1.schema.json`, `history.v1.schema.json`, `pins.v1.schema.json`
-- **Embedded presets (`1.0.0`–`1.4.0`, older versions byte-immutable):** `builtin:base`, `builtin:app-ts`, `builtin:app-ui`, `builtin:polyglot-native`
+- **Embedded presets (`1.0.0`–`1.5.0`, older versions byte-immutable):** `builtin:base`, `builtin:app-ts`, `builtin:app-ui`, `builtin:polyglot-native`
 - **Bundled optional UI module:** `packages/ui` (`waypost-ui`, auto-provisioned only for UI projects; zero Node dependency for non-UI repos)
 - **Composite GitHub Action:** `action/action.yml`
 
@@ -44,4 +44,4 @@ Target applications remain in whatever language best fits their domain (TypeScri
 
 ## Independent Versioning for Clean Rollback
 
-`cli_version`, `schema_version`, and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock`, and `receipt.v1.json`. Because CLI releases like `v0.10.0` preserve `schema_version: "1"`, `resolver_version: "1"`, and Preset `1.4.0`, existing locks remain valid and `git revert` always restores the previous verified state cleanly.
+`cli_version`, `schema_version`, and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock`, and `receipt.v1.json`. Because CLI releases like `v0.11.0` preserve `schema_version: "1"` and `resolver_version: "1"` while keeping older embedded presets byte-immutable (`1.0.0`–`1.5.0`), existing locks remain valid and `git revert` always restores the previous verified state cleanly.

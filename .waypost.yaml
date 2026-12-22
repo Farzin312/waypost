@@ -1,7 +1,7 @@
 # Waypost v1 repository contract — dogfooding waypost (including native architecture boundaries) on itself.
 schema_version: "1"
 name: waypost
-extends: "builtin:base@1.4.0"
+extends: "builtin:base@1.5.0"
 description: "Agent-first repository orientation, native architecture boundaries, inheritable policy, and deterministic verification CLI."
 policy:
   fail_closed_on_unmapped: true
