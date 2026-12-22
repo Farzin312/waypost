@@ -28,23 +28,27 @@ func migrationSource(rel string) bool {
 }
 
 const (
-	HardcodedSecret    = "hardcoded_secret"
-	UnsafeSink         = "unsafe_sink"
-	SQLInterpolation   = "sql_interpolation"
-	ClientEnvLeak      = "client_env_leak"
-	ImmutableMigration = "immutable_migration"
-	DestructiveDDL     = "destructive_ddl"
-	ModuleSizeWarn     = "module_size_warn"
-	ModuleSizeLimit    = "module_size_limit"
-	TrackedEnvFile     = "tracked_env_file"
-	EnvTemplateDrift   = "env_template_drift"
-	ScanSkipped        = "guard_scan_skipped"
-	PublicEnvSecret    = "public_env_secret"
-	MissingRLS         = "missing_rls"
-	UnclearRLS         = "unclear_rls"
-	LargeBinary        = "large_binary"
-	GeneratedTracked   = "generated_tracked"
-	MissingMeta        = "missing_meta"
+	HardcodedSecret     = "hardcoded_secret"
+	UnsafeSink          = "unsafe_sink"
+	SQLInterpolation    = "sql_interpolation"
+	ClientEnvLeak       = "client_env_leak"
+	ImmutableMigration  = "immutable_migration"
+	DestructiveDDL      = "destructive_ddl"
+	ModuleSizeWarn      = "module_size_warn"
+	ModuleSizeLimit     = "module_size_limit"
+	TrackedEnvFile      = "tracked_env_file"
+	EnvTemplateDrift    = "env_template_drift"
+	ScanSkipped         = "guard_scan_skipped"
+	PublicEnvSecret     = "public_env_secret"
+	MissingRLS          = "missing_rls"
+	UnclearRLS          = "unclear_rls"
+	UnindexedForeignKey = "unindexed_foreign_key"
+	AuthFailsOpen       = "auth_fails_open"
+	DataImportWarn      = "data_import_warn"
+	DataImportLimit     = "data_import_limit"
+	LargeBinary         = "large_binary"
+	GeneratedTracked    = "generated_tracked"
+	MissingMeta         = "missing_meta"
 )
 
 type Finding struct {
@@ -79,7 +83,7 @@ func (s *scanner) add(code, rel string, line int, subject, message string) {
 
 func advisory(code string) bool {
 	switch code {
-	case ModuleSizeWarn, EnvTemplateDrift, ScanSkipped, LargeBinary, GeneratedTracked, MissingMeta, UnclearRLS:
+	case ModuleSizeWarn, EnvTemplateDrift, ScanSkipped, LargeBinary, GeneratedTracked, MissingMeta, UnclearRLS, UnindexedForeignKey, DataImportWarn:
 		return true
 	}
 	return false
@@ -164,8 +168,15 @@ func Analyze(view *repoview.View, policy *config.GuardPolicyConfig, changes []gi
 	if config.BoolVal(p.Assets, true) {
 		s.scanAssets(view, skip)
 	}
-	if config.BoolVal(database.Enabled, true) && config.BoolVal(database.RequireRLS, true) {
-		s.scanRLS(view, func(rel string) bool { return isMigration(rel) && !skip(rel) })
+	if config.BoolVal(scale.Enabled, true) {
+		s.scanDataImports(view, skip)
+	}
+	if config.BoolVal(database.Enabled, true) {
+		migration := func(rel string) bool { return isMigration(rel) && !skip(rel) }
+		s.scanForeignKeys(view, migration)
+		if config.BoolVal(database.RequireRLS, true) {
+			s.scanRLS(view, migration)
+		}
 	}
 	if config.BoolVal(database.Enabled, true) && config.BoolVal(database.ImmutableMigrations, true) {
 		for _, ch := range changes {

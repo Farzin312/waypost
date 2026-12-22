@@ -160,6 +160,16 @@ func TestRLSReplaysMigrations(t *testing.T) {
 		{"search path finds the table", create + "set search_path = 'internal', public;\n" + enable, ""},
 		{"function setting is not the search path", "create function f() returns int language sql set search_path = '' as $$ select 1 $$;\n" + create, "notes"},
 		{"schema dropped", create + "drop schema public cascade;\n", ""},
+		{"local search path ends with the transaction", "create schema hidden;\nbegin;\nset local search_path = hidden;\ncommit;\n" + create, "notes"},
+		{"local search path in the transaction", "create schema hidden;\nbegin;\nselect set_config('search_path', 'hidden', true);\n" + create + "commit;\n", ""},
+		{"assembled for another schema", create + enable + "create schema private;\ncreate table private.notes (id int);\ndo $$ begin execute format('alter table private.%I disable row level security', 'notes'); end $$;\n", ""},
+		{"assembled by joining", create + "do $$ begin execute 'alter table ' || quote_ident('notes') || ' enable row level security'; end $$;\n", ""},
+		{"numbered arguments", create + "do $$ begin execute format('alter table %2$I.%1$I enable row level security', 'notes', 'public'); end $$;\n", ""},
+		{"variable outside the table name", create + "do $$ begin execute format('alter table notes enable row level security, add column %I int', c); end $$;\n", ""},
+		{"unrelated name in the block", create + "create table tags (id int);\ndo $$ begin raise notice 'notes'; execute format('alter table %I enable row level security', 'tags'); end $$;\n", "notes"},
+		{"loop over unnest", create + "do $$ begin for t in select unnest(array['notes']) loop execute format('alter table public.%I enable row level security', t); end loop; end $$;\n", ""},
+		{"trigger function in another schema", trigger + "create schema hidden;\ncreate function hidden.auto_rls() returns int language sql as $$ select 1 $$;\n" + create, ""},
+		{"trigger function that disables", strings.ReplaceAll(trigger, "enable row", "disable row") + create, "notes"},
 		{"exception on the line before", "create table legacy (id int); -- waypost-security:allow\n" + create, "notes"},
 		{"exception above", "-- waypost-security:allow reference data\n" + create, ""},
 	} {
@@ -180,9 +190,10 @@ func TestRLSReportsWhatItCannotFollow(t *testing.T) {
 	const create = "create table notes (id int);\n"
 	const helper = "create function protect(t text) returns void language plpgsql as $$ begin execute format('alter table %I enable row level security', t); end $$;\n"
 	for name, sql := range map[string]string{
-		"called helper":    create + helper + "select protect('notes');\n",
-		"name in variable": create + "do $$ declare t text := current_setting('app.table'); begin execute format('alter table %I enable row level security', t); end $$;\n",
-		"filtered catalog": create + "do $$ begin for t in select tablename from pg_tables where tablename <> 'notes' loop execute format('alter table %I enable row level security', t); end loop; end $$;\n",
+		"called helper":         create + helper + "select protect('notes');\n",
+		"name in variable":      create + "do $$ declare t text := current_setting('app.table'); begin execute format('alter table %I enable row level security', t); end $$;\n",
+		"schema made elsewhere": "set search_path = app, public;\n" + create,
+		"filtered catalog":      create + "do $$ begin for t in select tablename from pg_tables where tablename <> 'notes' loop execute format('alter table %I enable row level security', t); end loop; end $$;\n",
 	} {
 		report := Analyze(fixture(t, map[string]string{"supabase/migrations/001.sql": sql}), &config.GuardPolicyConfig{Mode: "enforce"}, nil)
 		if got := found(report, MissingRLS, UnclearRLS); !slices.Equal(got, []string{"unclear_rls supabase/migrations/001.sql"}) || report.Blocking != 0 {
@@ -210,15 +221,21 @@ func TestRLSFollowsTheConfiguredMigrations(t *testing.T) {
 // TestRLSScanIsLinear compares sizes, because the race detector multiplies both.
 func TestRLSScanIsLinear(t *testing.T) {
 	for name, statement := range map[string]string{
-		"lines":    "create table t%d (id int); -- one\n",
-		"one line": "create table t%d (id int); ",
+		"lines":    "create table t%[1]d (id int); -- one\n",
+		"one line": "create table t%[1]d (id int); ",
+		"dynamic":  "create table t%[1]d (id int); do $$ begin execute format('alter table %%I enable row level security', x); end $$;\n",
+		"block":    "execute format('alter table %%I enable row level security', 't%[1]d');\n",
 	} {
 		cost := func(count int) (time.Duration, int64) {
 			var sql strings.Builder
 			for i := range count {
 				fmt.Fprintf(&sql, statement, i)
 			}
-			view := fixture(t, map[string]string{"supabase/migrations/001.sql": sql.String()})
+			source := sql.String()
+			if name == "block" {
+				source = "do $$ begin\n" + source + "end $$;\n"
+			}
+			view := fixture(t, map[string]string{"supabase/migrations/001.sql": source})
 			best := time.Hour
 			var before, after runtime.MemStats
 			runtime.ReadMemStats(&before)
@@ -287,10 +304,10 @@ func TestPublicSecretsAndDestructuredClientEnv(t *testing.T) {
 		"copy.ts":   "const label = 'NEXT_PUBLIC_CLIENT_SECRET'; // env\n// env VITE_DB_PASSWORD\nconst u = import.meta.env.VITE_PASSWORD_RESET_URL;\n",
 		"pick.ts":   "const { VITE_DB_PASSWORD: p = pick(a, b) }: Env = import.meta.env;\nconst q = import.meta.env['VITE_SERVICE_ROLE_KEY'];\n",
 		"text.ts":   "const url = `https://site/?p=${import.meta.env.VITE_DB_PASSWORD}&q=${pick({ a: `${import.meta.env?.VITE_SECRET}` })}`;\nconst { 'VITE_API_PASSWORD': pass } = import.meta.env;\n",
-		"page.tsx":  "'use client';\nconst { NEXT_PUBLIC_FOO = pick<A, B>(), NEXT_PUBLIC_BAR = a < b } = process.env;\nconst copy = `process.env.HIDDEN ${1}`;\nexport default () => <p>don't</p>;\nconst help = 'set process.env.STRIPE_KEY';\n",
+		"page.tsx":  "'use client';\nconst { NEXT_PUBLIC_FOO = pick<A, B>(), NEXT_PUBLIC_BAR = a < b ? 'sm' : 'lg', API_KEY } = process.env;\nconst copy = `process.env.HIDDEN ${1}`;\nexport default () => <p>don't</p>;\nconst help = 'set process.env.STRIPE_KEY';\n",
 		"form.tsx":  "'use client';\nconst { NEXT_PUBLIC_URL = pick(a, { b }), STRIPE_KEY: key, NODE_ENV, ...rest } = process.env;\n",
 	}), &config.GuardPolicyConfig{Mode: "enforce"}, nil)
-	want := []string{"client_env_leak form.tsx", "public_env_secret pick.ts", "public_env_secret pick.ts", "public_env_secret server.ts", "public_env_secret text.ts", "public_env_secret text.ts", "public_env_secret text.ts", "public_env_secret vite.ts"}
+	want := []string{"client_env_leak form.tsx", "client_env_leak page.tsx", "public_env_secret pick.ts", "public_env_secret pick.ts", "public_env_secret server.ts", "public_env_secret text.ts", "public_env_secret text.ts", "public_env_secret text.ts", "public_env_secret vite.ts"}
 	if got := found(report, PublicEnvSecret, ClientEnvLeak); !slices.Equal(got, want) || report.Blocking != len(want) {
 		t.Fatalf("env = %q, blocking %d, want %q", got, report.Blocking, want)
 	}

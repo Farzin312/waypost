@@ -38,7 +38,7 @@ func compare(a, b Entry) int {
 
 func baselineCode(code string) bool {
 	switch code {
-	case HardcodedSecret, UnsafeSink, SQLInterpolation, ClientEnvLeak, DestructiveDDL, ModuleSizeLimit, TrackedEnvFile, EnvTemplateDrift, MissingRLS, PublicEnvSecret:
+	case HardcodedSecret, UnsafeSink, SQLInterpolation, ClientEnvLeak, DestructiveDDL, ModuleSizeLimit, TrackedEnvFile, EnvTemplateDrift, MissingRLS, PublicEnvSecret, AuthFailsOpen, DataImportLimit:
 		return true
 	}
 	return false

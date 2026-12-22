@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -159,4 +160,24 @@ func TestDoctorFlagsBroadSharedPermissions(t *testing.T) {
 	checkDoctor(t, dir, "WARN", "turns off permission prompts")
 	mustWriteFile(t, settings, `{"permissions":`)
 	checkDoctor(t, dir, "WARN", "agent_permissions")
+}
+
+func TestDoctorNamesVercelProjectsThatAlwaysBuild(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "AGENTS.md"), preparationPointer)
+	frozenFixture(t, dir, "")
+	mustWriteFile(t, filepath.Join(dir, "off/vercel.json"), `{"git":{"deploymentEnabled":false}}`)
+	mustWriteFile(t, filepath.Join(dir, "docs/vercel.json"), `{"ignoreCommand":"git diff --quiet HEAD^ HEAD -- ."}`)
+	mustWriteFile(t, filepath.Join(dir, "web/ignore.sh"), "git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- .\n")
+	mustWriteFile(t, filepath.Join(dir, "web/vercel.json"), `{"ignoreCommand":"bash ignore.sh"}`)
+	project := filepath.Join(dir, "api/vercel.json")
+	mustWriteFile(t, project, `{"ignoreCommand":"npx turbo-ignore"}`)
+	var out bytes.Buffer
+	if runDoctor([]string{"--dir", dir}, &out, &out); strings.Contains(out.String(), "deploy_builds") {
+		t.Fatalf("advice for projects that compare files: %s", out.String())
+	}
+	for _, raw := range []string{`{}`, `{"ignoreCommand":"if [ \"$VERCEL_ENV\" = \"production\" ]; then exit 1; else exit 0; fi"}`} {
+		mustWriteFile(t, project, raw)
+		checkDoctor(t, dir, "WARN", "api/vercel.json builds after every push")
+	}
 }

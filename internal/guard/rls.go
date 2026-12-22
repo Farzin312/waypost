@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Farzin312/waypost/internal/repoview"
@@ -27,15 +28,21 @@ var (
 	createTrigger  = regexp.MustCompile(`(?is)\bcreate\s+event\s+trigger\s+` + sqlName + `\s.*\bexecute\s+(?:function|procedure)\s+` + sqlName)
 	alterTrigger   = regexp.MustCompile(`(?i)\balter\s+event\s+trigger\s+` + sqlName + `\s+(enable|disable)\b`)
 	forNewTables   = regexp.MustCompile(`(?i)\breturns\s+event_trigger\b`)
-	searchPath     = regexp.MustCompile(`(?is)^(?:set\s+(?:session\s+|local\s+)?search_path\s*(?:=|\bto\b)(.*)|select\s+(?:pg_catalog\s*\.\s*)?set_config\s*\(\s*'search_path'\s*,\s*('[^']*').*)$`)
+	createSchema   = regexp.MustCompile(`(?i)\bcreate\s+schema\s+(?:if\s+not\s+exists\s+)?` + sqlName)
+	searchPath     = regexp.MustCompile(`(?is)^(?:set\s+(?:session\s+|(local)\s+)?search_path\s*(?:=|\bto\b)(.*)|select\s+(?:pg_catalog\s*\.\s*)?set_config\s*\(\s*'search_path'\s*,\s*'([^']*)'\s*,\s*(true)?.*)$`)
+	endTransaction = regexp.MustCompile(`(?i)^(?:commit|rollback|end|abort)\b`)
 	resetPath      = regexp.MustCompile(`(?i)^(?:reset\s+(?:search_path|all)|discard\s+all)\b`)
 	executeSQL     = regexp.MustCompile(`(?i)\bexecute\b(\s+(?:function|procedure|on)\b)?`)
 	literalSQL     = regexp.MustCompile(`(?is)^\s*(?:'((?:''|[^'])*)'|\$\$(.*?)\$\$|\$q\$(.*?)\$q\$)\s*$`)
 	sqlString      = regexp.MustCompile(`'((?:''|[^'])*)'`)
+	formatSQL      = regexp.MustCompile(`(?is)^\s*format\s*\((.*)\)\s*$`)
+	formatArgument = regexp.MustCompile(`%(?:([0-9]+)\$)?[-0-9]*([ILs%])`)
+	quotedValue    = regexp.MustCompile(`(?is)^\s*(?:(?:quote_ident|quote_literal)\s*\(\s*)?(?:'((?:''|[^'])*)'|"?([a-z_][a-z0-9_$]*)"?(?:\s*\.\s*"?[a-z0-9_$]+"?)?)\s*(?:::\s*\w+\s*)?\)?\s*$`)
+	arrayLoop      = regexp.MustCompile(`(?is)\b(?:foreach\s+([a-z_]\w*)\s+in\s+array|for\s+([a-z_]\w*)\s+in\s+select\s+unnest\s*\()\s*\(?\s*array\s*\[([^\]]*)\]`)
 	wholeName      = regexp.MustCompile(`(?i)^` + sqlName + `$`)
-	sqlCall        = regexp.MustCompile(`(?i)\b([a-z_][a-z0-9_$]*)"?\s*\(`)
+	sqlCall        = regexp.MustCompile(`(?i)` + sqlName + `\s*\(`)
 	tableCatalog   = regexp.MustCompile(`(?i)\b(?:pg_tables|pg_class|information_schema\s*\.\s*tables|pg_stat_user_tables)\b`)
-	ddlStart       = regexp.MustCompile(`(?i)^(?:create|alter|drop|set|reset|discard|select|with|call|do)\b`)
+	ddlStart       = regexp.MustCompile(`(?i)^(?:create|alter|drop|set|reset|discard|select|with|call|do|commit|rollback|end|abort)\b`)
 	callStart      = regexp.MustCompile(`(?i)^(?:select|with|call)\b`)
 )
 
@@ -60,19 +67,20 @@ type functionKind int
 
 const (
 	otherFunction   functionKind = iota
-	enablesOnCall                // Enables row level security on tables chosen at run time.
+	changesOnCall                // Changes row level security on tables chosen at run time.
 	enablesOnCreate              // An event trigger function that covers each new table.
 )
 
 type eventTrigger struct {
-	function string
+	function tableName
 	enabled  bool
 }
 
 // databaseState is what the migrations of one Supabase project leave behind.
 type databaseState struct {
 	tables    map[tableName]*tableState
-	functions map[string]functionKind
+	schemas   map[string]bool // Created here. Others may exist too.
+	functions map[tableName]functionKind
 	triggers  map[string]*eventTrigger
 	// unclearPath and unclearLine locate the first statement the replay cannot follow.
 	unclearPath string
@@ -112,7 +120,8 @@ func (s *scanner) scanRLS(view *repoview.View, migration func(string) bool) {
 			continue // The file scan reports it.
 		}
 		if projects[dir] == nil {
-			projects[dir] = &databaseState{tables: make(map[tableName]*tableState), functions: make(map[string]functionKind), triggers: make(map[string]*eventTrigger)}
+			projects[dir] = &databaseState{tables: make(map[tableName]*tableState), schemas: map[string]bool{"public": true},
+				functions: make(map[tableName]functionKind), triggers: make(map[string]*eventTrigger)}
 		}
 		projects[dir].replay(rel, raw)
 	}
@@ -143,15 +152,27 @@ type migrationReplay struct {
 	*databaseState
 	rel     string
 	raw     []byte
-	schemas []string
-	block   string // The DO block around the current statement.
+	path    []string // The search path.
+	session []string // The path that a transaction restores.
+	block   sqlBlock // The DO block around the current statement.
 	line    int
 	counted int
 	allowed map[int]bool
+	// swept is the last status given to every table, until one changes again.
+	swept     bool
+	sweptTo   rlsStatus
+	sweptSure bool
+}
+
+// sqlBlock is what the body of a DO block says about its dynamic SQL.
+type sqlBlock struct {
+	values  map[string][]string // Loop variables over a literal array.
+	catalog bool                // It reads the table catalog
+	named   bool                // and names a table, so it may filter the list.
 }
 
 func (db *databaseState) replay(rel string, raw []byte) {
-	r := migrationReplay{databaseState: db, rel: rel, raw: raw, schemas: []string{"public"}, line: 1, allowed: make(map[int]bool)}
+	r := migrationReplay{databaseState: db, rel: rel, raw: raw, path: []string{"public"}, line: 1, allowed: make(map[int]bool)}
 	for _, st := range sqlStatements(string(raw)) {
 		r.run(st, st.offset, false)
 	}
@@ -181,18 +202,23 @@ func (r *migrationReplay) table(name string) tableName {
 	if table.schema != "" {
 		return table
 	}
-	for _, schema := range r.schemas {
+	for _, schema := range r.path {
 		if table.schema = schema; r.tables[table] != nil {
 			return table
 		}
 	}
-	return r.newTable(name)
+	return r.create(name)
 }
 
-func (r *migrationReplay) newTable(name string) tableName {
+// create resolves the name of a new object. PostgreSQL skips a schema that does
+// not exist.
+func (r *migrationReplay) create(name string) tableName {
 	table := parseName(name)
 	if table.schema == "" {
-		table.schema = r.schemas[0]
+		table.schema = r.path[0]
+		if i := slices.IndexFunc(r.path, func(schema string) bool { return r.schemas[schema] }); i >= 0 {
+			table.schema = r.path[i]
+		}
 	}
 	return table
 }
@@ -201,6 +227,7 @@ func (r *migrationReplay) set(table *tableState, status rlsStatus, offset int) {
 	if table == nil {
 		return
 	}
+	r.swept = false
 	table.status = status
 	if status == exposed {
 		table.path, table.line = r.rel, r.at(offset)
@@ -208,13 +235,25 @@ func (r *migrationReplay) set(table *tableState, status rlsStatus, offset int) {
 	}
 }
 
-// doubt records dynamic SQL that may have given tables this status.
-func (r *migrationReplay) doubt(status rlsStatus, offset int) {
+// sweep gives every table a status, or records that dynamic SQL may have.
+func (r *migrationReplay) sweep(status rlsStatus, sure bool, offset int) {
+	if r.swept && r.sweptTo == status && r.sweptSure == sure {
+		return
+	}
 	for _, table := range r.tables {
-		if table.status != status {
+		if sure {
+			r.set(table, status, offset)
+		} else if table.status != status {
 			table.status = unclear
 		}
 	}
+	if !sure {
+		r.doubt(offset)
+	}
+	r.swept, r.sweptTo, r.sweptSure = true, status, sure
+}
+
+func (r *migrationReplay) doubt(offset int) {
 	if r.unclearPath == "" {
 		r.unclearPath, r.unclearLine = r.rel, r.at(offset)
 	}
@@ -240,29 +279,39 @@ func (r *migrationReplay) run(st sqlStatement, offset int, block bool) {
 		return groups
 	}
 	if m := find(createFunction); m != nil {
-		kind := otherFunction
-		if switchRLS.MatchString(st.text) {
-			kind = enablesOnCall
-			if forNewTables.MatchString(st.code) {
+		kind, enables, disables := otherFunction, false, false
+		for _, change := range switchRLS.FindAllStringSubmatch(st.text, -1) {
+			enables = enables || strings.EqualFold(change[1], "enable")
+			disables = disables || strings.EqualFold(change[1], "disable")
+		}
+		if forNewTables.MatchString(st.code) {
+			if enables && !disables {
 				kind = enablesOnCreate
 			}
+		} else if enables || disables {
+			kind = changesOnCall
 		}
-		r.functions[parseName(m[1]).name] = kind
+		r.functions[r.create(m[1])] = kind
 	} else if m := find(createTrigger); m != nil {
-		r.triggers[parseName(m[1]).name] = &eventTrigger{function: parseName(m[2]).name, enabled: true}
+		r.triggers[parseName(m[1]).name] = &eventTrigger{function: r.create(m[2]), enabled: true}
 	} else if m := find(alterTrigger); m != nil {
 		if trigger := r.triggers[parseName(m[1]).name]; trigger != nil {
 			trigger.enabled = strings.EqualFold(m[2], "enable")
 		}
 	} else if m := find(createTable); m != nil {
-		if table := r.newTable(m[1]); r.tables[table] == nil { // IF NOT EXISTS keeps the table that is there.
+		if table := r.create(m[1]); r.tables[table] == nil { // IF NOT EXISTS keeps the table that is there.
 			state := &tableState{}
 			r.tables[table] = state
 			r.set(state, exposed, offset)
 			if r.coversNewTables() {
 				state.status = protected
+			} else if parseName(m[1]).schema == "" && table.schema != r.path[0] {
+				state.status = unclear // An earlier schema in the path may exist outside the migrations.
+				r.doubt(offset)
 			}
 		}
+	} else if m := find(createSchema); m != nil {
+		r.schemas[parseName(m[1]).name] = true
 	} else if m := find(alterTable); m != nil {
 		r.alter(r.table(m[1]), m[2], offset)
 	} else if m := find(dropObjects); m != nil {
@@ -272,29 +321,39 @@ func (r *migrationReplay) run(st sqlStatement, offset int, block bool) {
 			r.execute(st.text[m[1]:], offset)
 		}
 	} else if m := searchPath.FindStringSubmatch(st.text); m != nil {
-		r.schemas = nil
-		for _, schema := range strings.Split(strings.Trim(strings.TrimSpace(m[1]+m[2]), `'`), ",") {
+		if local := m[1] != "" || m[4] != ""; local && r.session == nil {
+			r.session = r.path
+		} else if !local {
+			r.session = nil
+		}
+		r.path = nil
+		for _, schema := range strings.Split(m[2]+m[3], ",") {
 			schema = strings.Trim(strings.TrimSpace(schema), `'`)
 			if schema != "" && schema != `"$user"` && schema != "$user" && !strings.EqualFold(schema, "default") {
-				r.schemas = append(r.schemas, parseName(schema).name)
+				r.path = append(r.path, parseName(schema).name)
 			}
 		}
-		if len(r.schemas) == 0 {
-			r.schemas = []string{"public"}
+		if len(r.path) == 0 {
+			r.path = []string{"public"}
+		}
+	} else if !block && endTransaction.MatchString(st.code) {
+		if r.session != nil {
+			r.path, r.session = r.session, nil
 		}
 	} else if resetPath.MatchString(st.code) {
-		r.schemas = []string{"public"}
+		r.path, r.session = []string{"public"}, nil
 	} else if !block && len(st.bodies) > 0 && strings.EqualFold(st.code[:2], "do") {
 		for _, body := range st.bodies {
-			r.block = st.text[body[0]:body[1]]
-			for _, inner := range sqlStatements(r.block) {
+			source := st.text[body[0]:body[1]]
+			r.block = r.readBlock(source)
+			for _, inner := range sqlStatements(source) {
 				r.run(inner, offset+body[0]+inner.offset, true)
 			}
 		}
 	} else if block || callStart.MatchString(st.code) {
 		for _, call := range sqlCall.FindAllStringSubmatch(st.code, -1) {
-			if r.functions[strings.ToLower(call[1])] == enablesOnCall {
-				r.doubt(protected, offset)
+			if r.functions[r.create(call[1])] == changesOnCall {
+				r.sweep(protected, false, offset)
 			}
 		}
 	}
@@ -340,53 +399,144 @@ func (r *migrationReplay) drop(kind string, names []string) {
 					delete(r.tables, table)
 				}
 			}
+			delete(r.schemas, parseName(name).name)
 		case "event trigger":
 			delete(r.triggers, parseName(name).name)
 		default:
-			delete(r.functions, parseName(name).name)
+			delete(r.functions, r.create(name))
 		}
 	}
 }
 
-// execute follows EXECUTE in a DO block. A complete string runs as written. An
-// assembled one covers every table when the block reads the catalog, or the
-// tables that the block names.
-func (r *migrationReplay) execute(expression string, offset int) {
-	if m := literalSQL.FindStringSubmatch(expression); m != nil {
-		for _, st := range sqlStatements(strings.ReplaceAll(m[1], "''", "'") + m[2] + m[3]) {
-			r.run(st, offset, false)
+func (r *migrationReplay) readBlock(source string) sqlBlock {
+	block := sqlBlock{values: make(map[string][]string), catalog: tableCatalog.MatchString(source)}
+	for _, m := range arrayLoop.FindAllStringSubmatch(source, -1) {
+		var values []string
+		for _, value := range sqlString.FindAllStringSubmatch(m[3], -1) {
+			values = append(values, value[1])
 		}
-		return
+		block.values[strings.ToLower(m[1]+m[2])] = values
 	}
-	change := switchRLS.FindStringSubmatch(expression)
-	if change == nil {
-		return
-	}
-	status := exposed
-	if strings.EqualFold(change[1], "enable") {
-		status = protected
-	}
-	var named []*tableState
-	for _, m := range sqlString.FindAllStringSubmatch(r.block, -1) {
-		if wholeName.MatchString(m[1]) {
-			if table := r.tables[r.table(m[1])]; table != nil {
-				named = append(named, table)
+	if block.catalog {
+		for _, m := range sqlString.FindAllStringSubmatch(source, -1) {
+			if wholeName.MatchString(m[1]) && r.tables[r.table(m[1])] != nil {
+				block.named = true
+				break
 			}
 		}
 	}
-	catalog := tableCatalog.MatchString(r.block)
-	switch {
-	case catalog && len(named) == 0:
-		for _, table := range r.tables {
-			r.set(table, status, offset)
-		}
-	case !catalog && len(named) > 0:
-		for _, table := range named {
-			r.set(table, status, offset)
-		}
-	default:
-		r.doubt(status, offset)
+	return block
+}
+
+// unknownName stands for a value that only the running database knows.
+const unknownName = "waypost_unknown"
+
+// execute follows EXECUTE in a DO block. It runs every statement that the block
+// spells out. The rest matters only when it changes row level security.
+func (r *migrationReplay) execute(expression string, offset int) {
+	if m := literalSQL.FindStringSubmatch(expression); m != nil {
+		r.replayText(strings.ReplaceAll(m[1], "''", "'")+m[2]+m[3], offset)
+		return
 	}
+	pieces, variable := assembleSQL(expression)
+	if values, ok := r.block.values[variable]; ok {
+		for _, value := range values {
+			r.replayText(strings.Join(pieces, value), offset)
+		}
+		return
+	}
+	source := strings.Join(pieces, unknownName)
+	if target := alterTable.FindStringSubmatch(source); target != nil && !strings.Contains(target[1], unknownName) {
+		r.replayText(source, offset)
+		return
+	}
+	if change := switchRLS.FindStringSubmatch(expression); change != nil {
+		status := exposed
+		if strings.EqualFold(change[1], "enable") {
+			status = protected
+		}
+		r.sweep(status, r.block.catalog && !r.block.named, offset)
+	}
+}
+
+func (r *migrationReplay) replayText(source string, offset int) {
+	for _, st := range sqlStatements(source) {
+		r.run(st, offset, false)
+	}
+}
+
+// assembleSQL joins the literal parts of format() or a || expression. The text
+// is split where the one variable goes. A second variable leaves its marker.
+func assembleSQL(expression string) (pieces []string, variable string) {
+	var text strings.Builder
+	insert := func(value string) {
+		m := quotedValue.FindStringSubmatch(value)
+		switch {
+		case m == nil:
+			text.WriteString(unknownName)
+		case m[2] == "":
+			text.WriteString(strings.ReplaceAll(m[1], "''", "'"))
+		case variable == "" || variable == strings.ToLower(m[2]):
+			variable = strings.ToLower(m[2])
+			pieces = append(pieces, text.String())
+			text.Reset()
+		default:
+			text.WriteString(unknownName)
+		}
+	}
+	if m := formatSQL.FindStringSubmatch(expression); m != nil {
+		args := splitSQL(m[1], ",")
+		template := quotedValue.FindStringSubmatch(args[0])
+		if template == nil || template[2] != "" {
+			return []string{unknownName}, ""
+		}
+		source, last, next := strings.ReplaceAll(template[1], "''", "'"), 0, 1
+		for _, spec := range formatArgument.FindAllStringSubmatchIndex(source, -1) {
+			text.WriteString(source[last:spec[0]])
+			last = spec[1]
+			if source[spec[4]] == '%' {
+				text.WriteByte('%')
+				continue
+			}
+			index := next
+			if spec[2] >= 0 {
+				index, _ = strconv.Atoi(source[spec[2]:spec[3]])
+			}
+			next = index + 1
+			if index > 0 && index < len(args) {
+				insert(args[index])
+			} else {
+				text.WriteString(unknownName)
+			}
+		}
+		text.WriteString(source[last:])
+	} else {
+		for _, part := range splitSQL(expression, "||") {
+			insert(part)
+		}
+	}
+	return append(pieces, text.String()), variable
+}
+
+// splitSQL splits at a separator outside strings and parentheses.
+func splitSQL(source, separator string) (parts []string) {
+	depth, start, quoted := 0, 0, false
+	for i := 0; i < len(source); i++ {
+		switch c := source[i]; {
+		case c == '\'':
+			quoted = !quoted // A doubled quote toggles twice.
+		case quoted:
+		case c == '(' || c == '[':
+			depth++
+		case c == ')' || c == ']':
+			depth--
+		case depth == 0 && strings.HasPrefix(source[i:], separator):
+			parts = append(parts, source[start:i])
+			start = i + len(separator)
+			i = start - 1
+		}
+	}
+	return append(parts, source[start:])
 }
 
 type sqlStatement struct {

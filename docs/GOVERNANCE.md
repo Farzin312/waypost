@@ -72,6 +72,17 @@ and Hebrew text are allowed. The finding cannot enter a baseline.
 `waypost doctor` warns when a tracked `.claude/settings.json` lets an agent run
 any code without asking, for example with `Bash(npm *)`. Name the scripts instead.
 
+## Let the repository teach the policy
+
+`waypost sync` names a component when at least 8 fixes in 30 days changed no
+test (`untested_fixes`). Find the shared cause, then prevent it with a type, a
+test or a check. Add a skill only when the decision takes judgement. The advice
+goes away once fixes arrive with tests. Waypost never writes the rule itself.
+
+`waypost doctor` names Vercel projects that build after every push
+(`deploy_builds`). An `ignoreCommand` that exits 0 when no file of the app
+changed avoids the cost.
+
 ## Prune and ratchet
 
 `warn` provides diagnostics during adoption. `enforce` treats violations as blocking. `ratchet` permits recorded findings while rejecting new or larger violations. Start a ratchet with `waypost init --agents-policy ratchet` or set the mode and run `waypost skills baseline --write`. Commit `.waypost.agents-baseline.json` with policy. CI checks allowances against the target branch baseline. As debt decreases, rerun the write command to tighten or remove entries. `waypost sync` highlights opportunities to shrink the baseline or promote to enforce.
@@ -101,7 +112,7 @@ A check with `report` receives a fresh private file path through `WAYPOST_REPORT
 
 ## Security, migrations, and module size
 
-`guard_policy` enables the built-in `waypost-guard` check. It detects high-confidence secrets, unsafe sinks, interpolated SQL, private client environment references and secrets in variables that a bundler copies into the browser, such as `NEXT_PUBLIC_*_SECRET`. Database checks protect existing migrations, flag destructive SQL and report public tables that the Supabase migrations leave without row level security. `FORCE` alone does not enable it, and a loop that enables it covers only the tables created before it. When dynamic SQL hides the answer, the advisory `unclear_rls` names the tables to check. SQL files under any `migrations` directory count as migrations unless `database.migration_paths` names others. Module size defaults to an advisory above 450 lines and a limit above 700. Each group can be disabled or configured independently.
+`guard_policy` enables the built-in `waypost-guard` check. It detects high-confidence secrets, unsafe sinks, interpolated SQL, private client environment references and secrets in variables that a bundler copies into the browser, such as `NEXT_PUBLIC_*_SECRET`. `auth_fails_open` blocks a check that lets everyone in when its expected token is not set. Database checks protect existing migrations, flag destructive SQL and report public tables that the Supabase migrations leave without row level security. `FORCE` alone does not enable it, and a loop that enables it covers only the tables created before it. When dynamic SQL hides the answer, the advisory `unclear_rls` names the tables to check. `unindexed_foreign_key` lists foreign keys without an index, except in MySQL, which creates one. SQL files under any `migrations` directory count as migrations unless `database.migration_paths` names others. Module size defaults to an advisory above 450 lines and a limit above 700. A module that imports a JSON file above 2 MiB as code gives an advisory, and above 10 MiB it blocks, because every test and type check that reaches the module loads the file. Each group can be disabled or configured independently.
 
 Asset checks are always advisory. They report binaries above 10 MiB stored outside Git LFS, tracked Unreal, Unity and Godot output, and Unity assets or folders without a `.meta` file. Turn off the group with `assets: false`, or the table check with `database.require_rls: false`.
 

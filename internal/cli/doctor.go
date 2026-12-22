@@ -125,6 +125,9 @@ func (r *doctorReport) inspect(p *project.Snapshot, now time.Time) {
 	for _, msg := range permissionWarnings(p.View) {
 		r.add("WARN", "agent_permissions", msg)
 	}
+	for _, msg := range deployWarnings(p.View) {
+		r.add("WARN", "deploy_builds", msg)
+	}
 
 	g, _ := agentgov.Inspect(p.View, cfg, p.Map, now)
 	if cfg.AgentsPolicy != nil || len(g.Findings) > 0 {

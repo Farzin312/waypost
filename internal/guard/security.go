@@ -39,7 +39,11 @@ var (
 	envBinding     = regexp.MustCompile(`^\s*([A-Za-z_$][\w$]*)\s*(?:[:=]|$)`)
 	envQuoted      = regexp.MustCompile(`^\s*(?:'([A-Za-z_$][\w$]*)'|"([A-Za-z_$][\w$]*)")\s*:`)
 	publicSecret   = regexp.MustCompile(`^(?:NEXT_PUBLIC|EXPO_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC|GATSBY|PUBLIC)_(?:[A-Z0-9]+_)*(?:SECRET(?:_KEY|_TOKEN)?|PASSWORD|PRIVATE_KEY|SERVICE_ROLE(?:_KEY|_SECRET)?|SERVICE_KEY)(?:_(?:LIVE|TEST|PROD|PRODUCTION|STAGING|PREVIEW|DEV|DEVELOPMENT|V?[0-9]+))?$`)
-	envProperty    = regexp.MustCompile(`^\s*(?:\??\.\s*([A-Za-z_$][\w$]*)|(?:\?\.\s*)?\[\s*(?:'([A-Za-z_$][\w$]*)'|"([A-Za-z_$][\w$]*)")\s*\])`)
+	// openAuth is a check that returns early when its expected credential is not set.
+	openAuth      = regexp.MustCompile(`\b(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*process\s*\??\.\s*env\s*\??\.\s*(\w*(?:TOKEN|SECRET|PASSWORD|KEY)\w*)[^;\n]*;?\s*if\s*\(\s*!\s*(\w+)\s*\)\s*(?:\{\s*)?return\s*(?:;|\}|true\b|next\s*\(\s*\)|\n)`)
+	refusal       = regexp.MustCompile(`(?i)\b(?:401|403)\b|unauthori[sz]ed|forbidden`)
+	typeArguments = regexp.MustCompile(`^<[^()=?]*?>\(`)
+	envProperty   = regexp.MustCompile(`^\s*(?:\??\.\s*([A-Za-z_$][\w$]*)|(?:\?\.\s*)?\[\s*(?:'([A-Za-z_$][\w$]*)'|"([A-Za-z_$][\w$]*)")\s*\])`)
 )
 
 func (s *scanner) scanSecurity(rel string, raw []byte, p config.SecurityGuardConfig) {
@@ -106,6 +110,13 @@ func (s *scanner) scanSecurity(rel string, raw []byte, p config.SecurityGuardCon
 			}
 		}
 	}
+	if ext != ".py" && refusal.Match(raw) {
+		for _, m := range openAuth.FindAllSubmatchIndex(code, -1) {
+			if name := string(code[m[4]:m[5]]); bytes.Equal(code[m[2]:m[3]], code[m[6]:m[7]]) && !securityAllowed(raw, m[0]) && !securityAllowed(raw, m[6]) {
+				s.add(AuthFailsOpen, rel, sourceLine(raw, m[6]), name, "access is allowed when "+name+" is not set; refuse the request instead")
+			}
+		}
+	}
 	if !config.BoolVal(p.ClientEnvLeak, true) {
 		return
 	}
@@ -163,7 +174,7 @@ func envReads(raw, code []byte) []envRead {
 // envBindings lists the variables of a destructuring pattern. A comma inside a
 // default value or its type arguments does not start another one.
 func envBindings(raw, code []byte, start, end int, process bool) (out []envRead) {
-	item, depth, angle, fallback := start, 0, 0, false
+	item, depth, fallback := start, 0, false
 	finish := func(stop int) {
 		binding := envBinding.FindSubmatchIndex(code[item:stop])
 		if binding == nil {
@@ -174,7 +185,7 @@ func envBindings(raw, code []byte, start, end int, process bool) (out []envRead)
 				out = append(out, envRead{string(raw[item+binding[i] : item+binding[i+1]]), item + binding[i], process})
 			}
 		}
-		item, angle, fallback = stop+1, 0, false
+		item, fallback = stop+1, false
 	}
 	for i := start; i < end; i++ {
 		switch code[i] {
@@ -185,15 +196,12 @@ func envBindings(raw, code []byte, start, end int, process bool) (out []envRead)
 		case '=':
 			fallback = fallback || depth == 0
 		case '<':
+			// pick<A, B>() has type arguments. width < 600 is a comparison.
 			if fallback && depth == 0 {
-				angle++
-			}
-		case '>':
-			if angle > 0 && code[i-1] != '=' {
-				angle--
+				i += max(0, len(typeArguments.Find(code[i:end]))-2)
 			}
 		case ',':
-			if depth == 0 && angle == 0 {
+			if depth == 0 {
 				finish(i)
 			}
 		}

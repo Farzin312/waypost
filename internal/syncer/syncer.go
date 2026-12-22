@@ -75,7 +75,7 @@ type inspection struct {
 func (s *inspection) add(kind, subject, detail, hint string) {
 	severity := "blocking"
 	switch kind {
-	case "project_checks_missing", "unwired_script", "ui_unwired", "empty_component", "expired_crutch", "script_unknown", "boundary_violation", "preset_outdated":
+	case "project_checks_missing", "unwired_script", "ui_unwired", "empty_component", "expired_crutch", "script_unknown", "boundary_violation", "preset_outdated", "untested_fixes":
 		severity = "advisory"
 	}
 	s.Items = append(s.Items, Item{Kind: kind, Subject: subject, Detail: detail, Hint: hint, Severity: severity, Fixable: hint == applyHint})
@@ -152,6 +152,7 @@ func inspect(view *repoview.View, resolved *config.ResolvedConfig, cm *compmap.M
 	state.inspectGovernance(cfg, cm, now)
 	state.inspectGuard(cfg)
 	state.inspectUIChecks(cfg)
+	state.inspectUntestedFixes(cm, now)
 	if cfg.Boundaries != nil {
 		rel := cfg.Boundaries.BaselinePath()
 		state.baselineRaw, _, err = view.Lookup(rel, archgraph.MaxBaselineBytes)
