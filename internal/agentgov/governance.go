@@ -43,6 +43,7 @@ type Report struct {
 	Grandfathered int       `json:"grandfathered"`
 	Resolved      int       `json:"resolved"`
 	Blocking      int       `json:"blocking"`
+	Reading       Reading   `json:"reading"`
 	entries       []Entry
 }
 
@@ -195,6 +196,8 @@ func (i *Inventory) Evaluate(cfg *config.Config, cm *compmap.Map, now time.Time,
 	}
 	r.compareTriggers(triggers, &work)
 	i.stackFindings(&r, cfg, registered)
+	r.Reading = i.Reading()
+	i.readingFindings(&r, limits.MaxSkillWords)
 	if missing := i.unmirrored; len(missing) > 0 && i.usesClaude() {
 		names := make([]string, len(missing))
 		for n, m := range missing {

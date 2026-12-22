@@ -30,6 +30,7 @@ type AgentsPolicyConfig struct {
 	MaxSkills           *int   `yaml:"max_skills,omitempty" json:"max_skills,omitempty"`
 	MaxAgents           *int   `yaml:"max_agents,omitempty" json:"max_agents,omitempty"`
 	MaxSkillLines       *int   `yaml:"max_skill_lines,omitempty" json:"max_skill_lines,omitempty"`
+	MaxSkillWords       *int   `yaml:"max_skill_words,omitempty" json:"max_skill_words,omitempty"`
 	MaxDescriptionChars *int   `yaml:"max_description_chars,omitempty" json:"max_description_chars,omitempty"`
 	MaxAutoEntries      *int   `yaml:"max_auto_entries,omitempty" json:"max_auto_entries,omitempty"`
 	CanonicalSkillsDir  string `yaml:"canonical_skills_dir,omitempty" json:"canonical_skills_dir,omitempty"`
@@ -134,12 +135,14 @@ func (p *AgentsPolicyConfig) UnmarshalYAML(node *yaml.Node) error {
 			valid = isString && value.Value == CanonicalSkillsDir
 		case "canonical_agents_dir":
 			valid = isString && value.Value == CanonicalAgentsDir
-		case "max_skills", "max_agents", "max_skill_lines", "max_description_chars", "max_auto_entries":
+		case "max_skills", "max_agents", "max_skill_lines", "max_skill_words", "max_description_chars", "max_auto_entries":
 			var n int
 			if value.ShortTag() == "!!int" && value.Decode(&n) == nil {
 				switch key {
 				case "max_skill_lines":
 					valid = n >= 1 && n <= 500
+				case "max_skill_words":
+					valid = n >= 1 && n <= 5000
 				case "max_description_chars":
 					valid = n >= 1 && n <= 1024
 				case "max_auto_entries":
@@ -179,6 +182,9 @@ func mergeAgentsPolicy(parent, child *AgentsPolicyConfig) *AgentsPolicyConfig {
 	}
 	if child.MaxSkillLines != nil {
 		out.MaxSkillLines = child.MaxSkillLines
+	}
+	if child.MaxSkillWords != nil {
+		out.MaxSkillWords = child.MaxSkillWords
 	}
 	if child.MaxDescriptionChars != nil {
 		out.MaxDescriptionChars = child.MaxDescriptionChars

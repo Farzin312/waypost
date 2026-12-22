@@ -13,6 +13,7 @@ import (
 	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/gitdiff"
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/repowrite"
@@ -50,10 +51,12 @@ func runSkillsInventory(args []string, w io.Writer) (int, error) {
 	format := f.String("format", "text", "text or json")
 	offline := f.Bool("offline", false, "restrict remote presets to verified cache")
 	check := f.Bool("check", false, "exit nonzero when governance fails")
+	changed := f.Bool("changed", false, "compare the length of the guidance with the base")
+	base := f.String("base", "", "base ref for --changed")
 	if err := parseCommandFlags(f, args, w); err != nil {
 		return 2, err
 	}
-	if f.NArg() != 0 || (*format != "text" && *format != "json") {
+	if f.NArg() != 0 || (*format != "text" && *format != "json") || *base != "" && !*changed || *changed && *ref != "" {
 		return 2, errors.New("invalid skills arguments")
 	}
 	abs, err := filepath.Abs(*dir)
@@ -75,13 +78,29 @@ func runSkillsInventory(args []string, w io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	report, _ := agentgov.Inspect(view, p.Config(), p.Map, time.Now().UTC())
+	inventory := agentgov.Scan(view)
+	report, _ := inventory.Inspect(p.Config(), p.Map, time.Now().UTC())
+	var growth *agentgov.Growth
+	if *changed {
+		if growth, err = guidanceGrowth(store, view, inventory, *base); err != nil {
+			return 1, err
+		}
+	}
 	if *format == "json" {
-		if err := writeJSON(w, report); err != nil {
+		if err := writeJSON(w, struct {
+			agentgov.Report
+			Growth *agentgov.Growth `json:"growth,omitempty"`
+		}{report, growth}); err != nil {
 			return 1, err
 		}
 	} else {
 		fmt.Fprintf(w, "Agent governance (%s) %d skills, %d agents, %d auto, %d grandfathered\n", report.Mode, report.Skills, report.Agents, report.Auto, report.Grandfathered)
+		if n := report.Reading; n != (agentgov.Reading{}) {
+			fmt.Fprintf(w, "Words to read: %d every session, %d in skills when used, %d in references and %d in agents on demand\n", n.Instructions+n.Descriptions, n.Skills, n.References, n.Agents)
+		}
+		if growth != nil {
+			fmt.Fprintln(w, describeGrowth(growth))
+		}
 		for _, f := range report.Findings {
 			status := "WARN"
 			if f.Grandfathered {
@@ -97,6 +116,52 @@ func runSkillsInventory(args []string, w io.Writer) (int, error) {
 	}
 	return 0, nil
 }
+
+// guidanceGrowth compares skills, references, agents and the root instructions
+// with the base that the other change commands use.
+func guidanceGrowth(store *repoview.Store, view *repoview.View, head *agentgov.Inventory, base string) (*agentgov.Growth, error) {
+	if view.GitDir == "" {
+		return nil, errors.New("--changed needs a Git repository")
+	}
+	snap, err := gitdiff.InspectWorktree(view.Repo, base, "local", view.SHA)
+	if err != nil {
+		return nil, err
+	}
+	if snap.MergeBaseError != "" {
+		return nil, errors.New(snap.MergeBaseError)
+	}
+	if snap.BaseSHA == "" {
+		return nil, errors.New("--changed needs a base commit, pass --base REF")
+	}
+	old, err := store.Tree(snap.BaseSHA)
+	if err != nil {
+		return nil, err
+	}
+	growth := head.GrowthSince(agentgov.Scan(old))
+	return &growth, nil
+}
+
+// describeGrowth names the largest changes, and says what to do instead when
+// the guidance grew.
+func describeGrowth(g *agentgov.Growth) string {
+	if len(g.Pages) == 0 {
+		return "Guidance is as long as before"
+	}
+	var pages []string
+	for _, p := range g.Pages[:min(3, len(g.Pages))] {
+		pages = append(pages, fmt.Sprintf("%s %+d", safeText(p.Path, true), p.Words))
+	}
+	if n := len(g.Pages) - len(pages); n > 0 {
+		pages = append(pages, fmt.Sprintf("%d more", n))
+	}
+	text := fmt.Sprintf("Guidance changed by %+d words (%s)", g.Words, strings.Join(pages, ", "))
+	if g.Words > 0 {
+		text += ". " + growthAdvice
+	}
+	return text
+}
+
+const growthAdvice = "Let a type, test or check catch the mistake where one can. Otherwise correct the line that allowed it, and cut what it replaces."
 
 func runSkillsBaseline(args []string, w io.Writer) (int, error) {
 	f := flag.NewFlagSet("skills baseline", flag.ContinueOnError)

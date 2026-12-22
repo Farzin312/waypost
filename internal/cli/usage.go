@@ -30,7 +30,7 @@ Usage:
   waypost graph   [--changed] [--base <ref>] [--check-boundaries] [--update-baseline] [--mermaid] [--offline] [--format text|json] [--dir .]
   waypost verify  [--mode local|ci] [--base <ref>] [--frozen] [--offline] [--all] [--jobs N] [--allow-bootstrap] [--providers] [--receipt <path>] [--markdown <path>] [--format text|json] [--dir .]
   waypost doctor  [--dir .] [--offline] [--format text|json]
-  waypost skills  [--ref REF] [--offline] [--format text|json] [--check] [--dir .]
+  waypost skills  [--ref REF | --changed [--base REF]] [--offline] [--format text|json] [--check] [--dir .]
   waypost skills vet <path|github:owner/repo/path/SKILL.md@SHA> [--dir .] [--offline] [--format text|json]
   waypost skills fetch <github:owner/repo/path/SKILL.md@SHA> [--id ID] [--register] [--kind crutch|invariant] [--review-after YYYY-MM-DD] [--trigger on-demand|auto] [--claude-mirror] [--force] [--dir .] [--format text|json]
   waypost skills mirror  [--apply] [--dir .]

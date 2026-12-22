@@ -37,7 +37,7 @@ rules:
     summary: "Reproduce bugs at the nearest behavioral seam, observe the failure where feasible, and retain the regression test. Ship behavioral seam tests for behavior changes."
   - id: smallest-durable-remedy
     kind: invariant
-    summary: "Fix recurring issues at the source, automate deterministic checks, and inspect waypost skills before adding a procedural definition."
+    summary: "Fix a recurring mistake at its source and let a type, test or check catch it. If only judgement can, correct the skill line that allowed it instead of adding one. waypost skills --changed shows whether guidance grew."
   - id: preflight-before-adoption
     kind: invariant
     summary: "Before adopting third-party skills, templates, or tools, vet compatibility and bloat with waypost skills vet and waypost doctor."

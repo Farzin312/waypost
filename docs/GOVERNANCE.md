@@ -1,12 +1,12 @@
 # Repository agent governance
 
-Run `waypost skills` before adding or changing a repository skill or agent. Waypost reads definitions and manifests statically. Use `waypost skills --ref REF --offline` to audit a committed tree, or `--format json` for automation.
+Run `waypost skills --changed` before and after changing a repository skill or agent. Waypost reads definitions and manifests statically. Use `waypost skills --ref REF --offline` to audit a committed tree, or `--format json` for automation.
 
 ## Escalate recurring problems in five steps
 
 1. On the first occurrence, fix the problem at the source and add a regression test at the nearest behavioral seam.
 2. On recurrence, look for a deterministic guard. Use a type, test, required check, enabled boundary rule, or UI contract check.
-3. For recurring procedural work, inspect the existing inventory. Consolidate overlapping skills or revise the closest one. Create a small skill for a distinct workflow that still needs procedural guidance. Put detail in `references/`.
+3. When only judgement can catch it, find the line in the existing skill that allowed the mistake and correct that line. Replace it rather than adding a second one, then run the case that failed again. Consolidate overlapping skills. Create a small skill for a distinct workflow that still needs procedural guidance. Put detail in `references/`.
 4. Choose a repository agent when the task needs context isolation or a restricted tool set. An independent critic or a large read-only inventory scan can benefit from isolation. Register a read-only agent with an explicit allowlist drawn from `Read`, `Grep`, and `Glob`.
 5. Date every crutch and decide what would justify retaining it. Try removing it across 3–5 representative tasks. Compare failures and token use, then prune it when results hold or a deterministic guard covers it.
 
@@ -35,6 +35,16 @@ agents:
 Start with `on-demand`. An `auto` description needs explicit **Use when** and **Skip when** clauses with at least two distinct significant words each. Give it paths or components to qualify for changed context. Waypost flags identical or highly overlapping positive clauses for entries that can match the same work. `waypost context --changed` surfaces applicable definitions within the shared entry and output limits. It also reports issues that make a definition ineligible.
 
 The defaults allow eight skills, four agents, four automatic entries in total, and 320 description characters. Skills have a 160-line default cap with an advisory above 120 lines. Agents have a 120-line cap.
+
+## Keep the reading short
+
+A line can hold a whole page, so `waypost skills` also counts words. It separates what every session loads (`AGENTS.md`, `CLAUDE.md` and descriptions) from what a skill loads when used and what an agent opens on demand. Three findings are advice and never block:
+
+- `reading_size` names a skill above 2,000 words or a reference above 2,500.
+- `unlinked_reference` names a page that no skill, agent or `AGENTS.md` mentions.
+- `repeated_text` names a sentence of 18 or more words that is in several pages.
+
+Set `agents_policy.max_skill_words` for a hard limit. `waypost skills --changed` shows how many words a change adds against the base, and `waypost review` repeats it when guidance grew.
 
 ## Review a third-party skill
 

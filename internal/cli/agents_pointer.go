@@ -14,6 +14,10 @@ const preparationPointer = "- In this project only, infer flags from the brief a
 // Refresh this exact generated line only inside the managed block.
 const previousPreparationPointer = "- In this project only, choose flags from the brief and run `waypost prepare --apply` once before a new build, major phase, first UI or tooling change. Use `--ui on` for a planned interface, `--story` for narrative, `--episode slug` for video and `--ci` for new GitHub CI. Review tools, skills and checks with `waypost doctor`. Skip setup for routine fixes, questions and planning."
 
+const skillsPointer = "- When a mistake recurs, let a type, test or check catch it. If only judgement can, correct the line in the skill or agent that allowed it instead of adding one. Run `waypost skills --changed` before and after."
+
+const previousSkillsPointer = "- Run `waypost skills` before creating or changing skills or repo agents."
+
 const councilPointer = "- On consequential multi-option forks (architecture, UX, story, strategy), weigh independent perspectives before committing and record rejected options."
 
 const reviewPointer = "- Run `waypost review` before reporting completion; skip when tier is none, otherwise follow its project-adaptive review loop (reproduce findings, fix confirmed issues, re-verify, max 2 passes)."
@@ -28,7 +32,7 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 		"- Run `waypost context --changed` to orient and resume work.",
 		"- Use `waypost spec --component ID` and `waypost history` for contracts, changes and possible reuse. Create an original when it better fits the brief.",
 		"- Inspect architecture with `waypost graph` and reconcile policy with `waypost sync --apply`.",
-		"- Run `waypost skills` before creating or changing skills or repo agents.",
+		skillsPointer,
 		councilPointer,
 		reviewPointer,
 		"- Run `waypost verify` before reporting completion. Policy lives in `.waypost.yaml` and `.waypost.lock`.",
@@ -69,6 +73,7 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 			}
 			body += preparationPointer + eol
 		}
+		body = strings.Replace(body, eol+previousSkillsPointer+eol, eol+skillsPointer+eol, 1)
 		updated = text[:start] + withReviewPointer(withCouncilPointer(body)) + text[end:]
 	default:
 		updated = text[:start] + block + text[end+len(agentsEndMarker):]

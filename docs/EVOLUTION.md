@@ -18,6 +18,12 @@
   review reasons and keeps each trigger. Before, it dropped them all.
 - A passing local `verify` in text form ends with one line when a review is
   advised. Exit codes, JSON, receipts and Markdown files are unchanged.
+- `waypost skills` counts the words an agent reads and advises on long skills
+  and references, pages nothing links to and repeated sentences.
+  `--changed [--base REF]` compares guidance with the base, and `review` says
+  when it grew. `agents_policy.max_skill_words` sets an optional hard limit.
+- The `smallest-durable-remedy` rule and the managed `AGENTS.md` line now give
+  the order for a repeated mistake: a check first, then the line that allowed it.
 - Preset 1.5.0 adds the `adaptive-review-loop` invariant. `prepare --apply` and
   `upgrade --apply` add one line to a managed `AGENTS.md` block and keep custom
   lines. Presets 1.0.0 to 1.4.0, schemas and resolver version 1 are unchanged.

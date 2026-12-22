@@ -49,6 +49,7 @@ type ReviewOutput struct {
 	Decisions            []reviewDecision          `json:"decisions,omitempty"`
 	Skills               []reviewDefinition        `json:"skills,omitempty"`
 	Agents               []reviewDefinition        `json:"agents,omitempty"`
+	Guidance             string                    `json:"guidance,omitempty"`
 	LoopRule             string                    `json:"loop_rule,omitempty"`
 	CoverageGaps         []string                  `json:"coverage_gaps,omitempty"`
 	Omitted              map[string]int            `json:"omitted,omitempty"`
@@ -132,9 +133,18 @@ func (c *changeInspection) review() *ReviewOutput {
 		out.addInvariants(c)
 		out.addDecisions(c)
 		out.addDefinitions(c)
+		if c.base != nil && slices.ContainsFunc(c.snap.AffectedPaths, isGuidance) {
+			if growth := agentgov.Scan(c.project.View).GrowthSince(agentgov.Scan(c.base)); growth.Words > 0 {
+				out.Guidance = clip(describeGrowth(&growth), 480)
+			}
+		}
 	}
 	out.CoverageGaps = slices.Clone(c.gaps)
 	return out
+}
+
+func isGuidance(rel string) bool {
+	return rel == "AGENTS.md" || rel == "CLAUDE.md" || strings.HasPrefix(rel, config.CanonicalSkillsDir+"/") || strings.HasPrefix(rel, config.CanonicalAgentsDir+"/")
 }
 
 // addInvariants prefers rules whose proof tests live in the impacted code, then
@@ -428,6 +438,9 @@ func renderReview(w io.Writer, r *ReviewOutput) {
 				fmt.Fprintf(w, "- %s (%s) %s\n", d.ID, d.Path, d.Description)
 			}
 		}
+	}
+	if r.Guidance != "" {
+		fmt.Fprintln(w, r.Guidance)
 	}
 	fmt.Fprintf(w, "Loop %s\n", r.LoopRule)
 }

@@ -508,6 +508,11 @@
           "maximum": 500,
           "default": 160
         },
+        "max_skill_words": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5000
+        },
         "max_description_chars": {
           "type": "integer",
           "minimum": 1,

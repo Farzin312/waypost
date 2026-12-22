@@ -29,6 +29,7 @@ type Inventory struct {
 	remaining   int
 	stack       *stack
 	unmirrored  []Mirror
+	pages       []page
 }
 
 // Mirror is a relative link that exposes a canonical definition to Claude Code.
@@ -104,6 +105,7 @@ func Scan(view *repoview.View) *Inventory {
 	for _, root := range roots {
 		i.scanRoot(root, folded)
 	}
+	i.scanInstructions()
 	return i
 }
 
@@ -243,6 +245,7 @@ func (i *Inventory) inspectDefinition(category, id, rel, entry, dir string) {
 			} else {
 				i.remaining -= len(raw)
 				d.parse(raw, i.view)
+				i.addPage(rel, name, string(raw))
 			}
 		}
 	}
@@ -275,6 +278,7 @@ func (i *Inventory) scanReferences(d *definition) {
 		}
 		i.remaining -= len(raw)
 		d.hidden = appendHidden(d.hidden, rel, string(raw))
+		i.addPage(rel, key(d.Category, d.ID), string(raw))
 	}
 }
 
