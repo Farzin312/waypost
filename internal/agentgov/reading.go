@@ -234,6 +234,7 @@ func (i *Inventory) namedReferences() map[string]bool {
 			for _, rel := range found {
 				if references[rel] && rel != p.path {
 					named[rel] = true
+					break
 				}
 			}
 		}
@@ -252,7 +253,10 @@ func pageMentions(text string) []string {
 			if decoded, err := url.PathUnescape(target); err == nil {
 				target = decoded
 			}
-			if target = strings.TrimSpace(target); path.Ext(target) == ".md" {
+			if target = strings.TrimSpace(target); target == "" || strings.Contains(target, "://") || strings.HasPrefix(strings.ToLower(target), "mailto:") || strings.HasPrefix(target, "/") {
+				continue
+			}
+			if path.Ext(target) == ".md" {
 				out = append(out, target)
 			}
 		}

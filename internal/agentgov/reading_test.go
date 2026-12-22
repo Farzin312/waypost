@@ -143,10 +143,12 @@ func TestReferenceLinksResolveFromTheirPage(t *testing.T) {
 		put(t, root, ".agents/skills/"+id+"/SKILL.md", skill(id, "Inspect "+id+".", "", text+"\n"))
 	}
 	reference := func(rel string) { put(t, root, ".agents/skills/"+rel, "Detail.\n") }
-	body("a", "Read [audit](references/audit.md#intro), [guide](references/my%20guide.md), [spaced](<references/two words.md>) and `bare.md`.\n\n[late]: references/late.md")
-	for _, name := range []string{"audit", "my guide", "two words", "bare", "late", "chained"} {
+	body("a", "Read [audit](references/audit.md#intro), [guide](references/my%20guide.md), [spaced](<references/two words.md>), [nested](references/sub/note.md), [ext](https://example.com/a/references/vendor.md) and `bare.md`.\n\n[late]: references/late.md")
+	for _, name := range []string{"audit", "my guide", "two words", "bare", "late", "chained", "vendor", "shadow"} {
 		reference("a/references/" + name + ".md")
 	}
+	put(t, root, ".agents/skills/a/references/sub/note.md", "See [local](shadow.md).\n")
+	reference("a/references/sub/shadow.md")
 	put(t, root, ".agents/skills/a/references/audit.md", "Then [chained](chained.md) and [far](../../c/references/far.md).\n")
 	body("b", "Body.")
 	put(t, root, ".agents/skills/b/references/audit.md", "This is audit.md.\n")
@@ -164,7 +166,13 @@ func TestReferenceLinksResolveFromTheirPage(t *testing.T) {
 		got = append(got, rel)
 	}
 	slices.Sort(got)
-	if want := []string{".agents/skills/b/references/audit.md", ".agents/skills/b/references/bare.md"}; !slices.Equal(got, want) {
+	want := []string{
+		".agents/skills/a/references/shadow.md",
+		".agents/skills/a/references/vendor.md",
+		".agents/skills/b/references/audit.md",
+		".agents/skills/b/references/bare.md",
+	}
+	if !slices.Equal(got, want) {
 		t.Fatalf("unlinked = %q, want %q", got, want)
 	}
 }
