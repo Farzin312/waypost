@@ -102,6 +102,33 @@ func codes(out ReviewOutput) (list []string) {
 	return list
 }
 
+// An empty comparison is not a clean bill of health.
+func TestReviewNamesAnEmptyComparison(t *testing.T) {
+	dir := reviewFixture(t)
+	got := string(command(t, 0, "review", "--dir", dir, "--base", "HEAD"))
+	if !strings.HasSuffix(got, "tier none · nothing changed since that base, name another with --base\n") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// Pushing a branch must not make its changes look reviewed.
+func TestReviewSeesAPushedBranch(t *testing.T) {
+	dir := reviewFixture(t)
+	mustGit(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	mustGit(t, dir, "config", "remote.origin.url", "https://example.invalid/repo.git")
+	mustGit(t, dir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	mustGit(t, dir, "switch", "-c", "feat/pushed")
+	mustWriteFile(t, filepath.Join(dir, ".github/workflows/ci.yml"), "on: push\n")
+	mustGit(t, dir, "add", ".")
+	mustGit(t, dir, "commit", "-m", "change CI")
+	mustGit(t, dir, "update-ref", "refs/remotes/origin/feat/pushed", "HEAD")
+	mustGit(t, dir, "config", "branch.feat/pushed.remote", "origin")
+	mustGit(t, dir, "config", "branch.feat/pushed.merge", "refs/heads/feat/pushed")
+	if out := reviewJSON(t, dir); out.Tier != "deep" || out.BaseRef != "origin/main" {
+		t.Fatalf("got tier %q against %q", out.Tier, out.BaseRef)
+	}
+}
+
 func TestReviewStaysSilentOnTestedChange(t *testing.T) {
 	dir := reviewFixture(t)
 	mustWriteFile(t, filepath.Join(dir, "api/api.go"), "package api\n\nvar X = 1\n")
