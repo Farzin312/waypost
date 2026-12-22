@@ -246,15 +246,20 @@ func TestRLSScanIsLinear(t *testing.T) {
 		"dynamic":  "create table t%[1]d (id int); do $$ begin execute format('alter table %%I enable row level security', x); end $$;\n",
 		"helper":   "create table t%[1]d (id int); select protect('t%[1]d');\n",
 		"block":    "execute format('alter table %%I enable row level security', 't%[1]d');\n",
+		"loop":     "when 't%[1]d' then execute format('create table %%I (id int default %[1]d)', t);\n",
 	} {
 		cost := func(count int) (time.Duration, int64) {
-			var sql strings.Builder
+			var sql, names strings.Builder
 			for i := range count {
 				fmt.Fprintf(&sql, statement, i)
+				fmt.Fprintf(&names, ", 't%d'", i)
 			}
 			source := sql.String()
-			if name == "block" {
+			switch name {
+			case "block":
 				source = "do $$ begin\n" + source + "end $$;\n"
+			case "loop":
+				source = "do $$ declare t text; begin foreach t in array array['x'" + names.String() + "] loop case t\n" + source + "end case; end loop; end $$;\n"
 			}
 			view := fixture(t, map[string]string{"supabase/migrations/001.sql": "create function protect(t text) returns void language plpgsql as $$ begin execute format('alter table %I enable row level security', t); end $$;\n" + source})
 			best := time.Hour

@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"bytes"
 	"regexp"
 	"strings"
 )
@@ -145,6 +146,104 @@ func (s *scanner) checkStatement(rel string, stmt []sqlToken, markers []int, end
 		}
 		if reason != "" {
 			s.add(DestructiveDDL, rel, stmt[i].line, reason+":"+strings.Join(words, " "), reason+" in a migration")
+		}
+	}
+}
+
+// splitSQL splits at a separator outside strings and parentheses.
+func splitSQL(source, separator string) (parts []string) {
+	depth, start, quoted := 0, 0, false
+	for i := 0; i < len(source); i++ {
+		switch c := source[i]; {
+		case c == '\'':
+			quoted = !quoted // A doubled quote toggles twice.
+		case quoted:
+		case c == '(' || c == '[':
+			depth++
+		case c == ')' || c == ']':
+			depth--
+		case depth == 0 && strings.HasPrefix(source[i:], separator):
+			parts = append(parts, source[start:i])
+			start = i + len(separator)
+			i = start - 1
+		}
+	}
+	return append(parts, source[start:])
+}
+
+type sqlStatement struct {
+	code   string // Without comments, strings and dollar-quoted bodies.
+	text   string // Without comments.
+	offset int
+	bodies [][2]int // Dollar-quoted contents within text.
+}
+
+// sqlStatements splits source at top-level semicolons. Blanked text keeps its length.
+func sqlStatements(source string) []sqlStatement {
+	code, text := []byte(source), []byte(source)
+	var out []sqlStatement
+	var bodies [][2]int
+	begin := 0
+	finish := func(end int) {
+		visible := begin
+		for visible < end && (code[visible] == ' ' || code[visible] == '\n' || code[visible] == '\t' || code[visible] == '\r') {
+			visible++
+		}
+		if visible < end {
+			for i := range bodies {
+				bodies[i][0] -= visible
+				bodies[i][1] -= visible
+			}
+			out = append(out, sqlStatement{string(code[visible:end]), string(text[visible:end]), visible, bodies})
+		}
+		begin, bodies = end+1, nil
+	}
+	for cursor := 0; cursor < len(source); {
+		value := sqlLex.FindString(source[cursor:])
+		if value == "" {
+			break
+		}
+		end := cursor + len(value)
+		switch {
+		case strings.HasPrefix(value, "--"), strings.HasPrefix(value, "/*"):
+			blankBytes(code, cursor, end)
+			blankBytes(text, cursor, end)
+		case value[0] == '\'' && len(value) > 1:
+			blankBytes(code, cursor, end)
+		case len(value) > 1 && value[0] == '$' && value[len(value)-1] == '$':
+			if length := strings.Index(source[end:], value); length >= 0 {
+				bodies = append(bodies, [2]int{end, end + length})
+				blankComments(text, end, end+length)
+				end += length + len(value)
+				blankBytes(code, cursor, end)
+			}
+		case value == ";":
+			finish(cursor)
+		}
+		cursor = end
+	}
+	finish(len(source))
+	return out
+}
+
+// blankComments clears the comments of a dollar-quoted body.
+func blankComments(text []byte, start, end int) {
+	for start < end {
+		value := sqlLex.Find(text[start:end])
+		if len(value) == 0 {
+			return
+		}
+		if bytes.HasPrefix(value, []byte("--")) || bytes.HasPrefix(value, []byte("/*")) {
+			blankBytes(text, start, start+len(value))
+		}
+		start += len(value)
+	}
+}
+
+func blankBytes(out []byte, start, end int) {
+	for i := start; i < end; i++ {
+		if out[i] != '\n' {
+			out[i] = ' '
 		}
 	}
 }
