@@ -170,6 +170,7 @@ func TestDoctorNamesVercelProjectsThatAlwaysBuild(t *testing.T) {
 	mustWriteFile(t, filepath.Join(dir, "docs/vercel.json"), `{"ignoreCommand":"git diff --quiet HEAD^ HEAD -- ."}`)
 	mustWriteFile(t, filepath.Join(dir, "web/ignore.sh"), "git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- .\n")
 	mustWriteFile(t, filepath.Join(dir, "web/vercel.json"), `{"ignoreCommand":"bash ignore.sh"}`)
+	mustWriteFile(t, filepath.Join(dir, "manual/vercel.json"), `{"ignoreCommand":"exit 0"}`)
 	project := filepath.Join(dir, "api/vercel.json")
 	mustWriteFile(t, project, `{"ignoreCommand":"npx turbo-ignore"}`)
 	var out bytes.Buffer

@@ -20,13 +20,15 @@ var importedJSON = regexp.MustCompile(`(?:\bfrom|\bimport|\brequire)\s*\(?\s*["'
 // scanDataImports finds modules that import a large data file as code. Every
 // program, test and type check that reaches such a module loads all of it.
 func (s *scanner) scanDataImports(view *repoview.View, ignored func(string) bool) {
-	var large []string
+	large := false
+	data := make(map[string][]string) // By file name.
 	for _, rel := range view.Paths() {
-		if ext := path.Ext(rel); (ext == ".json" || ext == ".geojson") && view.Files[rel].Regular() && view.Files[rel].Size > dataImportWarn {
-			large = append(large, rel)
+		if ext := path.Ext(rel); (ext == ".json" || ext == ".geojson") && view.Files[rel].Regular() {
+			data[path.Base(rel)] = append(data[path.Base(rel)], rel)
+			large = large || view.Files[rel].Size > dataImportWarn
 		}
 	}
-	if len(large) == 0 {
+	if !large {
 		return
 	}
 	for _, rel := range view.Paths() {
@@ -38,9 +40,15 @@ func (s *scanner) scanDataImports(view *repoview.View, ignored func(string) bool
 		if err != nil {
 			continue // The file scan reports it.
 		}
-		for _, m := range importedJSON.FindAllSubmatchIndex(raw, -1) {
-			target := importedFile(rel, string(raw[m[2]:m[3]]), large)
-			if target == "" || securityAllowed(raw, m[0]) {
+		matches := importedJSON.FindAllSubmatchIndex(raw, -1)
+		if len(matches) == 0 {
+			continue
+		}
+		scripted := scriptCode(raw, false)
+		for _, m := range matches {
+			// Comments and strings are blank in scripted.
+			target := importedFile(rel, string(raw[m[2]:m[3]]), data)
+			if scripted[m[0]] == ' ' || target == "" || view.Files[target].Size <= dataImportWarn || securityAllowed(raw, m[0]) {
 				continue
 			}
 			code, size := DataImportWarn, view.Files[target].Size
@@ -53,10 +61,11 @@ func (s *scanner) scanDataImports(view *repoview.View, ignored func(string) bool
 }
 
 // importedFile resolves a relative path, or an alias such as @/data/x.json by
-// the part after its first segment.
-func importedFile(from, spec string, files []string) string {
+// the part after its first segment. It gives up on an alias that fits two files.
+func importedFile(from, spec string, data map[string][]string) (target string) {
+	files := data[path.Base(spec)]
 	if strings.HasPrefix(spec, ".") {
-		if target := path.Join(path.Dir(from), spec); slices.Contains(files, target) {
+		if target = path.Join(path.Dir(from), spec); slices.Contains(files, target) {
 			return target
 		}
 		return ""
@@ -65,10 +74,13 @@ func importedFile(from, spec string, files []string) string {
 	if !strings.Contains(rest, "/") {
 		return ""
 	}
-	for _, target := range files {
-		if strings.HasSuffix("/"+target, "/"+rest) {
-			return target
+	for _, file := range files {
+		if strings.HasSuffix("/"+file, "/"+rest) {
+			if target != "" {
+				return ""
+			}
+			target = file
 		}
 	}
-	return ""
+	return target
 }

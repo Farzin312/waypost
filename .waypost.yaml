@@ -193,7 +193,7 @@ components:
   - id: syncer
     root: internal/syncer
     language: go
-    depends_on: ["agentgov", "archgraph", "compmap", "config", "guard", "lockfile", "pins", "presets", "project", "repopath", "repoview", "repowrite"]
+    depends_on: ["agentgov", "archgraph", "compmap", "config", "gitdiff", "guard", "lockfile", "pins", "presets", "project", "repopath", "repoview", "repowrite"]
     checks: ["go-vet", "go-test-race"]
   - id: changeplan
     root: internal/changeplan

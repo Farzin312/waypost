@@ -42,7 +42,8 @@ func comparesFiles(view *repoview.View, dir, command string) bool {
 	compares := func(text string) bool {
 		return strings.Contains(text, "git diff") || strings.Contains(text, "turbo-ignore") || strings.Contains(text, "turbo query") || strings.Contains(text, "nx-ignore")
 	}
-	if compares(command) {
+	// A command that always succeeds never builds.
+	if fixed := strings.Trim(strings.TrimSpace(command), ";"); compares(command) || fixed == "exit 0" || fixed == "true" {
 		return true
 	}
 	for _, word := range strings.Fields(command) {

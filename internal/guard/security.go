@@ -40,10 +40,10 @@ var (
 	envQuoted      = regexp.MustCompile(`^\s*(?:'([A-Za-z_$][\w$]*)'|"([A-Za-z_$][\w$]*)")\s*:`)
 	publicSecret   = regexp.MustCompile(`^(?:NEXT_PUBLIC|EXPO_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC|GATSBY|PUBLIC)_(?:[A-Z0-9]+_)*(?:SECRET(?:_KEY|_TOKEN)?|PASSWORD|PRIVATE_KEY|SERVICE_ROLE(?:_KEY|_SECRET)?|SERVICE_KEY)(?:_(?:LIVE|TEST|PROD|PRODUCTION|STAGING|PREVIEW|DEV|DEVELOPMENT|V?[0-9]+))?$`)
 	// openAuth is a check that returns early when its expected credential is not set.
-	openAuth      = regexp.MustCompile(`\b(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*process\s*\??\.\s*env\s*\??\.\s*(\w*(?:TOKEN|SECRET|PASSWORD|KEY)\w*)[^;\n]*;?\s*if\s*\(\s*!\s*(\w+)\s*\)\s*(?:\{\s*)?return\s*(?:;|\}|true\b|next\s*\(\s*\)|\n)`)
-	refusal       = regexp.MustCompile(`(?i)\b(?:401|403)\b|unauthori[sz]ed|forbidden`)
-	typeArguments = regexp.MustCompile(`^<[^()=?]*?>\(`)
-	envProperty   = regexp.MustCompile(`^\s*(?:\??\.\s*([A-Za-z_$][\w$]*)|(?:\?\.\s*)?\[\s*(?:'([A-Za-z_$][\w$]*)'|"([A-Za-z_$][\w$]*)")\s*\])`)
+	openAuth    = regexp.MustCompile(`\b(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*process\s*\??\.\s*env\s*\??\.\s*((?:[A-Z0-9]+_)*(?:TOKEN|SECRET|PASSWORD|KEY)(?:_[A-Z0-9]+)*)\b[^;\n]*;?\s*if\s*\(\s*!\s*(\w+)\s*\)\s*(?:\{\s*)?return\s*(?:;|\}|true\b|next\s*\(\s*\)|\n)`)
+	openReturn  = regexp.MustCompile(`\breturn[ \t]*(?:[;}\n]|//|true\b|next\b)`)
+	refusal     = regexp.MustCompile(`(?i)\b(?:throw|return|new|status\s*\()[^;=\n]*(?:\b40[13]\b|unauthori[sz]ed|forbidden)|\bstatus(?:code)?\s*=\s*40[13]\b`)
+	envProperty = regexp.MustCompile(`^\s*(?:\??\.\s*([A-Za-z_$][\w$]*)|(?:\?\.\s*)?\[\s*(?:'([A-Za-z_$][\w$]*)'|"([A-Za-z_$][\w$]*)")\s*\])`)
 )
 
 func (s *scanner) scanSecurity(rel string, raw []byte, p config.SecurityGuardConfig) {
@@ -110,10 +110,13 @@ func (s *scanner) scanSecurity(rel string, raw []byte, p config.SecurityGuardCon
 			}
 		}
 	}
-	if ext != ".py" && refusal.Match(raw) {
+	if ext != ".py" {
 		for _, m := range openAuth.FindAllSubmatchIndex(code, -1) {
-			if name := string(code[m[4]:m[5]]); bytes.Equal(code[m[2]:m[3]], code[m[6]:m[7]]) && !securityAllowed(raw, m[0]) && !securityAllowed(raw, m[6]) {
-				s.add(AuthFailsOpen, rel, sourceLine(raw, m[6]), name, "access is allowed when "+name+" is not set; refuse the request instead")
+			expected, name := string(code[m[2]:m[3]]), string(code[m[4]:m[5]])
+			// A returned string is blank in code, so read the return in raw.
+			if expected == string(code[m[6]:m[7]]) && openReturn.Match(raw[m[7]:min(m[1]+1, len(raw))]) && refusesMismatch(raw, code, m[7], expected) &&
+				!securityAllowed(raw, m[0]) && !securityAllowed(raw, m[6]) {
+				s.add(AuthFailsOpen, rel, sourceLine(raw, m[6]), name, "this check lets every request through when "+name+" is not set; refuse the request instead")
 			}
 		}
 	}
@@ -133,6 +136,23 @@ func (s *scanner) scanSecurity(rel string, raw []byte, p config.SecurityGuardCon
 			s.add(ClientEnvLeak, rel, line, read.name, "private environment variable referenced by a client module")
 		}
 	}
+}
+
+// refusesMismatch tells whether the block that continues at start compares the
+// expected value and refuses. A client that only sends a token does neither.
+func refusesMismatch(raw, code []byte, start int, expected string) bool {
+	end := start
+	for depth := 0; end < len(code); end++ {
+		if code[end] == '{' {
+			depth++
+		} else if code[end] == '}' {
+			if depth--; depth < 0 {
+				break
+			}
+		}
+	}
+	compares := regexp.MustCompile(`(?i:equal|compare|verif|valid|check)\w*\s*\([^;]*\b` + expected + `\b|[!=]==?\s*` + expected + `\b|\b` + expected + `\s*[!=]==?`)
+	return compares.Match(code[start:end]) && refusal.Match(raw[start:end])
 }
 
 type envRead struct {
@@ -198,7 +218,7 @@ func envBindings(raw, code []byte, start, end int, process bool) (out []envRead)
 		case '<':
 			// pick<A, B>() has type arguments. width < 600 is a comparison.
 			if fallback && depth == 0 {
-				i += max(0, len(typeArguments.Find(code[i:end]))-2)
+				i = typeArgumentsEnd(code, i, end)
 			}
 		case ',':
 			if depth == 0 {
@@ -208,6 +228,40 @@ func envBindings(raw, code []byte, start, end int, process bool) (out []envRead)
 	}
 	finish(end)
 	return out
+}
+
+// typeArgumentsEnd returns the closing > of the type arguments of a call that
+// open at start, or start when it is a comparison.
+func typeArgumentsEnd(code []byte, start, end int) int {
+	depth := 0
+	for i := start; i < end; i++ {
+		switch code[i] {
+		case '<', '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case '>':
+			if code[i-1] == '=' {
+				continue // The arrow of a function type.
+			}
+			if depth--; depth == 0 {
+				if i+1 < end && code[i+1] == '(' {
+					return i
+				}
+				return start
+			}
+		case '=', '?':
+			if depth == 1 && code[i+1] != '>' {
+				return start
+			}
+		case ';':
+			return start
+		}
+		if depth <= 0 {
+			return start
+		}
+	}
+	return start
 }
 
 func publicEnv(name string) bool {

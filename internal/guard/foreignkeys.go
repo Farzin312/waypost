@@ -17,7 +17,7 @@ var (
 	inlineKey      = regexp.MustCompile(`(?i)\b(?:primary\s+key|unique)\b`)
 	references     = regexp.MustCompile(`(?i)\breferences\b`)
 	tableItem      = regexp.MustCompile(`(?i)^\s*(?:add\s+)?(?:constraint|foreign|primary|unique|check|exclude|like)\b`)
-	createIndex    = regexp.MustCompile(`(?i)^create\s+(?:unique\s+)?index\b.*?\bon\s+(?:only\s+)?` + sqlName + `\s*(?:using\s+\w+\s*)?\(\s*` + sqlName)
+	createIndex    = regexp.MustCompile(`(?is)^create\s+(?:unique\s+)?index\b.*?\bon\s+(?:only\s+)?` + sqlName + `\s*(?:using\s+\w+\s*)?\(\s*` + sqlName)
 	dropColumn     = regexp.MustCompile(`(?i)^\s*drop\s+column\s+(?:if\s+exists\s+)?` + sqlName)
 	otherSQLEngine = regexp.MustCompile("(?i)`|\\bengine\\s*=")
 )

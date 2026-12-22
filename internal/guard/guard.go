@@ -83,7 +83,7 @@ func (s *scanner) add(code, rel string, line int, subject, message string) {
 
 func advisory(code string) bool {
 	switch code {
-	case ModuleSizeWarn, EnvTemplateDrift, ScanSkipped, LargeBinary, GeneratedTracked, MissingMeta, UnclearRLS, UnindexedForeignKey, DataImportWarn:
+	case ModuleSizeWarn, EnvTemplateDrift, ScanSkipped, LargeBinary, GeneratedTracked, MissingMeta, UnclearRLS, AuthFailsOpen, UnindexedForeignKey, DataImportWarn:
 		return true
 	}
 	return false
