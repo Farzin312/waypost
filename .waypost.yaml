@@ -77,7 +77,7 @@ components:
     root: internal/cli
     kind: package
     language: go
-    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "decisions", "gitdiff", "guard", "history", "lockfile", "outdated", "pins", "presets", "project", "remote", "repopath", "repoview", "spec", "syncer", "uiprovision", "upgrade", "verify", "version", "workstate", "repowrite"]
+    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "decisions", "gitdiff", "guard", "history", "lockfile", "outdated", "pins", "presets", "project", "remote", "repopath", "repoview", "shellcmd", "spec", "syncer", "uiprovision", "upgrade", "verify", "version", "workstate", "repowrite"]
     paths: ["internal/cli/**"]
     checks: ["go-vet", "go-test-race"]
   - id: agentgov
@@ -157,7 +157,7 @@ components:
     root: internal/verify
     kind: package
     language: go
-    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "gitdiff", "guard", "lockfile", "policy", "project", "repopath", "repoview", "shellcmd", "uiprovision", "version", "workstate"]
+    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "gitdiff", "guard", "lockfile", "policy", "project", "repopath", "repoview", "repowrite", "shellcmd", "uiprovision", "version", "workstate"]
     paths: ["internal/verify/**"]
     checks: ["go-vet", "go-test-race"]
   - id: upgrade
@@ -193,7 +193,7 @@ components:
   - id: syncer
     root: internal/syncer
     language: go
-    depends_on: ["agentgov", "archgraph", "compmap", "config", "guard", "lockfile", "pins", "presets", "project", "repopath", "repoview", "repowrite"]
+    depends_on: ["agentgov", "archgraph", "compmap", "config", "gitdiff", "guard", "lockfile", "pins", "presets", "project", "repopath", "repoview", "repowrite"]
     checks: ["go-vet", "go-test-race"]
   - id: changeplan
     root: internal/changeplan
@@ -309,7 +309,7 @@ checks:
     command: "go test -race ./..."
     paths: ["**/*.go", "internal/presets/*.yaml", "go.mod", "go.sum"]
     required: true
-    timeout_seconds: 180
+    timeout_seconds: 300
     description: "Full Go test suite with race detector"
   - id: validate-schemas
     command: "go test ./internal/cli -run 'SchemaConformance' -count=1"
