@@ -25,8 +25,10 @@ New checks:
 - The guard reports missing row level security in Supabase migrations and
   secrets in public environment variables. Both follow the policy mode and can
   enter a ratchet baseline. The first replays migrations in order, so it notices
-  a table that a later migration creates, renames or leaves unprotected. Dynamic
-  SQL that it cannot follow gives the advisory `unclear_rls` instead of a block.
+  a table that a later migration creates, renames or leaves unprotected. It
+  leaves out what a transaction rolls back, and reads a condition in a `DO` block
+  as true. Dynamic SQL that it cannot follow gives the advisory `unclear_rls`
+  instead of a block.
 - Security rules now read the expressions inside template literals and recover
   after an apostrophe in markup or a comment. An existing unsafe sink or
   interpolated query can appear for the first time. Record it with

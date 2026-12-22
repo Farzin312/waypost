@@ -191,10 +191,9 @@ type migrationReplay struct {
 	*databaseState
 	rel     string
 	raw     []byte
-	path    []string               // The search path.
-	session []string               // The path that a transaction restores.
-	saved   map[string]searchPaths // By savepoint. The transaction itself has no name.
-	block   sqlBlock               // The DO block around the current statement.
+	path    []string // The search path.
+	session []string // The path that a transaction restores.
+	block   sqlBlock // The DO block around the current statement.
 	line    int
 	counted int
 	allowed map[int]bool
@@ -205,8 +204,6 @@ type migrationReplay struct {
 // each repeat a long list. Leaving names out can lose a warning. It never adds one.
 const maxLooped = 200_000
 
-type searchPaths struct{ path, session []string }
-
 // sqlBlock is what a DO block says about its dynamic SQL.
 type sqlBlock struct {
 	values            map[string][]string // The literal array that each loop variable walks.
@@ -215,8 +212,8 @@ type sqlBlock struct {
 }
 
 func (db *databaseState) replay(rel string, raw []byte) {
-	r := migrationReplay{databaseState: db, rel: rel, raw: raw, path: []string{"public"}, saved: make(map[string]searchPaths), line: 1, allowed: make(map[int]bool)}
-	for _, st := range sqlStatements(string(raw)) {
+	r := migrationReplay{databaseState: db, rel: rel, raw: raw, path: []string{"public"}, line: 1, allowed: make(map[int]bool)}
+	for _, st := range lastingStatements(sqlStatements(string(raw))) {
 		r.run(st, st.offset, false)
 	}
 }
@@ -303,7 +300,8 @@ func (r *migrationReplay) doubt(offset int) {
 }
 
 // run applies one statement. A statement in a block can follow BEGIN or THEN,
-// so its keywords count anywhere. Elsewhere they start the statement.
+// so its keywords count anywhere. Elsewhere they start the statement. A
+// condition in a block counts as true: most ask whether the table exists.
 func (r *migrationReplay) run(st sqlStatement, offset int, block bool) {
 	if !block && !ddlStart.MatchString(st.code) {
 		return
@@ -376,20 +374,10 @@ func (r *migrationReplay) run(st sqlStatement, offset int, block bool) {
 		if len(r.path) == 0 {
 			r.path = []string{"public"}
 		}
-	} else if m := startSavepoint.FindStringSubmatch(st.code); !block && m != nil {
-		r.saved[strings.ToLower(m[1])] = searchPaths{r.path, r.session}
-	} else if m := rollbackTo.FindStringSubmatch(st.code); !block && m != nil {
-		if saved, ok := r.saved[strings.ToLower(m[1])]; ok {
-			r.path, r.session = saved.path, saved.session
-		}
 	} else if !block && endTransaction.MatchString(st.code) {
-		if before, ok := r.saved[""]; ok && !strings.EqualFold(st.code[:3], "com") && !strings.EqualFold(st.code[:3], "end") {
-			r.path = before.path
-		} else if r.session != nil {
-			r.path = r.session
+		if r.session != nil {
+			r.path, r.session = r.session, nil
 		}
-		r.session = nil
-		clear(r.saved)
 	} else if resetPath.MatchString(st.code) {
 		r.path, r.session = []string{"public"}, nil
 	} else if !block && len(st.bodies) > 0 && strings.EqualFold(st.code[:2], "do") {

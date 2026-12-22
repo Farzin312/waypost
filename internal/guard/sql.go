@@ -178,6 +178,35 @@ type sqlStatement struct {
 	bodies [][2]int // Dollar-quoted contents within text.
 }
 
+// lastingStatements leaves out what a transaction rolls back. It reuses the slice.
+func lastingStatements(statements []sqlStatement) []sqlStatement {
+	kept := statements[:0]
+	marks := make(map[string]int) // By savepoint. The transaction itself has no name.
+	for _, st := range statements {
+		if m := startSavepoint.FindStringSubmatch(st.code); m != nil {
+			name := strings.ToLower(m[1])
+			if _, open := marks[name]; !open || name != "" { // A second BEGIN changes nothing.
+				marks[name] = len(kept)
+			}
+		} else if m := rollbackTo.FindStringSubmatch(st.code); m != nil {
+			if mark, ok := marks[strings.ToLower(m[1])]; ok {
+				kept = kept[:min(mark, len(kept))]
+			}
+		} else if endTransaction.MatchString(st.code) {
+			mark, open := marks[""]
+			if word := strings.ToLower(st.code[:3]); open && (word == "rol" || word == "abo") {
+				kept = kept[:min(mark, len(kept))]
+			} else {
+				kept = append(kept, st)
+			}
+			clear(marks)
+		} else {
+			kept = append(kept, st)
+		}
+	}
+	return kept
+}
+
 // sqlStatements splits source at top-level semicolons. Blanked text keeps its length.
 func sqlStatements(source string) []sqlStatement {
 	code, text := []byte(source), []byte(source)

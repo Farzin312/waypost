@@ -53,7 +53,7 @@ func (s *scanner) scanForeignKeys(view *repoview.View, migration func(string) bo
 		if err != nil {
 			continue // The file scan reports it.
 		}
-		statements := sqlStatements(string(raw))
+		statements := lastingStatements(sqlStatements(string(raw)))
 		if slices.ContainsFunc(statements, func(st sqlStatement) bool { return otherSQLEngine.MatchString(st.code) }) {
 			other[dir] = true
 			delete(databases, dir)
