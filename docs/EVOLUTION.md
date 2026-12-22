@@ -3,10 +3,11 @@
 ## Unreleased
 
 - Without `--base`, `review`, `context`, `graph` and local `verify` compare a
-  work branch with the shared branch it left most recently (the default branch,
-  `main`, `master`, `dev` or `develop`). Before, a pushed branch was compared
-  with its own remote copy, so finished work looked unchanged and `review` said
-  that none was needed. Shared branches still compare with their upstream.
+  work branch with the shared branch it left most recently: `main`, `master`,
+  `dev`, `develop` or a remote's default branch, on any remote. Before, a pushed
+  branch was compared with its own remote copy, so finished work looked
+  unchanged and `review` said that none was needed. An upstream still counts on
+  a shared branch, or when it is a shared or a local branch.
 - `review` says when nothing changed since the base, and no longer calls that
   "no review needed". CI is unaffected, because it names its base.
 

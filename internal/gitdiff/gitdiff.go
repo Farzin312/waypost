@@ -2,6 +2,7 @@ package gitdiff
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -205,43 +206,64 @@ func InspectWorktree(repoDir, baseRef, mode, head string) (*Snapshot, error) {
 
 // defaultBases orders the refs to compare with when nobody names a base. A
 // pushed work branch tracks its own remote copy, which hides everything already
-// pushed, so it is compared with the shared branch it left most recently.
+// pushed, so its upstream counts only when that is a shared or a local branch.
+// Otherwise the shared branch it left most recently comes first.
 func defaultBases(repoDir, head string) []string {
-	shared := []string{"main", "master", "dev", "develop"}
-	name := func(args ...string) string {
+	list := func(args ...string) []string {
 		out, _ := runGit(repoDir, args...)
-		return strings.TrimSpace(out)
+		return strings.Fields(out)
 	}
-	branch := name("symbolic-ref", "--quiet", "--short", "HEAD")
-	if main := strings.TrimPrefix(name("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"), "origin/"); main != "" && !slices.Contains(shared, main) {
-		shared = append([]string{main}, shared...)
+	first := func(args ...string) string { return strings.Join(list(args...), "") }
+
+	shared := []string{"main", "master", "dev", "develop"}
+	for _, ref := range list("for-each-ref", "--format=%(symref)", "refs/remotes/*/HEAD") {
+		if parts := strings.SplitN(ref, "/", 4); len(parts) == 4 {
+			shared = append([]string{parts[3]}, shared...)
+		}
 	}
-	fallback := []string{"origin/main", "main", "master"}
-	if slices.Contains(shared, branch) {
-		return append([]string{"@{upstream}"}, fallback...)
-	}
+	branch := first("symbolic-ref", "--quiet", "--short", "HEAD")
+	onShared := slices.Contains(shared, branch)
+	tracked := strings.TrimPrefix(first("config", "--get", "branch."+branch+".merge"), "refs/heads/")
+
 	var bases []string
-	if branch != "" && name("config", "--get", "branch."+branch+".merge") != "refs/heads/"+branch {
+	if onShared || slices.Contains(shared, tracked) || first("config", "--get", "branch."+branch+".remote") == "." {
 		bases = append(bases, "@{upstream}")
 	}
-	nearest, fewest := "", -1
-	for _, prefix := range []string{"origin/", ""} {
-		for _, ref := range shared {
-			tip, err := ResolveCommit(repoDir, prefix+ref)
-			if err != nil {
-				continue
-			}
-			ahead, err := strconv.Atoi(name("rev-list", "--count", strings.TrimSpace(tip)+".."+head))
-			if err == nil && (fewest < 0 || ahead < fewest) {
-				nearest, fewest = prefix+ref, ahead
-			}
-		}
-		// A stale local copy never outranks the remote branch.
-		if nearest != "" {
-			return append(append(bases, nearest), fallback...)
+	query := []string{"for-each-ref", "--format=%(refname)"}
+	for _, name := range shared {
+		if !onShared {
+			query = append(query, "refs/remotes/*/"+name, "refs/heads/"+name)
+		} else if name == branch {
+			query = append(query, "refs/remotes/*/"+name)
 		}
 	}
-	return append(bases, fallback...)
+	type candidate struct {
+		ref                 string
+		local, ahead, order int
+	}
+	var ranked []candidate
+	for _, ref := range list(query...) {
+		ahead, err := strconv.Atoi(first("rev-list", "--count", ref+".."+head))
+		if err != nil {
+			continue
+		}
+		// A stale local copy never outranks a remote branch.
+		c := candidate{ref: strings.TrimPrefix(ref, "refs/heads/"), local: 1, ahead: ahead}
+		name := c.ref
+		if remote, ok := strings.CutPrefix(ref, "refs/remotes/"); ok {
+			c.ref, c.local = remote, 0
+			_, name, _ = strings.Cut(remote, "/")
+		}
+		c.order = slices.Index(shared, name)
+		ranked = append(ranked, c)
+	}
+	slices.SortStableFunc(ranked, func(a, b candidate) int {
+		return cmp.Or(a.local-b.local, a.ahead-b.ahead, a.order-b.order)
+	})
+	for _, c := range ranked {
+		bases = append(bases, c.ref)
+	}
+	return append(bases, "origin/main", "main", "master")
 }
 
 // ParseNameStatusZ parses NUL-delimited `git diff -M --name-status -z` output,

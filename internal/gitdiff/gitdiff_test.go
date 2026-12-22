@@ -112,22 +112,42 @@ func TestInspectDefaultBase(t *testing.T) {
 		}
 	}
 
+	upstream := func(branch, remote, merge string) {
+		t.Helper()
+		git("config", "branch."+branch+".remote", remote)
+		git("config", "branch."+branch+".merge", "refs/heads/"+merge)
+	}
+
 	git("init", "-b", "main")
 	git("config", "remote.origin.url", "https://example.invalid/repo.git")
 	git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
 	commit("start.txt")
-	publish("main")
 	git("switch", "-c", "dev")
 	commit("on-dev.txt")
 	publish("dev")
+	git("switch", "main")
+	commit("on-main.txt")
+	publish("main")
 
-	git("switch", "-c", "feat/one")
+	git("switch", "-c", "feat/one", "dev")
 	commit("one.txt")
 	check("before the first push", "origin/dev", "one.txt")
 	publish("feat/one")
 	check("after a push", "origin/dev", "one.txt")
 	commit("two.txt")
 	check("one commit after a push", "origin/dev", "one.txt", "two.txt")
+	git("branch", "-m", "feat/renamed")
+	check("renamed after a push", "origin/dev", "one.txt", "two.txt")
+	git("update-ref", "refs/remotes/origin/someone/feat", "HEAD")
+	upstream("feat/renamed", "origin", "someone/feat")
+	check("pushed under another name", "origin/dev", "one.txt", "two.txt")
+	git("switch", "--detach")
+	check("detached", "origin/dev", "one.txt", "two.txt")
+
+	git("switch", "-c", "feat/on-top", "feat/renamed")
+	commit("top.txt")
+	upstream("feat/on-top", ".", "feat/renamed")
+	check("stacked on a local branch", "@{upstream}", "top.txt")
 
 	git("switch", "-c", "feat/tracks-dev", "--track", "origin/dev")
 	commit("three.txt")
@@ -142,4 +162,38 @@ func TestInspectDefaultBase(t *testing.T) {
 	check("a shared branch that is pushed", "@{upstream}")
 	commit("local.txt")
 	check("a shared branch with local work", "@{upstream}", "local.txt")
+	git("config", "--unset", "branch.dev.merge")
+	check("a shared branch without an upstream", "origin/dev", "local.txt")
+
+	// A fork: origin is behind the project it came from.
+	git("switch", "-c", "fork-tip", "main")
+	commit("newer.txt")
+	git("update-ref", "refs/remotes/upstream/main", "HEAD")
+	git("switch", "-c", "feat/fork")
+	commit("fork.txt")
+	publish("feat/fork")
+	check("a fork whose origin is behind", "upstream/main", "fork.txt")
+
+	// One remote that is not called origin, with its own default branch.
+	git("update-ref", "refs/remotes/host/trunk", "fork-tip")
+	git("symbolic-ref", "refs/remotes/host/HEAD", "refs/remotes/host/trunk")
+	for _, ref := range []string{"origin/main", "origin/dev", "upstream/main"} {
+		git("update-ref", "-d", "refs/remotes/"+ref)
+	}
+	git("branch", "-D", "main", "dev")
+	check("another remote name and default branch", "host/trunk", "fork.txt")
+
+	// The default branch wins a tie.
+	git("update-ref", "refs/remotes/host/main", "fork-tip")
+	check("two shared branches at the same commit", "host/trunk", "fork.txt")
+
+	// A shared branch without common history gives way to one that has it.
+	git("switch", "--orphan", "unrelated")
+	commit("other.txt")
+	git("update-ref", "refs/remotes/host/main", "HEAD")
+	git("update-ref", "-d", "refs/remotes/host/trunk")
+	git("symbolic-ref", "--delete", "refs/remotes/host/HEAD")
+	git("switch", "feat/fork")
+	git("branch", "develop", "fork-tip")
+	check("unrelated history on the remote", "develop", "fork.txt")
 }
