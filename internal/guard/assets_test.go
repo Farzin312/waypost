@@ -169,10 +169,13 @@ func TestRLSReplaysMigrations(t *testing.T) {
 		{"local path ends with a rollback", "create schema hidden;\nbegin;\nset local search_path = hidden;\nrollback;\n" + create, "notes"},
 		{"loop variable used twice", create + "create table tags (id int);\ndo $$ begin foreach t in array array['notes'] loop execute format('alter table %I enable row level security', t); end loop;\n" +
 			"foreach t in array array['tags'] loop execute format('alter table %I enable row level security', t); end loop; end $$;\n", ""},
+		{"local path set after a savepoint", "create schema staging;\nset search_path = staging, public;\nbegin;\nsavepoint a;\nset local search_path = public;\nrollback to a;\n" + create + "commit;\n", ""},
+		{"local path undone by a savepoint", "create schema staging;\nbegin;\nsavepoint a;\nset local search_path = staging;\nrollback to savepoint a;\n" + create + "commit;\n", "notes"},
+		{"path set in a transaction that rolls back", "create schema staging;\nbegin;\nset search_path = staging;\nrollback;\n" + create, "notes"},
+		{"same name in the assembled schema", "create schema archive;\ncreate table archive.notes (id int);\n" + create + enable + "do $$ begin foreach t in array array['notes'] loop execute format('alter table archive.%I enable row level security', t); end loop; end $$;\n", ""},
 		{"quoted mixed case", "create table \"Notes\" (id int);\ndo $$ begin execute format('alter table %I enable row level security', 'Notes'); end $$;\n", ""},
 		{"tagged body", create + "do $$ begin execute $sql$alter table notes enable row level security$sql$; end $$;\n", ""},
 		{"text in a variable", create + "do $$ begin for t in select tablename from pg_tables where schemaname = 'public' loop stmt := format('alter table %I enable row level security', t); execute stmt; end loop; end $$;\n", ""},
-		{"moved into public after the loop", "create table private.notes (id int);\n" + loop + "alter table private.notes set schema public;\n", "notes"},
 		{"loop over unnest", create + "do $$ begin for t in select unnest(array['notes']) loop execute format('alter table public.%I enable row level security', t); end loop; end $$;\n", ""},
 		{"trigger function in another schema", trigger + "create schema hidden;\ncreate function hidden.auto_rls() returns int language sql as $$ select 1 $$;\n" + create, ""},
 		{"trigger function that disables", strings.ReplaceAll(trigger, "enable row", "disable row") + create, "notes"},
@@ -199,6 +202,9 @@ func TestRLSReportsWhatItCannotFollow(t *testing.T) {
 		"called helper":         create + helper + "select protect('notes');\n",
 		"name in variable":      create + "do $$ declare t text := current_setting('app.table'); begin execute format('alter table %I enable row level security', t); end $$;\n",
 		"schema made elsewhere": "set search_path = app, public;\n" + create,
+		"moved after the loop":  "create table private.notes (id int);\ndo $$ begin for t in select schemaname, tablename from pg_tables where schemaname in ('public', 'private') loop execute format('alter table %I.%I enable row level security', t.schemaname, t.tablename); end loop; end $$;\nalter table private.notes set schema public;\n",
+		"twin in an archive":    "create schema archive;\ncreate table archive.notes (id int);\n" + create + "do $$ begin foreach t in array array['notes'] loop execute format('alter table archive.%I enable row level security', t); end loop; end $$;\n",
+		"assembled create":      "do $$ begin foreach t in array array['views', 'clicks'] loop execute format('create table if not exists public.%I (id int)', t); end loop; end $$;\n",
 		"another table":         create + "create table tags (id int);\ndo $$ begin raise notice 'notes'; execute format('alter table %I enable row level security', 'tags'); end $$;\n",
 		"another schema":        create + "alter table notes enable row level security;\ndo $$ begin execute format('alter table private.%I disable row level security', 'notes'); end $$;\n",
 		"schema from elsewhere": create + "do $$ begin execute format('alter table %I.%I enable row level security', 'app', 'notes'); end $$;\n",
@@ -319,7 +325,7 @@ func TestPublicSecretsAndDestructuredClientEnv(t *testing.T) {
 		"copy.ts":   "const label = 'NEXT_PUBLIC_CLIENT_SECRET'; // env\n// env VITE_DB_PASSWORD\nconst u = import.meta.env.VITE_PASSWORD_RESET_URL;\n",
 		"pick.ts":   "const { VITE_DB_PASSWORD: p = pick(a, b) }: Env = import.meta.env;\nconst q = import.meta.env['VITE_SERVICE_ROLE_KEY'];\n",
 		"text.ts":   "const url = `https://site/?p=${import.meta.env.VITE_DB_PASSWORD}&q=${pick({ a: `${import.meta.env?.VITE_SECRET}` })}`;\nconst { 'VITE_API_PASSWORD': pass } = import.meta.env;\n",
-		"page.tsx":  "'use client';\nconst { NEXT_PUBLIC_FOO = pick<A, B>(), NEXT_PUBLIC_BAR = a < b ? 'sm' : 'lg', API_KEY } = process.env;\nconst { NEXT_PUBLIC_A = pick<() => string, number, Key>(), NEXT_PUBLIC_B = width < 600, SESSION_KEY = wide > 9 } = process.env;\nconst copy = `process.env.HIDDEN ${1}`;\nexport default () => <p>don't</p>;\nconst help = 'set process.env.STRIPE_KEY';\n",
+		"page.tsx":  "'use client';\nconst { NEXT_PUBLIC_FOO = pick<A, B>(), NEXT_PUBLIC_BAR = a < b ? 'sm' : 'lg', API_KEY } = process.env;\nconst { NEXT_PUBLIC_A = pick<() => string, { a: string; b?: number }, Key>(), NEXT_PUBLIC_B = width < 600, SESSION_KEY = wide > 9 } = process.env;\nconst copy = `process.env.HIDDEN ${1}`;\nexport default () => <p>don't</p>;\nconst help = 'set process.env.STRIPE_KEY';\n",
 		"form.tsx":  "'use client';\nconst { NEXT_PUBLIC_URL = pick(a, { b }), STRIPE_KEY: key, NODE_ENV, ...rest } = process.env;\n",
 	}), &config.GuardPolicyConfig{Mode: "enforce"}, nil)
 	want := []string{"client_env_leak form.tsx", "client_env_leak page.tsx", "client_env_leak page.tsx", "public_env_secret pick.ts", "public_env_secret pick.ts", "public_env_secret server.ts", "public_env_secret text.ts", "public_env_secret text.ts", "public_env_secret text.ts", "public_env_secret vite.ts"}

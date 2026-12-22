@@ -31,6 +31,8 @@ var (
 	createSchema   = regexp.MustCompile(`(?i)\bcreate\s+schema\s+(?:if\s+not\s+exists\s+)?` + sqlName)
 	searchPath     = regexp.MustCompile(`(?is)^(?:set\s+(?:session\s+|(local)\s+)?search_path\s*(?:=|\bto\b)(.*)|select\s+(?:pg_catalog\s*\.\s*)?set_config\s*\(\s*'search_path'\s*,\s*'([^']*)'\s*,\s*(true)?.*)$`)
 	endTransaction = regexp.MustCompile(`(?i)^(?:(?:commit|end|abort)\b|rollback(?:\s+(?:work|transaction))?\s*(?:and\b|$))`)
+	startSavepoint = regexp.MustCompile(`(?i)^(?:begin\b|start\s+transaction\b|savepoint\s+` + sqlName + `)`)
+	rollbackTo     = regexp.MustCompile(`(?i)^rollback\s+(?:(?:work|transaction)\s+)?to\s+(?:savepoint\s+)?` + sqlName)
 	resetPath      = regexp.MustCompile(`(?i)^(?:reset\s+(?:search_path|all)|discard\s+all)\b`)
 	executeSQL     = regexp.MustCompile(`(?i)\bexecute\b(\s+(?:function|procedure|on)\b)?`)
 	literalSQL     = regexp.MustCompile(`(?s)^'((?:''|[^'])*)'$`)
@@ -39,12 +41,14 @@ var (
 	arrayLoop      = regexp.MustCompile(`(?is)\b(?:foreach\s+([a-z_]\w*)\s+in\s+array|for\s+([a-z_]\w*)\s+in\s+select\s+unnest\s*\()\s*\(?\s*array\s*\[([^\]]*)\]`)
 	wholeName      = regexp.MustCompile(`(?i)^` + sqlName + `$`)
 	sqlCall        = regexp.MustCompile(`(?i)` + sqlName + `\s*\(`)
+	assembledName  = regexp.MustCompile(`(?i)\b(?:create\s+(?:unlogged\s+)?|alter\s+)table\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?(` + sqlPart + `)\s*\.\s*"?(?:%|$)`)
+	assembledTable = regexp.MustCompile(`(?i)\bcreate\s+(?:unlogged\s+)?table\b`)
 	leavesPublic   = regexp.MustCompile(`(?i)\bdrop\s+(?:table|schema)\b|\brename\s+to\b|\bset\s+schema\b`)
 	sqlWord        = regexp.MustCompile(`[A-Za-z_]\w*`)
 	sqlFilter      = regexp.MustCompile(`(?i)\bwhere\b`)
 	sqlPattern     = regexp.MustCompile(`(?i)\b(?:like|ilike|similar)\b|~`)
 	tableCatalog   = regexp.MustCompile(`(?i)\b(?:pg_tables|pg_class|information_schema\s*\.\s*tables|pg_stat_user_tables)\b`)
-	ddlStart       = regexp.MustCompile(`(?i)^(?:create|alter|drop|set|reset|discard|select|with|call|do|commit|rollback|end|abort)\b`)
+	ddlStart       = regexp.MustCompile(`(?i)^(?:create|alter|drop|set|reset|discard|select|with|call|do|begin|start|savepoint|commit|rollback|end|abort)\b`)
 	callStart      = regexp.MustCompile(`(?i)^(?:select|with|call)\b`)
 )
 
@@ -158,7 +162,10 @@ func (s *scanner) scanRLS(view *repoview.View, migration func(string) bool) {
 // settle applies what dynamic SQL did since the status of the table was set.
 func (db *databaseState) settle(table *tableState, public bool) rlsStatus {
 	status, step := table.status, table.step
-	if public && db.enableAll > step {
+	if db.enableAll > step {
+		if !public && status == exposed {
+			return unclear // The loop may cover other schemas too.
+		}
 		status, step = protected, db.enableAll
 	}
 	if status == exposed && db.mayEnable > step || status == protected && db.mayDisable > step {
@@ -184,13 +191,16 @@ type migrationReplay struct {
 	*databaseState
 	rel     string
 	raw     []byte
-	path    []string // The search path.
-	session []string // The path that a transaction restores.
-	block   sqlBlock // The DO block around the current statement.
+	path    []string               // The search path.
+	session []string               // The path that a transaction restores.
+	saved   map[string]searchPaths // By savepoint. The transaction itself has no name.
+	block   sqlBlock               // The DO block around the current statement.
 	line    int
 	counted int
 	allowed map[int]bool
 }
+
+type searchPaths struct{ path, session []string }
 
 // sqlBlock is what a DO block says about its dynamic SQL.
 type sqlBlock struct {
@@ -200,7 +210,7 @@ type sqlBlock struct {
 }
 
 func (db *databaseState) replay(rel string, raw []byte) {
-	r := migrationReplay{databaseState: db, rel: rel, raw: raw, path: []string{"public"}, line: 1, allowed: make(map[int]bool)}
+	r := migrationReplay{databaseState: db, rel: rel, raw: raw, path: []string{"public"}, saved: make(map[string]searchPaths), line: 1, allowed: make(map[int]bool)}
 	for _, st := range sqlStatements(string(raw)) {
 		r.run(st, st.offset, false)
 	}
@@ -361,10 +371,20 @@ func (r *migrationReplay) run(st sqlStatement, offset int, block bool) {
 		if len(r.path) == 0 {
 			r.path = []string{"public"}
 		}
-	} else if !block && endTransaction.MatchString(st.code) {
-		if r.session != nil {
-			r.path, r.session = r.session, nil
+	} else if m := startSavepoint.FindStringSubmatch(st.code); !block && m != nil {
+		r.saved[strings.ToLower(m[1])] = searchPaths{r.path, r.session}
+	} else if m := rollbackTo.FindStringSubmatch(st.code); !block && m != nil {
+		if saved, ok := r.saved[strings.ToLower(m[1])]; ok {
+			r.path, r.session = saved.path, saved.session
 		}
+	} else if !block && endTransaction.MatchString(st.code) {
+		if before, ok := r.saved[""]; ok && !strings.EqualFold(st.code[:3], "com") && !strings.EqualFold(st.code[:3], "end") {
+			r.path = before.path
+		} else if r.session != nil {
+			r.path = r.session
+		}
+		r.session = nil
+		clear(r.saved)
 	} else if resetPath.MatchString(st.code) {
 		r.path, r.session = []string{"public"}, nil
 	} else if !block && len(st.bodies) > 0 && strings.EqualFold(st.code[:2], "do") {
@@ -419,6 +439,9 @@ func (r *migrationReplay) alter(table tableName, actions string, offset int) {
 		// What ran on every public table did not reach one that arrives later.
 		r.step++
 		state.status, state.step = r.settle(state, table.schema == "public"), r.step
+		if state.status == unclear {
+			r.doubt(offset)
+		}
 		delete(r.tables[table.schema], table.name)
 		r.put(target, state)
 	}
@@ -509,18 +532,22 @@ func (r *migrationReplay) execute(expression string, offset int) {
 			}
 		}
 	}
+	if assembledTable.MatchString(expression) {
+		r.createNamed(expression, offset)
+	}
 	if leavesPublic.MatchString(expression) {
 		r.maySet(protected, offset)
 	}
 }
 
-// namedTables finds the tables in the strings and loop variables of an
-// expression. It gives up on a string that may be a schema from elsewhere.
-func (r *migrationReplay) namedTables(expression string) (tables []*tableState) {
-	var names []string
-	schema := ""
+// assembledNames lists the names in the strings and loop variables of an
+// expression, and the schema when it states one. The first names, as many as
+// stated, are strings.
+func (r *migrationReplay) assembledNames(expression string) (names []string, stated int, schema string) {
 	for _, m := range sqlString.FindAllStringSubmatch(expression, -1) {
-		if target := alterTable.FindStringSubmatch(m[1]); target != nil {
+		if prefix := assembledName.FindStringSubmatch(m[1]); prefix != nil {
+			schema = parseName(prefix[1]).name
+		} else if target := alterTable.FindStringSubmatch(m[1]); target != nil {
 			names = append(names, target[1])
 		} else if name := strings.ToLower(m[1]); r.schemas[name] {
 			schema = name
@@ -528,10 +555,42 @@ func (r *migrationReplay) namedTables(expression string) (tables []*tableState) 
 			names = append(names, m[1])
 		}
 	}
-	stated := len(names)
+	stated = len(names)
 	for _, word := range sqlWord.FindAllString(sqlString.ReplaceAllString(expression, "''"), -1) {
 		names = append(names, r.block.values[strings.ToLower(word)]...)
 	}
+	return names, stated, schema
+}
+
+// createNamed adds the tables that assembled SQL creates. Nobody can say what
+// else that SQL does, so they start as unclear.
+func (r *migrationReplay) createNamed(expression string, offset int) {
+	names, _, schema := r.assembledNames(expression)
+	for _, name := range names {
+		if !wholeName.MatchString(name) {
+			continue
+		}
+		target := r.create(name)
+		if parseName(name).schema == "" && schema != "" {
+			target.schema = schema
+		}
+		if r.lookup(target) == nil {
+			state := &tableState{path: r.rel, line: r.at(offset), allowed: r.exempt(offset)}
+			r.put(target, state)
+			if r.coversNewTables() {
+				r.set(state, protected, offset)
+			} else {
+				r.set(state, unclear, offset)
+				r.doubt(offset)
+			}
+		}
+	}
+}
+
+// namedTables finds the existing tables that an expression names. It gives up on
+// a string that may be a schema from elsewhere.
+func (r *migrationReplay) namedTables(expression string) (tables []*tableState) {
+	names, stated, schema := r.assembledNames(expression)
 	for i, name := range names {
 		if !wholeName.MatchString(name) {
 			continue

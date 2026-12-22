@@ -151,7 +151,7 @@ func refusesMismatch(raw, code []byte, start int, expected string) bool {
 			}
 		}
 	}
-	compares := regexp.MustCompile(`(?i:equal|compare|verif|valid|check)\w*\s*\([^;]*\b` + expected + `\b|[!=]==?\s*` + expected + `\b|\b` + expected + `\s*[!=]==?`)
+	compares := regexp.MustCompile(`(?i:equal|compare|verif|valid|check)\w*\s*\([^;]*\b` + expected + `\b|[!=]==?\s*\+?\s*` + expected + `\b|\b` + expected + `\s*[!=]==?`)
 	return compares.Match(code[start:end]) && refusal.Match(raw[start:end])
 }
 
@@ -255,7 +255,9 @@ func typeArgumentsEnd(code []byte, start, end int) int {
 				return start
 			}
 		case ';':
-			return start
+			if depth == 1 {
+				return start
+			}
 		}
 		if depth <= 0 {
 			return start

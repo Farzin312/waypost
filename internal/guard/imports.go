@@ -52,7 +52,7 @@ func (s *scanner) scanDataImports(view *repoview.View, ignored func(string) bool
 				continue
 			}
 			code, size := DataImportWarn, view.Files[target].Size
-			if size > dataImportLimit {
+			if size > dataImportLimit && raw[m[2]] == '.' { // An alias may point elsewhere.
 				code = DataImportLimit
 			}
 			s.add(code, rel, sourceLine(raw, m[0]), target, fmt.Sprintf("imports %s (%d MiB), so every test and type check that reaches this module loads it; read it at run time or split it", target, size>>20))

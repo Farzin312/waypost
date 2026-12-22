@@ -18,12 +18,13 @@ func TestDataImportsNameTheModule(t *testing.T) {
 		"src/lazy.ts":             "export const load = () => import('@/data/atlas.json');\n",
 		"src/fine.ts":             "import a from './data/small.json';\nimport b from 'other/atlas.json';\n// waypost-security:allow\nimport c from './data/atlas.json';\n",
 		"src/text.ts":             "// import manifest from './generated/huge.json';\nconst example = \"import x from './generated/huge.json'\";\n",
+		"src/alias.ts":            "import a from '@app/generated/huge.json';\n",
 		"src/twins.ts":            "import a from '@/shared/atlas.json';\n",
 		"web/shared/atlas.json":   data(dataImportWarn),
 		"api/shared/atlas.json":   "{}",
 		"src/registry.test.ts":    "import manifest from './generated/huge.json';\n",
 	}), &config.GuardPolicyConfig{Mode: "enforce"}, nil)
-	if got, want := found(report, DataImportWarn, DataImportLimit), []string{"data_import_limit src/registry.ts", "data_import_warn src/lazy.ts"}; !slices.Equal(got, want) || report.Blocking != 1 {
+	if got, want := found(report, DataImportWarn, DataImportLimit), []string{"data_import_limit src/registry.ts", "data_import_warn src/alias.ts", "data_import_warn src/lazy.ts"}; !slices.Equal(got, want) || report.Blocking != 1 {
 		t.Fatalf("imports = %q, blocking %d, want %q", got, report.Blocking, want)
 	}
 }
@@ -55,6 +56,7 @@ func TestAuthThatFailsOpen(t *testing.T) {
 	report := Analyze(fixture(t, map[string]string{
 		"open.ts":     open + compare,
 		"next.ts":     "export function guard(req, res, next) {\n  const secret = process.env.API_SECRET ?? '';\n  if (!secret) { return next(); }\n  if (!timingSafeEqual(req.get('x-key'), secret)) return res.status(403).end();\n  next();\n}\n",
+		"joined.ts":   open + "  if (req.headers.get('authorization') !== 'Bearer ' + expected) throw new Error('Unauthorized');\n}\n",
 		"text.ts":     open + "  if (req.headers.get('authorization') !== expected) throw new Error('Unauthorized');\n}\n",
 		"closed.ts":   "function authorize(req: Request) {\n  const expected = process.env.INGEST_TOKEN;\n  if (!expected) return new Response('', { status: 503 });\n" + compare,
 		"string.ts":   "function gate(req: Request) {\n  const expected = process.env.INGEST_TOKEN;\n  if (!expected) return 'Forbidden';\n" + compare,
@@ -65,7 +67,7 @@ func TestAuthThatFailsOpen(t *testing.T) {
 		"keyboard.ts": "function bind() {\n  const enabled = process.env.ENABLE_KEYBOARD_SHORTCUTS;\n  if (!enabled) return;\n  if (mode === enabled) throw new Error('forbidden');\n}\n",
 		"dev.ts":      "function authorize(req: Request) {\n  if (process.env.NODE_ENV === 'development') {\n    const token = process.env.DEV_TOKEN;\n    if (!token) return;\n  }\n  if (req.headers.get('authorization') !== token) throw new Error('Unauthorized');\n}\n",
 	}), &config.GuardPolicyConfig{Mode: "enforce"}, nil)
-	if got, want := found(report, AuthFailsOpen), []string{"auth_fails_open next.ts", "auth_fails_open open.ts", "auth_fails_open text.ts"}; !slices.Equal(got, want) || report.Blocking != 0 {
+	if got, want := found(report, AuthFailsOpen), []string{"auth_fails_open joined.ts", "auth_fails_open next.ts", "auth_fails_open open.ts", "auth_fails_open text.ts"}; !slices.Equal(got, want) || report.Blocking != 0 {
 		t.Fatalf("auth = %q, blocking %d", got, report.Blocking)
 	}
 }

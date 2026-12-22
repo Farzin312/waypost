@@ -33,9 +33,9 @@ New checks:
   `waypost guard baseline --write`, or mark the line `waypost-security:allow`.
   That comment covers its own line, or the next line when it stands alone.
 - The advisory `auth_fails_open` names an access check that returns early when
-  its expected token is not set. `data_import_limit` blocks a module that imports
-  a JSON file above 10 MiB as code and can enter a ratchet baseline. Above 2 MiB
-  it is an advisory.
+  its expected token is not set. `data_import_limit` blocks a relative import
+  of a JSON file above 10 MiB as code and can enter a ratchet baseline. Above
+  2 MiB, and through an alias, it is an advisory.
 - Advisories name foreign keys without an index, components whose fixes keep
   landing without a test, and Vercel projects that build when nothing changed.
 - Advisory asset findings cover large binaries outside Git LFS, tracked engine
