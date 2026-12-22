@@ -19,7 +19,7 @@ Run doctor to inspect the setup and verify to run the checks. Run review before
 reporting completion to see whether the change deserves an independent review.
 
 Usage:
-  waypost prepare [--apply] [--ui auto|on|off] [--story] [--video] [--episode slug] [--ci] [--offline] [--format text|json] [--dir .]
+  waypost prepare [--apply] [--ui auto|on|off] [--story] [--video] [--episode slug] [--voice] [--ci] [--offline] [--format text|json] [--dir .]
   waypost init    [--preset auto|base|app-ts|app-ui|polyglot-native] [--agents-policy auto|off|warn|ratchet|enforce] [--guard-policy auto|off|warn|ratchet|enforce] [--ui auto|off|on] [--story] [--offline] [--from-bounds] [--claude-md] [--ci [--no-dependabot]] [--dir .] [--force]
   waypost spec    [--component <id>] [--ref <ref>] [--history [--since YYYY-MM-DD] [--limit N]] [--receipt <path>] [--format text|markdown|json] [--dir .]
   waypost history [--ref <ref>] [--component <id>] [--since YYYY-MM-DD] [--trust-only] [--all-parents] [--limit N] [--cursor <token>] [--format text|markdown|json] [--dir .]

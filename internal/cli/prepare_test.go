@@ -82,6 +82,9 @@ esac
 	if p := check("--apply", "--story"); p["wired"] != true {
 		t.Fatal(p)
 	}
+	if read(voicePath) != voiceBrief {
+		t.Fatal("an interface needs a voice page")
+	}
 	cfg := effectiveConfig(t, dir)
 	if !slices.Contains(cfg.Policy.TrustPaths, agentgov.UIContractPath) || !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck) || !strings.Contains(read("design/shape.md"), "--story") || !strings.Contains(read(starterWorkflowPath), "waypost@v"+version.CLIVersion+"\n") || !strings.Contains(read(starterWorkflowPath), "ui ensure --bundled") {
 		t.Fatal("incomplete setup")
@@ -237,7 +240,7 @@ func TestPrepareCreativeScopes(t *testing.T) {
 	if resume := prepare("--apply"); !resume.Video || resume.Episode != "" {
 		t.Fatal(resume)
 	}
-	for _, name := range []string{"ui", "design", "episodes/first.md", ".github"} {
+	for _, name := range []string{"ui", shapePath, storyPath, "episodes/first.md", ".github"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 			t.Fatalf("unexpected %s: %v", name, err)
 		}

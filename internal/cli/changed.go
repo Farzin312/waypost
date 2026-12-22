@@ -31,6 +31,7 @@ type ContextChanged struct {
 	Reuse                   []spec.ReuseHint       `json:"reuse,omitempty"`
 	Preparation             string                 `json:"preparation,omitempty"`
 	UIGuidance              string                 `json:"ui_guidance,omitempty"`
+	Voice                   string                 `json:"voice,omitempty"`
 	SchemaVersion           string                 `json:"schema_version"`
 	Snapshot                repoview.Identity      `json:"snapshot"`
 	BaseRef                 string                 `json:"base_ref,omitempty"`
@@ -76,7 +77,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	result := ContextChanged{
 		SchemaVersion: "1", Snapshot: p.View.Identity, BaseRef: clip(snap.BaseRef, 160), BaseSHA: snap.BaseSHA, HeadSHA: snap.HeadSHA,
 		Dirty: snap.Dirty, AffectedPaths: slices.Clone(snap.AffectedPaths), CoverageGaps: slices.Clone(p.Map.CoverageGaps),
-		Omitted: make(map[string]int),
+		Omitted: make(map[string]int), Voice: inspectVoice(p.View.Repo).guidance(),
 	}
 	if tier := change.assess(false).Tier; tier != changeplan.ReviewNone {
 		result.ReviewTier = tier
@@ -260,6 +261,9 @@ func renderChanged(w io.Writer, r ContextChanged) {
 	renderReuse(w, r.Reuse, false)
 	if r.UIGuidance != "" {
 		fmt.Fprintln(w, r.UIGuidance)
+	}
+	if r.Voice != "" {
+		fmt.Fprintln(w, r.Voice)
 	}
 	for _, group := range []struct {
 		name string

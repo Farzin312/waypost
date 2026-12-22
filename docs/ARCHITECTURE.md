@@ -24,7 +24,7 @@ To keep Waypost fast, deterministic, vendor-neutral, and offline-verifiable in C
 - Multi-parent / diamond preset inheritance (v1 enforces single-parent `extends` only)
 - Online skill discovery, automatic upstream package installation, or LLM inference / cross-family council orchestration (those belong in user-level harness tooling, while Waypost owns deterministic offline policy, decision surfacing, and verification)
 - Client-specific hook compilers or background daemons/watchers
-- Hardcoded house visual styles or regex prose/copy-slop linters
+- Hardcoded house visual styles or regex prose/copy-slop linters. `design/voice.md` asks how a project speaks, and its only finding is that it is blank
 
 ## Policy Authority & Threat Model
 

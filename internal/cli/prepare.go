@@ -28,6 +28,8 @@ import (
 // Only --apply can invoke a companion or change files.
 type preparation struct {
 	hasEpisodes bool
+	addVoice    bool
+	voiceStep   string
 	Reuse       []spec.ReuseHint   `json:"reuse,omitempty"`
 	Governance  *governanceContext `json:"governance"`
 	Tools       []string           `json:"tools"`
@@ -39,6 +41,7 @@ type preparation struct {
 	Story       bool               `json:"story"`
 	Video       bool               `json:"video"`
 	Episode     string             `json:"episode,omitempty"`
+	Voice       bool               `json:"voice"`
 	Wired       bool               `json:"wired"`
 	Applied     bool               `json:"applied"`
 	Steps       []string           `json:"steps"`
@@ -53,6 +56,7 @@ func runPrepare(args []string, w io.Writer) error {
 	story := f.Bool("story", false, "plan a narrative or interactive story")
 	video := f.Bool("video", false, "prepare a video script and edit")
 	episode := f.String("episode", "", "episode slug (implies --video)")
+	voice := f.Bool("voice", false, "add a voice page for words people will read")
 	ci := f.Bool("ci", false, "generate a starter workflow if absent")
 	offline := f.Bool("offline", false, "use already available tools and policy only")
 	format := f.String("format", "text", "text or json")
@@ -102,10 +106,14 @@ func runPrepare(args []string, w io.Writer) error {
 	} else if plan.UI && plan.Preset != "polyglot-native" {
 		plan.Preset = "app-ui"
 	}
+	plan.selectVoice(p.View, *voice)
 	plan.findReuse(p)
 	plan.steps(packages, stack)
 	if *apply {
 		if err := plan.apply(p, *offline, *ci, *ui); err != nil {
+			return err
+		}
+		if err := plan.createVoice(p.View.Repo); err != nil {
 			return err
 		}
 		plan.Applied = true
@@ -197,6 +205,9 @@ func (r *preparation) steps(packages []agentgov.Package, stack map[string]bool) 
 			add("For a requested video, resume its page in episodes/ or use --episode slug. Renderer setup alone needs no page.")
 		}
 		add("Keep original media backed up outside Git. Edit in the existing timeline. Review a real cut for pacing, clarity, rights, captions and sound. Use waypost video check <file> for export metadata only.")
+	}
+	if r.voiceStep != "" {
+		add(r.voiceStep)
 	}
 	add("Reuse existing skills and checks. Vet additions with waypost skills vet and keep only measured gains. Run waypost doctor before building and waypost verify after changes.")
 }

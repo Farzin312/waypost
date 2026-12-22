@@ -1,5 +1,22 @@
 # Growing With Newer AI Models & Agents
 
+## Unreleased
+
+- `waypost prepare --apply` adds `design/voice.md` when people will read the
+  project's words: with a UI, `--story`, `--episode`, `--voice`, or a package
+  that has a README and a license at its root. The page asks for the speaker, the
+  reader, what they believe, 5 to 10 real sentences with sources, facts that may
+  be stated, what never to say and who approves the words.
+- The page carries short steps for writing from those answers, so a project gets
+  the guidance without a skill or an extra line in `AGENTS.md`.
+- `prepare` and `doctor` warn (`voice_sheet`) while the page is blank or partly
+  answered. `context` and `context --changed` point to it in one line. No check
+  depends on it, and Waypost does not judge the words.
+- An existing page is never overwritten. Without the `waypost:voice` comment it
+  belongs to the project and is not inspected. The single word `off` opts out.
+- Presets, schemas, locks and exit codes are unchanged. Projects without the
+  page see the same `context` and `doctor` output as before.
+
 ## v0.11.0
 
 - `waypost review [--base REF]` says how much independent review a change
