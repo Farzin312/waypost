@@ -8,8 +8,9 @@ effect first. Choose the technique and tools after that.
 waypost prepare --apply --episode one-lump
 ```
 
-In a new repository this creates base policy and a single working page at
-`episodes/one-lump.md`. `--video` starts with `episodes/first.md` if there are no
+In a new repository this creates base policy, a working page at
+`episodes/one-lump.md` and `design/voice.md`, which holds how the narrator or
+channel speaks. `--video` starts with `episodes/first.md` if there are no
 episode notes. Repeating a slug preserves what you wrote. With several episodes,
 choose the slug yourself or resume an existing page. Add a short channel note
 to the existing agent instructions only once something actually repeats, such

@@ -145,14 +145,14 @@ func (c *changeInspection) mediaSurface(rel string) bool {
 	return (agentgov.UIChanged(rel) || slices.Contains([]string{".ts", ".js", ".mjs"}, ext)) && c.composition(rel)
 }
 
-// uiSurface covers interface source and design notes. A decision log or code
-// that happens to live in design/ is not something to look at.
+// uiSurface covers interface source and design notes. A decision log, the
+// voice page or code that happens to live in design/ is not something to look at.
 func uiSurface(rel string) bool {
 	if project.TestFile(rel) {
 		return false
 	}
 	return agentgov.UIChanged(rel) ||
-		strings.HasPrefix(rel, "design/") && rel != "design/decisions.md" && !project.ProductionFile(rel)
+		strings.HasPrefix(rel, "design/") && rel != "design/decisions.md" && rel != voicePath && !project.ProductionFile(rel)
 }
 
 // guardFindings lists what this change adds or touches. The scan reads the

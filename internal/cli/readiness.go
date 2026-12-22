@@ -75,6 +75,11 @@ func (r *preparation) inspect(p *project.Snapshot, offline bool) error {
 			r.Warnings = append(r.Warnings, r.Episode+" has no script yet. Repository checks cannot establish editorial readiness.")
 		}
 	}
+	if warning := inspectVoice(p.View.Repo).warning(); warning != "" {
+		// The warning already asks for the same thing as the step.
+		r.Warnings = append(r.Warnings, warning)
+		r.Steps = slices.DeleteFunc(r.Steps, func(step string) bool { return step == r.voiceStep })
+	}
 	if p.Config() != nil {
 		r.Warnings = append(r.Warnings, projectInstructionWarnings(p.View)...)
 		items, err := syncer.Check(p.View, p.Policy, p.Map, nil)

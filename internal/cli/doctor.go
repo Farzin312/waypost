@@ -129,6 +129,10 @@ func (r *doctorReport) inspect(p *project.Snapshot, now time.Time) {
 		r.add("WARN", "deploy_builds", msg)
 	}
 
+	if warning := inspectVoice(p.View.Repo).warning(); warning != "" {
+		r.add("WARN", "voice_sheet", warning)
+	}
+
 	g, _ := agentgov.Inspect(p.View, cfg, p.Map, now)
 	if cfg.AgentsPolicy != nil || len(g.Findings) > 0 {
 		r.summary("agent_governance", g.Mode, g.Blocking, len(g.Findings)-g.Grandfathered)

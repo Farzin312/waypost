@@ -521,6 +521,7 @@ type ContextOutput struct {
 	PolicyDigest      string                   `json:"policy_digest,omitempty"`
 	Lock              *lockfile.VerifyResult   `json:"lock,omitempty"`
 	Rules             []config.Rule            `json:"rules,omitempty"`
+	Voice             string                   `json:"voice,omitempty"`
 	Decisions         []decisions.Record       `json:"decisions,omitempty"`
 	DecisionsOmitted  int                      `json:"decisions_omitted,omitempty"`
 	Components        []compmap.Component      `json:"components"`
@@ -611,7 +612,7 @@ func runContext(args []string, stdout io.Writer) error {
 		Snapshot: view.Identity, SchemaVersion: v.SchemaVersion, ResolverVersion: v.ResolverVersion,
 		CLIVersion: v.CLIVersion, RepoName: filepath.Base(abs), Configured: p.Policy != nil, Lock: lock,
 		Components: p.Map.Components, Pins: p.Map.Pins, Ecosystem: p.Map.Ecosystem, ProviderStatuses: p.Map.ProviderStatuses,
-		CoverageGaps: p.Map.CoverageGaps, UnmappedPaths: p.Map.UnmappedPaths,
+		CoverageGaps: p.Map.CoverageGaps, UnmappedPaths: p.Map.UnmappedPaths, Voice: inspectVoice(view.Repo).guidance(),
 	}
 	maxItems := 50
 	if p.Policy != nil {
@@ -750,6 +751,9 @@ func renderContextText(w io.Writer, o *ContextOutput) {
 		}
 	}
 
+	if o.Voice != "" {
+		fmt.Fprintf(w, "\n%s\n", o.Voice)
+	}
 	renderContextDecisions(w, o)
 	if len(o.Checks) > 0 {
 		fmt.Fprintf(w, "\nChecks (%d):\n", len(o.Checks))

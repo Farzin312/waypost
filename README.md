@@ -69,6 +69,7 @@ waypost prepare --apply --ui on        # planned interface before any manifest
 waypost prepare --apply --story        # narrative, no browser required
 waypost prepare --apply --ui on --story # interactive story
 waypost prepare --apply --episode tide # one video script and paper edit
+waypost prepare --apply --voice        # a page for how the project speaks
 waypost doctor
 waypost verify
 ```
@@ -97,6 +98,18 @@ a static hint, so review custom jobs and the actual verification receipt.
 For [YouTube and film](docs/VIDEO.md), use `--video` or `--episode slug`. The
 [stop-motion example](examples/one-lump.md) shows a timed script and a practical
 first test. `waypost video check cut.mp4` is an optional local metadata check.
+
+When people will read the project's words, `prepare --apply` adds
+`design/voice.md`. That covers an interface, a story, an episode, and a package
+with a README and a license at its root. The page asks who is speaking, what they
+believe, which facts may be stated, what never to say and who approves the
+words. It also needs five to ten sentences they actually wrote or said, each
+with its source. Short steps for writing from those answers come last.
+
+`prepare`, `doctor` and `context` say when the page is blank, and nothing blocks
+on it. You can edit the steps, replace the page with a link to your own guide,
+or replace it with the word `off` to opt out. Waypost never overwrites an
+existing page.
 
 For UI, Waypost builds [the bundled module](packages/ui) on demand and creates
 `ui/contract.v1.yaml` and `design/shape.md`. With `--story` it adds `design/story.md`. Existing briefs
