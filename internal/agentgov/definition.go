@@ -21,11 +21,11 @@ import (
 
 type definition struct {
 	Entry
-	lines, descriptionChars, colorCount, prohibitionCount int
-	unknown, tools, skills, invalidReferences             []string
-	err                                                   string
-	digest                                                string
-	hidden                                                []hiddenText
+	lines, words, descriptionChars, colorCount, prohibitionCount int
+	unknown, tools, skills, invalidReferences                    []string
+	err                                                          string
+	digest                                                       string
+	hidden                                                       []hiddenText
 }
 
 // hiddenText is a character that an agent reads and a reviewer cannot see.
@@ -78,6 +78,7 @@ var (
 
 func (d *definition) parse(raw []byte, view *repoview.View) {
 	d.digest = fmt.Sprintf("%x", sha256.Sum256(raw))
+	d.words = len(strings.Fields(string(raw)))
 	d.lines = bytes.Count(raw, []byte{'\n'})
 	if len(raw) != 0 && raw[len(raw)-1] != '\n' {
 		d.lines++

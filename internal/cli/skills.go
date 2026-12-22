@@ -144,6 +144,9 @@ func guidanceGrowth(store *repoview.Store, view *repoview.View, head *agentgov.I
 // describeGrowth names the largest changes, and says what to do instead when
 // the guidance grew.
 func describeGrowth(g *agentgov.Growth) string {
+	if g.Incomplete {
+		return fmt.Sprintf("Guidance growth is unknown, because %s could not be read whole here or in the base", safeText(g.Unread, true))
+	}
 	if len(g.Pages) == 0 {
 		return "Guidance is as long as before"
 	}

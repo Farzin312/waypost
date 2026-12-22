@@ -41,10 +41,12 @@ The defaults allow eight skills, four agents, four automatic entries in total, a
 A line can hold a whole page, so `waypost skills` also counts words. It separates what every session loads (`AGENTS.md`, `CLAUDE.md` and descriptions) from what a skill loads when used and what an agent opens on demand. Three findings are advice and never block:
 
 - `reading_size` names a skill above 2,000 words or a reference above 2,500.
-- `unlinked_reference` names a page that no skill, agent or `AGENTS.md` mentions.
+- `unlinked_reference` names a page that no skill, agent or `AGENTS.md` mentions. A path is resolved from the page that holds it and then from its skill, so `references/audit.md` in one skill never stands for the file of another.
 - `repeated_text` names a sentence of 18 or more words that is in several pages.
 
-Set `agents_policy.max_skill_words` for a hard limit. `waypost skills --changed` shows how many words a change adds against the base, and `waypost review` repeats it when guidance grew.
+Each kind lists 10 findings and counts the rest.
+
+Set `agents_policy.max_skill_words` for a hard limit. It also applies to `skills vet` and `skills fetch`. `waypost skills --changed` shows how many words a change adds against the base, and `waypost review` repeats it when guidance grew. When a page is too large to read on either side, both say that growth is unknown.
 
 ## Review a third-party skill
 

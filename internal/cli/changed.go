@@ -86,7 +86,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	result.Impact = plan.Impact
 	result.Reuse = spec.ReuseFor(p, plan.Impact.DirectComponents, snap.AffectedPaths)
 	result.Preparation = preparationTrigger(p, snap.AffectedPaths, plan.Impact.DirectComponents)
-	result.FailClosedWouldEscalate = plan.Full
+	result.FailClosedWouldEscalate = change.verifyPlan.Full
 	if len(plan.Review) > 0 {
 		result.Policy = &contextReview{true, plan.Review}
 	}
@@ -97,7 +97,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 		!slices.Contains(cfg.DisableChecks, agentgov.UIStaticCheckID) && !slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck)) {
 		result.UIGuidance = "UI files changed without a wired waypost-ui check — run waypost prepare --apply --ui on (or disable_checks: [ui-static] to opt out)"
 	}
-	for _, check := range plan.Checks {
+	for _, check := range change.verifyPlan.Checks {
 		if check.Selected {
 			result.SelectedChecks = append(result.SelectedChecks, check.Check.ID)
 			if check.Check.RequiresBin == "waypost-ui" || strings.HasPrefix(strings.TrimSpace(check.Check.Command), "waypost-ui static") {
@@ -126,7 +126,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 			result.SyncDrift = append(result.SyncDrift, "boundary baseline: "+err.Error())
 		}
 	}
-	state := workstate.Read(p.View, workstate.Selection{BaseSHA: snap.BaseSHA, TargetSHA: snap.TargetSHA, PlanDigest: plan.Digest(),
+	state := workstate.Read(p.View, workstate.Selection{BaseSHA: snap.BaseSHA, TargetSHA: snap.TargetSHA, PlanDigest: change.verifyPlan.Digest(),
 		Verifier: version.Build(), NextReview: agentgov.NextReview(p.Config(), time.Now())})
 	if state.Verification == "fresh" {
 		if err := repowrite.CheckReady(p.View.Repo); err != nil {

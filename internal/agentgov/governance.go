@@ -330,6 +330,9 @@ func (r *Report) checkDefinition(name string, d definition, m metadata, managed 
 	} else if d.Category == "skill" && d.lines > min(120, lineLimit) {
 		r.add("definition_size", name, "advisory", fmt.Sprintf("%s is %d lines; move detail to references/", d.Path, d.lines), d.lines, true)
 	}
+	if limit := limits.MaxSkillWords; d.Category == "skill" && limit != nil && d.words > *limit {
+		r.add("definition_size", name, "words", fmt.Sprintf("%s is %d words (limit %d)", d.Path, d.words, *limit), d.words, false)
+	}
 	if d.descriptionChars > *limits.MaxDescriptionChars {
 		r.add("description_size", name, "", fmt.Sprintf("%s description is %d characters (limit %d)", d.Path, d.descriptionChars, *limits.MaxDescriptionChars), d.descriptionChars, false)
 	}

@@ -57,3 +57,38 @@ func TestSkillsPointerIsRefreshedOnlyWhenGenerated(t *testing.T) {
 		}
 	}
 }
+
+// An unread page must not look like removed or added words.
+func TestGuidanceGrowthIsUnknownWhenAPageIsUnread(t *testing.T) {
+	dir := reviewFixture(t)
+	rel := filepath.Join(dir, "AGENTS.md")
+	mustWriteFile(t, rel, "# Rules\n\nThree more words\n")
+	mustGit(t, dir, "add", "-A")
+	mustGit(t, dir, "commit", "-qm", "rules")
+	check := func(when string) {
+		t.Helper()
+		const want = "Guidance growth is unknown, because AGENTS.md could not be read whole"
+		if out := string(command(t, 0, "skills", "--changed", "--base", "HEAD", "--dir", dir)); !strings.Contains(out, want) || strings.Contains(out, "Guidance changed by") {
+			t.Fatalf("%s: %s", when, out)
+		}
+		var report struct {
+			Growth struct {
+				Words      int
+				Incomplete bool
+				Unread     string
+			} `json:"growth"`
+		}
+		if err := json.Unmarshal(command(t, 0, "skills", "--changed", "--base", "HEAD", "--format", "json", "--dir", dir), &report); err != nil ||
+			!report.Growth.Incomplete || report.Growth.Unread != "AGENTS.md" || report.Growth.Words != 0 {
+			t.Fatalf("%s: %+v, %v", when, report.Growth, err)
+		}
+		if got := reviewJSON(t, dir, "--base", "HEAD").Guidance; !strings.Contains(got, want) {
+			t.Fatalf("%s: review guidance = %q", when, got)
+		}
+	}
+	mustWriteFile(t, rel, strings.Repeat("word ", 110_000))
+	check("unread here")
+	mustGit(t, dir, "commit", "-qam", "huge")
+	mustWriteFile(t, rel, "# Rules\n")
+	check("unread in the base")
+}

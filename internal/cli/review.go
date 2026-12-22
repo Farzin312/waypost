@@ -134,7 +134,7 @@ func (c *changeInspection) review() *ReviewOutput {
 		out.addDecisions(c)
 		out.addDefinitions(c)
 		if c.base != nil && slices.ContainsFunc(c.snap.AffectedPaths, isGuidance) {
-			if growth := agentgov.Scan(c.project.View).GrowthSince(agentgov.Scan(c.base)); growth.Words > 0 {
+			if growth := agentgov.Scan(c.project.View).GrowthSince(agentgov.Scan(c.base)); growth.Incomplete || growth.Words > 0 {
 				out.Guidance = clip(describeGrowth(&growth), 480)
 			}
 		}
@@ -157,7 +157,7 @@ func (r *ReviewOutput) addInvariants(c *changeInspection) {
 		item := contextRule{clip(rule.ID, 96), clip(rule.Summary, 220)}
 		located, hit := false, false
 		if rule.VerifiedBy != nil {
-			for _, test := range rule.VerifiedBy.Tests {
+			for _, test := range c.proofTests(rule.VerifiedBy.Tests) {
 				owners := c.project.Map.OwnersOf(test)
 				located = located || len(owners) > 0
 				hit = hit || slices.Contains(c.snap.AffectedPaths, test) ||
@@ -179,6 +179,24 @@ func (r *ReviewOutput) addInvariants(c *changeInspection) {
 		r.Invariants = inherited
 	}
 	r.Invariants = capped(r, "invariants", r.Invariants, maxReviewInvariants)
+}
+
+// proofTests expands the globs of a rule like project.ValidateProofs does. It
+// adds changed paths, so a test that this change deletes still counts.
+func (c *changeInspection) proofTests(globs []string) []string {
+	matcher := compmap.CompileGlobs(globs)
+	var tests []string
+	for rel, file := range c.project.View.Files {
+		if file.Regular() && (file.Tracked || c.project.View.GitDir == "") && compmap.MatchCompiled(matcher, rel) {
+			tests = append(tests, rel)
+		}
+	}
+	for _, rel := range c.snap.AffectedPaths {
+		if compmap.MatchCompiled(matcher, rel) {
+			tests = append(tests, rel)
+		}
+	}
+	return tests
 }
 
 // addDecisions keeps records whose scope names the changed code. The changed

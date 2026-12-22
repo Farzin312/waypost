@@ -22,6 +22,7 @@ type changeInspection struct {
 	snap        *gitdiff.Snapshot
 	base        *repoview.View
 	plan        changeplan.Plan
+	verifyPlan  changeplan.Plan // what verify selects for this diff
 	complete    bool
 	untested    []string
 	gaps        []string
@@ -51,6 +52,8 @@ func inspectChange(store *repoview.Store, p *project.Snapshot, base string) (*ch
 	if err != nil {
 		return nil, err
 	}
+	raw := c.snap.Changes
+	c.snap.Changes, c.snap.AffectedPaths = projectPaths(p.View.Prefix, raw, c.snap.AffectedPaths)
 	var old changeplan.Side
 	if c.snap.MergeBaseError != "" {
 		c.gaps = append(c.gaps, c.snap.MergeBaseError)
@@ -76,9 +79,32 @@ func inspectChange(store *repoview.Store, p *project.Snapshot, base string) (*ch
 			c.gaps = append(c.gaps, "base snapshot unavailable: "+err.Error())
 		}
 	}
-	c.plan = changeplan.Create(old, changeplan.Side{Map: p.Map, Config: p.Config()}, c.snap.Changes, false, c.complete, false)
+	head := changeplan.Side{Map: p.Map, Config: p.Config()}
+	c.plan = changeplan.Create(old, head, c.snap.Changes, false, c.complete, false)
+	c.verifyPlan = c.plan
+	if p.View.Prefix != "" {
+		// verify still plans with paths from the Git root, and its digest does too.
+		c.verifyPlan = changeplan.Create(old, head, raw, false, c.complete, false)
+	}
 	c.untested = changeplan.Untested(c.plan.Changes, project.ProductionFile, project.TestFile)
 	return c, nil
+}
+
+// projectPaths makes Git root paths relative to a project in a subdirectory,
+// like the paths of its view, map and policy. Git already limits the diff to it.
+func projectPaths(prefix string, changes []gitdiff.Change, paths []string) ([]gitdiff.Change, []string) {
+	if prefix == "" {
+		return changes, paths
+	}
+	changes, paths = slices.Clone(changes), slices.Clone(paths)
+	for i := range changes {
+		changes[i].Path = strings.TrimPrefix(changes[i].Path, prefix)
+		changes[i].OldPath = strings.TrimPrefix(changes[i].OldPath, prefix)
+	}
+	for i := range paths {
+		paths[i] = strings.TrimPrefix(paths[i], prefix)
+	}
+	return changes, paths
 }
 
 // assess gathers the review signals. The guard scan is the only costly one, so

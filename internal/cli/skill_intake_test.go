@@ -215,3 +215,24 @@ func TestSkillFetchDoesNotGrantAuthorizationOrFollowLinks(t *testing.T) {
 		t.Fatalf("escaped repo: %v %v", entries, err)
 	}
 }
+
+func TestSkillIntakeEnforcesWordLimit(t *testing.T) {
+	dir, candidate := t.TempDir(), t.TempDir()
+	frozenFixture(t, dir, "agents_policy: {mode: enforce, max_skill_words: 50}\n")
+	raw := sampleSkill + strings.Repeat("word ", 60) + "\n"
+	mustWriteFile(t, filepath.Join(candidate, "SKILL.md"), raw)
+	serveSkill(t, map[string]string{"SKILL.md": raw})
+	installed := filepath.Join(dir, ".agents/skills/contracts/SKILL.md")
+	for _, args := range [][]string{{"vet", candidate}, {"fetch", skillRef}} {
+		if out := string(command(t, 1, "skills", args[0], args[1], "--dir", dir)); !strings.Contains(out, "FAIL") || !strings.Contains(out, "(limit 50)") {
+			t.Fatalf("%s: %s", args[0], out)
+		}
+		if _, err := os.Stat(installed); !os.IsNotExist(err) {
+			t.Fatalf("%s installed a rejected skill: %v", args[0], err)
+		}
+	}
+	command(t, 0, "skills", "fetch", "--force", "--dir", dir, skillRef)
+	if _, err := os.Stat(installed); err != nil {
+		t.Fatalf("--force did not install: %v", err)
+	}
+}

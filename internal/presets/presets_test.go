@@ -45,9 +45,15 @@ func TestReleasedPresetsAreImmutable(t *testing.T) {
 }
 
 func TestPresetReleasesOnlyAddTheirRule(t *testing.T) {
-	for _, release := range []struct{ from, to, rule string }{
-		{"1.3.0", "1.4.0", "consequential-fork-council"},
-		{"1.4.0", "1.5.0", "adaptive-review-loop"},
+	for _, release := range []struct {
+		from, to, rule string
+		reworded       [2]string // the one line of base that changed on purpose
+	}{
+		{from: "1.3.0", to: "1.4.0", rule: "consequential-fork-council"},
+		{from: "1.4.0", to: "1.5.0", rule: "adaptive-review-loop", reworded: [2]string{
+			`    summary: "Fix recurring issues at the source, automate deterministic checks, and inspect waypost skills before adding a procedural definition."`,
+			`    summary: "Fix a recurring mistake at its source and let a type, test or check catch it. If only judgement can, correct the skill line that allowed it instead of adding one. waypost skills --changed shows whether guidance grew."`,
+		}},
 	} {
 		for _, name := range Names() {
 			before, err := Resolve("builtin:" + name + "@" + release.from)
@@ -58,7 +64,13 @@ func TestPresetReleasesOnlyAddTheirRule(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := string(after.Raw)
+			got, want := string(after.Raw), strings.ReplaceAll(string(before.Raw), release.from+`"`, release.to+`"`)
+			if old := release.reworded[0]; name == "base" && old != "" {
+				if rule := "  - id: smallest-durable-remedy\n    kind: invariant\n" + old + "\n"; strings.Count(want, rule) != 1 {
+					t.Fatalf("smallest-durable-remedy does not hold the old summary:\n%s", want)
+				}
+				want = strings.Replace(want, old, release.reworded[1], 1)
+			}
 			if name == "base" {
 				start := strings.Index(got, "  - id: "+release.rule+"\n    kind: invariant\n")
 				end := strings.Index(got, "checks: []\n")
@@ -67,7 +79,7 @@ func TestPresetReleasesOnlyAddTheirRule(t *testing.T) {
 				}
 				got = got[:start] + got[end:]
 			}
-			if want := strings.ReplaceAll(string(before.Raw), release.from+`"`, release.to+`"`); got != want {
+			if got != want {
 				t.Errorf("%s changed beyond its version:\n%s", name, got)
 			}
 			if latest, stale := StaleUpgrade(before.Ref); !stale || latest != "builtin:"+name+"@"+LatestVersion {

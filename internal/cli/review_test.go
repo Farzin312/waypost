@@ -310,3 +310,71 @@ func TestReviewByteBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewExpandsProofTestGlobs(t *testing.T) {
+	dir := reviewFixture(t)
+	frozenFixture(t, dir, strings.NewReplacer("[api/api_test.go]", `["**/api_test.go"]`, "[web/web_test.go]", `["web/*_test.go"]`).Replace(reviewPolicy))
+	mustGit(t, dir, "add", "-A")
+	mustGit(t, dir, "commit", "-qm", "globs")
+	invariants := func() (out []string) {
+		for _, rule := range reviewJSON(t, dir).Invariants {
+			out = append(out, rule.ID)
+		}
+		return out
+	}
+	mustWriteFile(t, filepath.Join(dir, "api/api.go"), "package api\n\nvar X = 1\n")
+	if got := invariants(); !slices.Equal(got, []string{"api-contract", "no-surprises"}) {
+		t.Fatalf("api change: %v", got)
+	}
+	mustGit(t, dir, "checkout", "-q", "api/api.go")
+	mustWriteFile(t, filepath.Join(dir, "web/web.go"), "package web\n\nvar X = 1\n")
+	if got := invariants(); !slices.Equal(got, []string{"web-focus", "no-surprises"}) {
+		t.Fatalf("a rule proven by a glob elsewhere is left out: %v", got)
+	}
+	mustGit(t, dir, "checkout", "-q", "web/web.go")
+	mustWriteFile(t, filepath.Join(dir, "shared/shared.go"), "package shared\n\nvar X = 1\n")
+	if err := os.Remove(filepath.Join(dir, "api/api_test.go")); err != nil {
+		t.Fatal(err)
+	}
+	if got := invariants(); !slices.Equal(got, []string{"api-contract", "web-focus", "no-surprises"}) {
+		t.Fatalf("a dependent and a deleted proof test: %v", got)
+	}
+}
+
+// A project below the Git root owns its paths like any other project.
+func TestReviewOfNestedProject(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "apps/shop")
+	mustGit(t, root, "init", "-b", "main")
+	for _, rel := range []string{"api/api.go", "api/api_test.go", "web/web.go", "web/web_test.go"} {
+		mustWriteFile(t, filepath.Join(dir, rel), "package x\n")
+	}
+	mustWriteFile(t, filepath.Join(root, "outside.go"), "package x\n")
+	frozenFixture(t, dir, `components:
+  - {id: api, root: api, paths: ["api/**"]}
+  - {id: web, root: web, paths: ["web/**"]}
+  - {id: notes, root: ., paths: ["*", ".*"]}
+rules:
+  - {id: api-contract, kind: invariant, summary: Keep responses stable., verified_by: {tests: [api/api_test.go]}}
+  - {id: web-focus, kind: invariant, summary: Keep focus visible., verified_by: {tests: [web/web_test.go]}}
+`)
+	mustGit(t, root, "add", "-A")
+	mustGit(t, root, "commit", "-qm", "base")
+	mustGit(t, root, "mv", "apps/shop/api/api.go", "apps/shop/api/handler.go")
+	mustWriteFile(t, filepath.Join(dir, "api/new.go"), "package x\n\nvar X = 1\n")
+	mustWriteFile(t, filepath.Join(root, "outside.go"), "package x\n\nvar X = 1\n")
+	out := reviewJSON(t, dir)
+	if out.Tier != "focused" || !slices.Equal(codes(out), []string{"untested_components"}) || !slices.Equal(out.DirectComponents, []string{"api"}) ||
+		!slices.Equal(out.UntestedComponents, []string{"api"}) || len(out.Invariants) != 1 || out.Invariants[0].ID != "api-contract" {
+		t.Fatalf("%+v", out)
+	}
+	if tier := contextTier(t, dir); tier != "focused" {
+		t.Fatalf("context tier %q", tier)
+	}
+	// Context still predicts what verify runs, so its receipt stays fresh.
+	command(t, 0, "verify", "--dir", dir)
+	state := changedState(t, dir, "main")
+	if state.WorkState == nil || state.WorkState.Verification != "fresh" || !slices.Equal(state.AffectedPaths, []string{"api/api.go", "api/handler.go", "api/new.go"}) {
+		t.Fatalf("%+v, paths %v", state.WorkState, state.AffectedPaths)
+	}
+}

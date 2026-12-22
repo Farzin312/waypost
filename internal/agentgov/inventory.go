@@ -30,6 +30,7 @@ type Inventory struct {
 	stack       *stack
 	unmirrored  []Mirror
 	pages       []page
+	unread      string // the first guidance page left out of pages
 }
 
 // Mirror is a relative link that exposes a canonical definition to Claude Code.
@@ -71,6 +72,7 @@ func (i *Inventory) scanError(subject, message string) {
 		i.add("scan_incomplete", subject, "", message)
 	}
 	i.incomplete = true
+	i.markUnread(subject)
 }
 
 func Scan(view *repoview.View) *Inventory {
@@ -245,7 +247,11 @@ func (i *Inventory) inspectDefinition(category, id, rel, entry, dir string) {
 			} else {
 				i.remaining -= len(raw)
 				d.parse(raw, i.view)
-				i.addPage(rel, name, string(raw))
+				p := page{path: rel, owner: name, text: string(raw)}
+				if category == "skill" {
+					p.skillDir = path.Dir(rel)
+				}
+				i.addPage(p)
 			}
 		}
 	}
@@ -278,7 +284,7 @@ func (i *Inventory) scanReferences(d *definition) {
 		}
 		i.remaining -= len(raw)
 		d.hidden = appendHidden(d.hidden, rel, string(raw))
-		i.addPage(rel, key(d.Category, d.ID), string(raw))
+		i.addPage(page{path: rel, owner: key(d.Category, d.ID), text: string(raw), skillDir: path.Dir(d.Path), reference: true})
 	}
 }
 
