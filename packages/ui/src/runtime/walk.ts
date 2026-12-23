@@ -138,9 +138,10 @@ export async function walk(page: Page, look: () => Promise<void>): Promise<strin
     const count = await list.evaluate((l) => l.length);
     if (count && !parent) boxEnd = Date.now() + boxTime;
     for (let i = 0; i < count; i++) {
-      const box = await list.evaluateHandle((l, i) => l[i]!, i);
-      await explore(box);
-      await box.dispose();
+      // Boxes that stand side by side find each other: walking the first one may have been along this one already.
+      const box = (await list.evaluateHandle((l, { i, places }) => (places.has(l[i]!) ? null : l[i]!), { i, places })).asElement() as Box | null;
+      if (box) await explore(box);
+      await box?.dispose();
     }
     if (count && !parent) boxTime = Math.max(0, boxEnd - Date.now());
     await list.dispose();

@@ -51,6 +51,12 @@ const PAGES: Record<string, string> = {
      <script>addEventListener("scroll",()=>{document.querySelector(".world").style.transform="scale("+(1+Math.min(1,scrollY/1000))+")"})</script>`,
     `.stage{position:sticky;top:0;height:210px;overflow:hidden}.world{transform-origin:0 0}.turned{rotate:45deg;width:320px}`,
   ),
+  // Five galleries on one screen. Each picks a softer picture every time somebody starts it from the beginning again.
+  "/shelves": page(
+    [1, 2, 3, 4, 5].map((n) => `<div class="shelf" id="s${n}"><img src="/px/200x100/shelf${n}.png" width="200" height="100" alt=""><i></i></div>`).join("") +
+      `<script>const real=Element.prototype.scrollTo,starts={};Element.prototype.scrollTo=function(...a){if(this.className==="shelf"&&a[0]?.left===-1e7){const n=starts[this.id]=(starts[this.id]??0)+1;if(n>1)this.firstChild.src="/px/80x40/"+this.id+"-again"+n+".png"}return real.apply(this,a)}</script>`,
+    `.shelf{width:300px;height:110px;overflow-x:auto;display:flex}.shelf img{flex:none}.shelf i{flex:none;width:900px}`,
+  ),
   "/panel": page(
     `<div class="panel"><div style="height:3000px"></div><img class="deep" loading="lazy" src="/px/200x100/deep.png" width="320" height="160" alt=""></div>`,
     `.panel{height:80vh;overflow-y:auto}h1{margin:0}`,
@@ -245,6 +251,12 @@ describe.concurrent("waypost-ui probe: picture sharpness (real Chromium)", () =>
     expect(text).toMatch(/far\.png \(img\.far\) .* stretched 3\.00x/);
     expect(text).toMatch(/inner\.png .* stretched 3\.00x/);
     expect(text).not.toContain("near.png");
+  });
+
+  it("goes along each gallery once when several are on the screen together", async () => {
+    const { report, stderr } = await measure("/shelves", ["--screens", "1280x800@1"]);
+    expect(lines(report)).toEqual([]);
+    expect(stderr).toMatch(/: 5 picture\(s\) measured/);
   });
 
   it("applies selectors through a shadow host and refuses ones that mean nothing", async () => {
