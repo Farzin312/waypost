@@ -113,7 +113,7 @@ waypost init
 waypost init --ci --claude-md
 ```
 
-`waypost init` inspects your manifests, lockfiles (`pnpm`/`bun`/`yarn`/`npm`), `package.json` scripts, `.bounds/manifests/`, and `.agents/skills/` statically. It selects an exact 1.5.0 preset (`base`, `app-ts`, `app-ui`, or `polyglot-native`), writes `.waypost.yaml` and `.waypost.lock`, and inserts a compact pointer block into `AGENTS.md` (preserving your existing instructions).
+`waypost init` inspects your manifests, lockfiles (`pnpm`/`bun`/`yarn`/`npm`), `package.json` scripts, `.bounds/manifests/`, and `.agents/skills/` statically. It selects an exact 1.6.0 preset (`base`, `app-ts`, `app-ui`, or `polyglot-native`), writes `.waypost.yaml` and `.waypost.lock`, and inserts a compact pointer block into `AGENTS.md` (preserving your existing instructions).
 Starter checks use declared package scripts, Go and Cargo manifests, and Python
 test and Ruff configuration. A complete source scan seeds `enforce` when clean
 or `ratchet` with a tracked baseline when it finds existing violations.
@@ -285,8 +285,8 @@ recorded in their locks. CI and historical reads resolve file parents inside
 the selected repository snapshot.
 
 ```bash
-waypost upgrade --to builtin:app-ts@1.5.0 --dry-run
-waypost upgrade --to builtin:app-ts@1.5.0 --apply
+waypost upgrade --to builtin:app-ts@1.6.0 --dry-run
+waypost upgrade --to builtin:app-ts@1.6.0 --apply
 ```
 
 Remote presets are cached content-addressed under `$WAYPOST_CACHE_DIR` (or `~/.cache/waypost/presets/<sha256>.yaml`), strictly verified against `.waypost.lock` in `--mode ci`, `--frozen`, or `--offline`, and prohibited from extending local filesystem paths.
