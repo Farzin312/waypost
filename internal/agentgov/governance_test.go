@@ -497,3 +497,76 @@ func TestNextReviewMovesWhenACrutchExpires(t *testing.T) {
 		t.Error("no policy has no review date")
 	}
 }
+
+func TestPinnedModel(t *testing.T) {
+	const want = "do not pin a model in a repo skill or subagent; describe what the job needs and let routing pick the latest model"
+	for _, tc := range []struct {
+		name, field string
+		pinned      bool
+	}{
+		{"omitted", "", false},
+		{"inherit", "model: inherit\n", false},
+		{"blank", "model: ''\n", false},
+		{"full name", "model: claude-opus-5-5\n", true},
+		{"alias", "model: opus\n", true},
+		{"other family", "model: gpt-6.3-astra\n", true},
+	} {
+		for subject, rel := range map[string]string{"skill:demo": ".agents/skills/demo/SKILL.md", "agent:demo": ".agents/agents/demo.md"} {
+			t.Run(tc.name+" "+subject, func(t *testing.T) {
+				root := t.TempDir()
+				cfg := loadPolicy(t, root, `agents_policy: {mode: enforce}
+skills:
+  - {id: demo, source: repo, kind: invariant}
+agents:
+  - {id: demo, kind: invariant, purpose: context-isolation}
+`)
+				for _, file := range []string{".agents/skills/demo/SKILL.md", ".agents/agents/demo.md"} {
+					field := ""
+					if file == rel {
+						field = tc.field
+					}
+					put(t, root, file, skill("demo", "Check contracts.", field, "Body\n"))
+				}
+				r, _ := Inspect(worktree(t, root), cfg, nil, time.Now())
+				if !tc.pinned {
+					if len(r.Findings) != 0 || r.Blocking != 0 {
+						t.Fatalf("findings = %+v", r.Findings)
+					}
+					return
+				}
+				if len(r.Findings) != 1 || r.Blocking != 1 || r.Findings[0].Code != "pinned_model" ||
+					r.Findings[0].Subject != subject || !strings.Contains(r.Findings[0].Message, want) {
+					t.Fatalf("blocking = %d, findings = %+v", r.Blocking, r.Findings)
+				}
+			})
+		}
+	}
+}
+
+func TestPinnedModelBaselineCoversOnlyTheRecordedModel(t *testing.T) {
+	report := func(model string) Report {
+		root := t.TempDir()
+		put(t, root, ".agents/agents/demo.md", skill("demo", "Check contracts.", "model: "+model+"\n", "Body\n"))
+		r, _ := Inspect(worktree(t, root), &config.Config{}, nil, time.Now())
+		return r
+	}
+	entry := func(r Report) BaselineEntry {
+		found := findingsFor(r, "pinned_model")
+		if len(found) != 1 {
+			t.Fatalf("findings = %+v", r.Findings)
+		}
+		return found[0].BaselineEntry
+	}
+	old := report("opus")
+	raw, err := json.Marshal(old.CurrentBaseline())
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := ParseBaseline(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !baseline.Allows(entry(old)) || baseline.Allows(entry(report("sonnet"))) {
+		t.Fatalf("baseline = %+v", baseline)
+	}
+}

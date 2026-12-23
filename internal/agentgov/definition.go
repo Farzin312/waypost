@@ -24,7 +24,7 @@ type definition struct {
 	lines, words, descriptionChars, colorCount, prohibitionCount int
 	unknown, tools, skills, invalidReferences                    []string
 	err                                                          string
-	digest                                                       string
+	digest, model                                                string
 	hidden                                                       []hiddenText
 }
 
@@ -60,7 +60,7 @@ func appendHidden(out []hiddenText, rel, text string) []hiddenText {
 
 var skillFields = map[string]string{
 	"name": "!!str", "description": "!!str", "license": "!!str", "compatibility": "!!str",
-	"metadata": "strings", "allowed-tools": "!!str", "argument-hint": "!!str",
+	"metadata": "strings", "allowed-tools": "!!str", "argument-hint": "!!str", "model": "!!str",
 	"disable-model-invocation": "!!bool", "user-invocable": "!!bool",
 }
 var agentFields = map[string]string{
@@ -169,6 +169,8 @@ func (d *definition) parseHeader(header string) error {
 			if utf8.RuneCountInString(v.Value) > 500 {
 				invalid = append(invalid, k)
 			}
+		case "model":
+			d.model = strings.TrimSpace(v.Value)
 		case "tools":
 			d.tools = values(v)
 		case "skills":

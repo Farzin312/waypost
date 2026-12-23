@@ -36,6 +36,8 @@ Start with `on-demand`. An `auto` description needs explicit **Use when** and **
 
 The defaults allow eight skills, four agents, four automatic entries in total, and 320 description characters. Skills have a 160-line default cap with an advisory above 120 lines. Agents have a 120-line cap.
 
+Leave `model` out of the frontmatter, or set it to `inherit`. Any other value is a blocking `pinned_model` finding, because a named model goes stale when a newer one ships. Describe what the job needs and let routing pick the latest model.
+
 ## Keep the reading short
 
 A line can hold a whole page, so `waypost skills` also counts words. It separates what every session loads (`AGENTS.md`, `CLAUDE.md` and descriptions) from what a skill loads when used and what an agent opens on demand. Three findings are advice and never block:

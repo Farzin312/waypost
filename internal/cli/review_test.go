@@ -294,7 +294,7 @@ func TestReviewNeverHidesMissingAttribution(t *testing.T) {
 func TestReviewFallsBackToPresetInvariants(t *testing.T) {
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-b", "main")
-	frozenFixture(t, dir, "extends: builtin:base@1.5.0\n")
+	frozenFixture(t, dir, "extends: builtin:base@1.6.0\n")
 	mustGit(t, dir, "add", "-A")
 	mustGit(t, dir, "commit", "-qm", "base")
 	mustWriteFile(t, filepath.Join(dir, "stray.go"), "package stray\n")

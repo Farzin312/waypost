@@ -1,0 +1,52 @@
+schema_version: "1"
+name: builtin-base
+preset_version: "1.6.0"
+description: "Minimal language-agnostic agent-first delivery baseline."
+policy:
+  fail_closed_on_unmapped: true
+  require_frozen_lock_in_ci: true
+  enforce_base_floor_in_ci: true
+  trust_paths:
+    - ".waypost.yaml"
+    - ".waypost.lock"
+    - ".github/workflows/**"
+    - "**/AGENTS.md"
+    - "**/CLAUDE.md"
+    - ".agents"
+    - ".agents/**"
+    - ".claude"
+    - ".claude/**"
+    - ".waypost.agents-baseline.json"
+  max_context_items: 50
+rules:
+  - id: verify-before-claim
+    kind: invariant
+    summary: "Never claim a task is complete without a fresh verification receipt matching the current tree."
+  - id: honest-statuses
+    kind: invariant
+    summary: "Report PASS, FAIL, WARN, and SKIP distinctly; skipped or unavailable required checks never pass."
+  - id: trust-boundary-escalation
+    kind: invariant
+    summary: "Edits to policy, lockfiles, workflows, or trust paths escalate to full repository verification."
+  - id: bounded-context-first
+    kind: crutch
+    summary: "Run `waypost context --changed` before broad repository greps to orient on component boundaries and reverse dependents."
+    review_after: "2027-06-01"
+  - id: behavioral-seam-testing
+    kind: invariant
+    summary: "Reproduce bugs at the nearest behavioral seam, observe the failure where feasible, and retain the regression test. Ship behavioral seam tests for behavior changes."
+  - id: smallest-durable-remedy
+    kind: invariant
+    summary: "Fix a recurring mistake at its source and let a type, test or check catch it. If only judgement can, correct the skill line that allowed it instead of adding one. waypost skills --changed shows whether guidance grew."
+  - id: preflight-before-adoption
+    kind: invariant
+    summary: "Before adopting third-party skills, templates, or tools, vet compatibility and bloat with waypost skills vet and waypost doctor."
+  - id: consequential-fork-council
+    kind: invariant
+    summary: "Before committing to a hard-to-reverse fork with multiple defensible options (architecture, UX, storytelling, strategy) that no single test settles, weigh independent perspectives using the latest frontier models across families (never locking skills, subagents, or council seats to an older model version), avoid watered-down averages, and record the choice, rejected options, and what would reopen it."
+  - id: adaptive-review-loop
+    kind: invariant
+    summary: "Before claiming completion on risky, untested, UI/media, or cross-component work, run waypost review; skip when tier is none, otherwise run a bounded independent review (reproduce findings before editing, fix confirmed defects, re-verify, max 2 passes) using the project's matching invariants and skills."
+checks: []
+skills: []
+providers: []

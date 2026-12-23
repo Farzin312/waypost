@@ -39,7 +39,7 @@ printf 'schema_version: "1"\n' > "$3/ui/contract.v1.yaml"
 	mustWriteFile(t, filepath.Join(dir, "apps/api/migrations/0001.sql"), "CREATE TABLE items (id int);\n")
 	command(t, 0, "init", "--dir", dir, "--ci")
 	cfg := effectiveConfig(t, dir)
-	if cfg.Extends != "builtin:app-ui@1.5.0" || cfg.GuardPolicy.Mode != "enforce" {
+	if cfg.Extends != "builtin:app-ui@1.6.0" || cfg.GuardPolicy.Mode != "enforce" {
 		t.Fatalf("unexpected starter policy: %+v", cfg)
 	}
 	for _, trust := range []string{"ui/contract.v1.yaml", "**/ui/contract.v1.yaml", ".waypost-ui.baseline.json", "**/.waypost-ui.baseline.json", "apps/api/migrations/**"} {

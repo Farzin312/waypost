@@ -1,7 +1,18 @@
 # Growing With Newer AI Models & Agents
 
-## Unreleased
+## v0.12.0
 
+- `pinned_model` blocks a repository skill or agent whose frontmatter sets
+  `model` to anything except `inherit`. A pin goes stale with the next model
+  release, so describe the job and let routing choose. `skills vet` and
+  `skills fetch` apply it too. A ratchet baseline can record an existing pin,
+  but not a move to another model.
+- Skills may now say `model: inherit`. Before, any `model` field in a skill was
+  reported as `unknown_frontmatter`.
+- Preset 1.6.0 rewords `consequential-fork-council`: use the latest frontier
+  models across families and never lock a skill, subagent or council seat to an
+  older version. Presets 1.0.0 to 1.5.0, schemas and resolver version 1 are
+  unchanged.
 - Without `--base`, `review`, `context`, `graph` and local `verify` compare a
   work branch with the shared branch it left most recently: `main`, `master`,
   `dev`, `develop` or a remote's default branch, on any remote. Before, a pushed

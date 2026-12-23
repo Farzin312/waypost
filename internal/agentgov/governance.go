@@ -321,6 +321,11 @@ func (r *Report) checkDefinition(name string, d definition, m metadata, managed 
 	for _, field := range d.unknown {
 		r.add("unknown_frontmatter", name, field, fmt.Sprintf("%s has unsupported frontmatter field %q", d.Path, field), 1, false)
 	}
+	// "inherit" follows the session, so it never goes stale. The model is part of
+	// the fingerprint, so a baseline cannot cover a move from one pin to another.
+	if d.model != "" && d.model != "inherit" {
+		r.add("pinned_model", name, d.model, fmt.Sprintf("%s sets model %q: do not pin a model in a repo skill or subagent; describe what the job needs and let routing pick the latest model", d.Path, d.model), 1, false)
+	}
 	lineLimit := 120
 	if d.Category == "skill" {
 		lineLimit = *limits.MaxSkillLines

@@ -44,7 +44,7 @@ pins:
 	if err != nil || !report.Offline || report.SchemaVersion != "1" {
 		t.Fatalf("report: %+v, %v", report, err)
 	}
-	if !slices.Equal(report.StalePresets, []StalePreset{{"builtin:base@1.1.0", "builtin:base@1.5.0"}}) {
+	if !slices.Equal(report.StalePresets, []StalePreset{{"builtin:base@1.1.0", "builtin:base@1.6.0"}}) {
 		t.Errorf("stale presets: %+v", report.StalePresets)
 	}
 	want := []Crutch{{"rule", "old-rule", "2025-03-31"}, {"skill", "old-skill", "2025-03-31"}, {"agent", "old-agent", "2025-03-31"}}
@@ -165,7 +165,7 @@ func TestFloatingPresetIsJudgedByItsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, err := run()
-	if err != nil || !slices.Equal(report.StalePresets, []StalePreset{{"builtin:base@1.1.0", "builtin:base@1.5.0"}}) {
+	if err != nil || !slices.Equal(report.StalePresets, []StalePreset{{"builtin:base@1.1.0", "builtin:base@1.6.0"}}) {
 		t.Fatalf("locked at 1.1.0: %+v, %v", report, err)
 	}
 	valid, err := os.ReadFile(filepath.Join(dir, lockfile.LockFileName))

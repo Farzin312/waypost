@@ -67,7 +67,7 @@ func baselineCode(code string) bool {
 	case "invalid_definition", "unknown_frontmatter", "missing_metadata", "missing_definition", "invalid_scope",
 		"case_collision", "invalid_mirror", "mirror_copy", "mirror_orphan", "trigger_bounds", "trigger_collision",
 		"inventory_budget", "description_size", "definition_size", "missing_review_date", "superseded_definition",
-		"agent_tools", "agent_preload":
+		"agent_tools", "agent_preload", "pinned_model":
 		return true
 	default:
 		return false
