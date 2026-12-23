@@ -1,4 +1,4 @@
-# Waypost Architecture (v1 Contract · CLI v0.12.0)
+# Waypost Architecture (v1 Contract · CLI v0.13.0)
 
 Waypost is a single-binary, pure-Go (`CGO_ENABLED=0`) control plane for **agent-first repositories**. It replaces vendored per-repo delivery scripts and bloated passive markdown rules with small, deterministic, offline-first primitives:
 
@@ -7,7 +7,7 @@ Waypost is a single-binary, pure-Go (`CGO_ENABLED=0`) control plane for **agent-
 3. **Agent Skill/Guard Governance & Optional UI/Video Gates** (`waypost skills`, `waypost guard`, `waypost ui`, `waypost video`)
 4. **Fail-Closed Verification & Provenance Receipts** (`waypost verify` → `receipt.v1.json`)
 
-## Surface & Modularity (v0.12.0)
+## Surface & Modularity (v0.13.0)
 
 Waypost preserves the v1 schema contract (`schema_version: "1"`, `resolver_version: "1"`) while growing cleanly through pure-Go, boundary-checked internal packages (`waypost-boundaries` enforced on itself with zero cycles):
 
@@ -44,4 +44,4 @@ Target applications remain in whatever language best fits their domain (TypeScri
 
 ## Independent Versioning for Clean Rollback
 
-`cli_version`, `schema_version`, and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock`, and `receipt.v1.json`. Because CLI releases like `v0.12.0` preserve `schema_version: "1"` and `resolver_version: "1"` while keeping older embedded presets byte-immutable (`1.0.0`–`1.6.0`), existing locks remain valid and `git revert` always restores the previous verified state cleanly.
+`cli_version`, `schema_version`, and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock`, and `receipt.v1.json`. Because CLI releases like `v0.13.0` preserve `schema_version: "1"` and `resolver_version: "1"` while keeping older embedded presets byte-immutable (`1.0.0`–`1.6.0`), existing locks remain valid and `git revert` always restores the previous verified state cleanly.

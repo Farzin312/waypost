@@ -34,7 +34,7 @@ Skill intake downloads only the pinned `SKILL.md` and directly linked
 It never runs scripts or hooks. The optional `sha256` pins the installed
 `SKILL.md`, and `version` records the source repository and short commit ID.
 
-Waypost 0.6.2 through 0.10.0 carry the UI 0.3.1 source and npm lockfile from
+Waypost 0.13.0 carries the UI 0.4.0 source and npm lockfile from
 [`packages/ui`](../packages/ui) in the Go binary. It excludes npm dependencies,
 tests, browsers and built assets. A fresh UI setup needs npm and a compatible
 Node release (22.22.2+, 24.15+ or 26+). The installer builds in isolation with
@@ -43,7 +43,7 @@ before publishing the cache under a digest of the bundled files. Version and
 help are lightweight. Run `waypost ui static` in an initialized project to
 exercise the actual checker.
 
-Use this bundled install for the locked dependency set. UI 0.3.1 uses
+Use this bundled install for the locked dependency set. UI 0.4.0 uses
 `@google/design.md` 0.5.0 and pins a patched `glob` through an npm override on
 `@bundled-es-modules/glob`. Installing a tarball as another project's dependency
 does not apply its npm overrides. Audit that dependency tree separately.
