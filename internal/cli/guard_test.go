@@ -80,6 +80,10 @@ printf 'schema_version: "1"\n' > "$3/ui/contract.v1.yaml"
 		!strings.Contains(string(command(t, 0, "context", "--dir", dir, "--changed")), uiGuidance) {
 		t.Fatalf("missing UI context guidance: %+v", ctx)
 	}
+	mustWriteFile(t, filepath.Join(dir, "apps/web/src/view.tsx"), "export default function View() { return <img src={hero} alt=\"\" /> }\n")
+	if err := json.Unmarshal(command(t, 0, "context", "--dir", dir, "--changed", "--format", "json"), &ctx); err != nil || ctx.UIGuidance != uiGuidance+pictureGuidance {
+		t.Fatalf("missing picture guidance: %q %v", ctx.UIGuidance, err)
+	}
 	var binResult struct{ Path, Source string }
 	if err := json.Unmarshal(command(t, 0, "ui", "ensure", "--offline", "--format", "json"), &binResult); err != nil || binResult.Path != shim || binResult.Source != "path" {
 		t.Fatalf("ui ensure: %+v, %v", binResult, err)

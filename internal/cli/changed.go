@@ -102,6 +102,9 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 			result.SelectedChecks = append(result.SelectedChecks, check.Check.ID)
 			if check.Check.RequiresBin == "waypost-ui" || strings.HasPrefix(strings.TrimSpace(check.Check.Command), "waypost-ui static") {
 				result.UIGuidance = uiGuidance
+				if len(change.pictureSurface()) > 0 {
+					result.UIGuidance += pictureGuidance
+				}
 			}
 		}
 	}

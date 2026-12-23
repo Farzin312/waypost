@@ -134,7 +134,10 @@ const HEADER = `# waypost-ui contract (schema_version "1") — https://github.co
 # component library: raw colors are only checked outside tokens.sources and art_slots.
 #   art_slots: path globs, directories, or component names where bespoke visuals stay 100% free.
 #   shells:    files that own top-level <header>/<nav> chrome; page routes must not re-create it.
-#   budgets:   runtime census limits used by \`waypost-ui probe\`.`;
+#   budgets:   runtime census limits used by \`waypost-ui probe\`.
+#   probe.sharpness: \`probe\` also measures every picture, film and canvas on a large laptop, a monitor and a phone.
+#              Change it when people enlarge pictures or a camera moves into them:
+#              probe: { sharpness: { zoom: [{ selector: ".map img", factor: 2 }] } }`;
 
 export const WAYPOST_SNIPPET = `checks:
   - id: ui-static

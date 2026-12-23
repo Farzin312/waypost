@@ -3,6 +3,7 @@ package verify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,9 +13,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/changeplan"
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/gitdiff"
+	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/shellcmd"
 	"github.com/Farzin312/waypost/internal/uiprovision"
@@ -26,23 +29,57 @@ type handoff struct {
 	uiError          error
 }
 
-func (h *handoff) resolveUI(ctx context.Context, local, offline bool) func() {
+// resolveUI finds the waypost-ui that the checks run. With sharpness, a contract
+// has picture settings: a release that cannot read them would pass any of them.
+func (h *handoff) resolveUI(ctx context.Context, local, offline, sharpness bool) func() {
+	none := func() {}
+	opts := uiprovision.Options{Mode: "local", Context: ctx}
+	tooOld := func(version string) error {
+		return fmt.Errorf("probe.sharpness in the UI contract needs waypost-ui 0.4.0, and this is %s: run waypost-ui upgrade, or update the version CI installs", version)
+	}
 	if bin, err := exec.LookPath(uiprovision.Binary); err == nil {
-		_, _, h.uiError = uiprovision.CheckVersion(ctx, bin)
-		return func() {}
+		version, _, err := uiprovision.CheckVersion(ctx, bin)
+		if err != nil || !sharpness || (uiprovision.Result{Version: version}).SupportsSharpness() {
+			h.uiError = err
+			return none
+		}
+		h.uiError = tooOld(version)
+		opts.Bundled = true
 	}
 	// Offline and CI receipts rely on PATH only, never a machine-local cache.
 	if !local || offline {
-		return func() {}
+		return none
 	}
-	result, err := uiprovision.Ensure(uiprovision.Options{Mode: "local", Context: ctx})
+	result, err := uiprovision.Ensure(opts)
+	if err == nil && sharpness && !result.SupportsSharpness() {
+		err = tooOld(result.Version)
+	}
 	if err != nil {
-		h.uiError = err
-		return func() {}
+		h.uiError = errors.Join(h.uiError, err)
+		return none
 	}
 	var cleanup func()
 	h.uiPath, cleanup, h.uiError = uiprovision.WithPath(result.Path)
 	return cleanup
+}
+
+// usesSharpness looks at the trusted base as well, because a change can also
+// take the settings out.
+func usesSharpness(snapshots ...*project.Snapshot) bool {
+	for _, snap := range snapshots {
+		if snap == nil {
+			continue
+		}
+		for rel := range snap.View.Files {
+			if rel != agentgov.UIContractPath && !strings.HasSuffix(rel, "/"+agentgov.UIContractPath) {
+				continue
+			}
+			if raw, err := snap.View.Read(rel, 1<<20); err == nil && uiprovision.UsesSharpness(raw) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func handoffFile(snap *gitdiff.Snapshot) (handoff, func(), error) {

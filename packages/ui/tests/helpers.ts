@@ -1,4 +1,4 @@
-import { afterEach } from "vitest";
+import { afterAll } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,8 +9,9 @@ export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 export const CLI = path.join(REPO_ROOT, "dist/cli.js");
 
 // A parallel suite or another checkout may own other wpui-* directories.
+// Removed once per file, because cases of one file may run side by side.
 const fixtures = new Set<string>();
-afterEach(() => {
+afterAll(() => {
   for (const dir of fixtures) fs.rmSync(dir, { recursive: true, force: true });
   fixtures.clear();
 });

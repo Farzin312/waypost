@@ -49,6 +49,7 @@ type ReviewOutput struct {
 	Decisions            []reviewDecision          `json:"decisions,omitempty"`
 	Skills               []reviewDefinition        `json:"skills,omitempty"`
 	Agents               []reviewDefinition        `json:"agents,omitempty"`
+	PictureCheck         string                    `json:"picture_check,omitempty"`
 	Guidance             string                    `json:"guidance,omitempty"`
 	LoopRule             string                    `json:"loop_rule,omitempty"`
 	CoverageGaps         []string                  `json:"coverage_gaps,omitempty"`
@@ -130,6 +131,9 @@ func (c *changeInspection) review() *ReviewOutput {
 	}
 	if out.Tier != changeplan.ReviewNone {
 		out.LoopRule = reviewLoopRule
+		if out.because("picture_surface") {
+			out.PictureCheck = c.pictureCheck()
+		}
 		out.addInvariants(c)
 		out.addDecisions(c)
 		out.addDefinitions(c)
@@ -302,14 +306,15 @@ func (r *ReviewOutput) wants(words []string) bool {
 	has := func(list []string) bool {
 		return slices.ContainsFunc(words, func(word string) bool { return slices.Contains(list, word) })
 	}
-	because := func(code string) bool {
-		return slices.ContainsFunc(r.Reasons, func(reason changeplan.ReviewReason) bool { return reason.Code == code })
-	}
-	ui, media := because("ui_surface"), because("media_surface")
+	ui, media := r.because("ui_surface") || r.because("picture_surface"), r.because("media_surface")
 	if visual, film := has(visualWords), has(mediaWords); visual || film {
 		return visual && (ui || media) || film && media
 	}
 	return has(reviewWords) || has(securityWords) && r.Tier == changeplan.ReviewDeep
+}
+
+func (r *ReviewOutput) because(code string) bool {
+	return slices.ContainsFunc(r.Reasons, func(reason changeplan.ReviewReason) bool { return reason.Code == code })
 }
 
 func definitionAt(rel string) (category, id string) {
@@ -460,6 +465,9 @@ func renderReview(w io.Writer, r *ReviewOutput) {
 				fmt.Fprintf(w, "- %s (%s) %s\n", d.ID, d.Path, d.Description)
 			}
 		}
+	}
+	if r.PictureCheck != "" {
+		fmt.Fprintf(w, "Pictures %s\n", r.PictureCheck)
 	}
 	if r.Guidance != "" {
 		fmt.Fprintln(w, r.Guidance)

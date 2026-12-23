@@ -53,6 +53,31 @@ export interface Crutch {
   review_after: string;
 }
 
+/** A real screen: CSS pixels, density, and how far the browser is zoomed in. */
+export interface SharpnessScreen {
+  width: number;
+  height: number;
+  density: number;
+  zoom: number;
+  label: string;
+}
+
+/** What this product asks of its pictures, films and canvases (`probe.sharpness`). */
+export interface SharpnessSettings {
+  enabled: boolean;
+  screens: SharpnessScreen[];
+  /** Screen pixels one file pixel may cover before the picture is reported. */
+  max_stretch: number;
+  /** Densities above this count as this: more pixels per point cannot be seen at reading distance. */
+  max_density: number;
+  /** Pictures shown smaller than this on both sides are left out (CSS pixels). */
+  min_size: number;
+  /** Pictures people enlarge, or that a camera moves into further than the scroll shows. */
+  zoom: Array<{ selector: string; factor: number }>;
+  /** Pictures that are meant to be soft. */
+  ignore: string[];
+}
+
 export interface Contract {
   schema_version: "1";
   framework: Framework;
@@ -75,7 +100,7 @@ export interface Contract {
   ignore: string[];
   css: { strict_properties: string[] };
   design_md: string;
-  probe: { base_url: string; art_selectors: string[]; max_focus_steps: number };
+  probe: { base_url: string; art_selectors: string[]; max_focus_steps: number; sharpness: SharpnessSettings };
 }
 
 export const DEFAULT_BUDGETS: Budgets = {
@@ -89,6 +114,24 @@ export const DEFAULT_BUDGETS: Budgets = {
 };
 
 export const DEFAULT_VIEWPORTS = ["1440x900", "390x844"];
+
+/** A large laptop, a desk monitor and a phone: together they catch what one screen hides. */
+export const DEFAULT_SCREENS = ["1728x1117@2", "2560x1440@1", "390x844@3"];
+
+const SCREEN_RE = /^(\d{3,5})x(\d{3,5})@(\d(?:\.\d+)?)(?:\s+zoom\s+(\d{3})%)?$/;
+
+/** `1728x1117@2`, or `1728x1117@2 zoom 150%` for a page people enlarge in the browser. */
+export function parseScreen(spec: string): SharpnessScreen {
+  const m = SCREEN_RE.exec(spec.trim());
+  const density = Number(m?.[3]);
+  const zoom = Number(m?.[4] ?? 100) / 100;
+  if (!m || Number(m[1]) < 200 || Number(m[2]) < 200 || density < 1 || zoom < 1 || zoom > 5) throw new Error(`invalid screen "${spec}" (expected e.g. 1728x1117@2 or 1728x1117@2 zoom 150%)`);
+  return { width: Number(m[1]), height: Number(m[2]), density, zoom, label: spec.trim().replace(/\s+/g, " ") };
+}
+
+export function defaultSharpness(): SharpnessSettings {
+  return { enabled: true, screens: DEFAULT_SCREENS.map(parseScreen), max_stretch: 1.25, max_density: 2, min_size: 40, zoom: [], ignore: [] };
+}
 
 export const DEFAULT_STRICT_PROPERTIES = ["/color$/", "fill", "stroke"];
 
@@ -110,7 +153,7 @@ export function defaultContract(overrides: Partial<Contract> = {}): Contract {
     ignore: [],
     css: { strict_properties: [...DEFAULT_STRICT_PROPERTIES] },
     design_md: "DESIGN.md",
-    probe: { base_url: "", art_selectors: [], max_focus_steps: 15 },
+    probe: { base_url: "", art_selectors: [], max_focus_steps: 15, sharpness: defaultSharpness() },
     ...overrides,
   };
 }
@@ -182,6 +225,51 @@ function strArray(v: unknown, where: string, problems: string[]): string[] {
     return [];
   }
   return v as string[];
+}
+
+/** `probe.sharpness`: false (or off) switches the check off; a mapping changes single settings. */
+function parseSharpness(raw: unknown, problems: string[]): SharpnessSettings {
+  const s = defaultSharpness();
+  const at = "probe.sharpness";
+  if (raw === undefined || raw === null || raw === true) return s;
+  if (raw === false || raw === "off") return { ...s, enabled: false };
+  if (!isObj(raw)) {
+    problems.push(`${at} must be off or a mapping`);
+    return s;
+  }
+  const number = (key: "max_stretch" | "max_density" | "min_size", min: number) => {
+    const v = raw[key];
+    if (v === undefined || v === null) return;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < min) problems.push(`${at}.${key} must be a number of at least ${min}`);
+    else s[key] = v;
+  };
+  number("max_stretch", 1);
+  number("max_density", 1);
+  number("min_size", 0);
+  if (raw.screens !== undefined && raw.screens !== null) {
+    const specs = strArray(raw.screens, `${at}.screens`, problems);
+    if (Array.isArray(raw.screens) && !raw.screens.length) problems.push(`${at}.screens needs at least one screen (or set ${at}: off)`);
+    s.screens = specs.flatMap((spec) => {
+      try {
+        return [parseScreen(spec)];
+      } catch (err) {
+        problems.push(`${at}.screens: ${(err as Error).message}`);
+        return [];
+      }
+    });
+  }
+  if (raw.zoom !== undefined && raw.zoom !== null) {
+    if (!Array.isArray(raw.zoom)) problems.push(`${at}.zoom must be a list of { selector, factor }`);
+    else
+      raw.zoom.forEach((z, i) => {
+        if (!isObj(z) || typeof z.selector !== "string" || !z.selector.trim() || typeof z.factor !== "number" || !(z.factor >= 1 && z.factor <= 10))
+          problems.push(`${at}.zoom[${i}] needs a "selector" and a "factor" from 1 to 10`);
+        else s.zoom.push({ selector: z.selector, factor: z.factor });
+      });
+  }
+  s.ignore = strArray(raw.ignore, `${at}.ignore`, problems);
+  for (const key of Object.keys(raw)) if (!["screens", "max_stretch", "max_density", "min_size", "zoom", "ignore"].includes(key)) problems.push(`${at}: unknown key "${key}"`);
+  return s;
 }
 
 /** Parse + validate a contract document. Throws ContractError with every problem found. */
@@ -357,6 +445,7 @@ export function parseContract(text: string, source = DEFAULT_CONTRACT_PATH): Con
         if (typeof n !== "number" || n < 0 || !Number.isInteger(n)) problems.push("probe.max_focus_steps must be a non-negative integer");
         else c.probe.max_focus_steps = n;
       }
+      c.probe.sharpness = parseSharpness(raw.probe.sharpness, problems);
     }
   }
   for (const route of c.routes) {

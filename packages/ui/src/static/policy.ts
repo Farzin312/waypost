@@ -172,6 +172,23 @@ export function checkPolicyFloor(opts: {
   if (contract.probe.max_focus_steps < base.probe.max_focus_steps)
     f("policy_floor_budget_loosened", "error", `probe.max_focus_steps lowered from ${base.probe.max_focus_steps} to ${contract.probe.max_focus_steps} vs ${ref}.`);
 
+  const was = base.probe.sharpness;
+  const now = contract.probe.sharpness;
+  const softer = (what: string) => f("policy_floor_budget_loosened", "error", `probe.sharpness ${what} vs ${ref}, so blurry pictures can pass.`);
+  if (was.enabled && !now.enabled) softer("was switched off");
+  else if (was.enabled) {
+    if (now.max_stretch > was.max_stretch) softer(`max_stretch rose from ${was.max_stretch} to ${now.max_stretch}`);
+    if (now.max_density < was.max_density) softer(`max_density fell from ${was.max_density} to ${now.max_density}`);
+    if (now.min_size > was.min_size) softer(`min_size rose from ${was.min_size} to ${now.min_size}`);
+    const lost = was.screens.filter((s) => !now.screens.some((n) => n.width === s.width && n.height === s.height && n.density === s.density && n.zoom === s.zoom));
+    if (lost.length) softer(`no longer measures ${lost.map((s) => s.label).join(", ")}`);
+    for (const z of was.zoom) {
+      const factor = now.zoom.find((n) => n.selector === z.selector)?.factor ?? 1;
+      if (factor < z.factor) softer(`zoom for "${z.selector}" fell from ${z.factor} to ${factor}`);
+    }
+    for (const s of now.ignore) if (!was.ignore.includes(s)) softer(`now ignores "${s}"`);
+  }
+
   // --- scope expansion ---------------------------------------------------------------------------
   for (const slot of contract.art_slots) {
     if (!base.art_slots.includes(slot)) f("policy_floor_art_slot_added", "error", `New art slot "${slot}" (raw visuals allowed there) widens the exempt scope. Reviewers: confirm it is bespoke art.`);

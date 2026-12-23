@@ -47,6 +47,7 @@ func TestAssessTiers(t *testing.T) {
 		{"three components", Plan{Impact: compmap.Impact{DirectComponents: []string{"a", "b", "c"}}}, ReviewSignals{}, ReviewFocused, []string{"cross_component_impact"}},
 		{"ui", Plan{Impact: one}, ReviewSignals{UISurface: []string{"a.tsx"}}, ReviewFocused, []string{"ui_surface"}},
 		{"media", Plan{Impact: one}, ReviewSignals{MediaSurface: []string{"episodes/a.md"}}, ReviewFocused, []string{"media_surface"}},
+		{"pictures", Plan{Impact: one}, ReviewSignals{PictureSurface: []string{"public/hero.webp"}}, ReviewFocused, []string{"picture_surface"}},
 		{"incomplete", Plan{}, ReviewSignals{PlanIncomplete: true}, ReviewFocused, []string{"incomplete_plan"}},
 
 		{"deep keeps focused reasons", review("trust_path"), ReviewSignals{Untested: []string{"api"}, UISurface: []string{"a.tsx"}}, ReviewDeep,

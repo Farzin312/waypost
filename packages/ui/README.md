@@ -14,8 +14,8 @@ library. Bespoke visuals stay 100% free through `art_slots`.
   ratchet, and a CI base-branch policy floor.
 - **`probe`** — real headless Chromium (Playwright) + axe-core: horizontal overflow, clipped
   text, overlapping controls, target size, obscured/invisible focus, WCAG 2.2 AA, and a
-  computed-style census (colors / font sizes / radii) against budgets. Captures screenshots,
-  ARIA snapshots and a contact sheet.
+  computed-style census (colors / font sizes / radii) against budgets. It also finds pictures, films and
+  canvases with fewer pixels than real screens show. Captures screenshots, ARIA snapshots and a contact sheet.
 - **`sheet`** — stitches PNGs into one labelled contact sheet (sharp), so a human or a vision
   model reviews every route × viewport in a single image.
 - **`proto`** — single-file HTML explorations wired to your live tokens (and a JSON fixture), plus a shooter.
@@ -50,6 +50,7 @@ waypost-ui init                          # writes ui/contract.v1.yaml (never ove
 waypost-ui static --update-baseline      # snapshot existing debt into .waypost-ui.baseline.json
 waypost-ui static                        # fails only on NEW findings
 waypost-ui probe --url http://localhost:3000 --sheet .waypost-ui/sheet.png
+waypost-ui probe --url http://localhost:3000 --only sharpness   # just the pictures, from about 10 s a route
 ```
 
 ## The contract (`ui/contract.v1.yaml`)
@@ -87,7 +88,17 @@ baseline: .waypost-ui.baseline.json
 # ignore: ["src/legacy/**"]
 # css: { strict_properties: ["/color$/", "fill", "stroke"] }        # stylelint-declaration-strict-value
 # design_md: DESIGN.md
-# probe: { base_url: "http://localhost:3000", art_selectors: [".hero-canvas"], max_focus_steps: 15 }
+# probe:
+#   base_url: "http://localhost:3000"
+#   art_selectors: [".hero-canvas"]
+#   max_focus_steps: 15
+#   sharpness:                                                       # defaults shown; `sharpness: off` disables it
+#     screens: ["1728x1117@2", "2560x1440@1", "390x844@3"]           # add "1728x1117@2 zoom 150%" if people zoom in
+#     max_stretch: 1.25
+#     max_density: 2
+#     min_size: 40
+#     zoom: []                                                       # e.g. [{ selector: ".map img", factor: 2 }]
+#     ignore: []                                                     # pictures that are meant to be soft
 ```
 
 ### Escape hatches (non-constricting by design)
@@ -141,6 +152,7 @@ waypost-ui static [--dir .] [--contract ui/contract.v1.yaml] [--base-ref <ref>] 
                   [--accept-new] [--allow-floor-override] [--strict-sync] [--report <path>] [--format text|json]
 waypost-ui sync   [--dir .] [--contract ui/contract.v1.yaml] [--check | --apply] [--format text|json]
 waypost-ui probe  [--dir .] [--contract …] [--url <baseUrl>] [--routes /,/app] [--viewports 1440x900,390x844]
+                  [--only sharpness|audits] [--screens 1728x1117@2,390x844@3]
                   [--storage-state auth.json] [--color-schemes light,dark]
                   [--sheet <out.png>] [--out-dir <dir>] [--report <path>] [--format text|json]
 waypost-ui sheet  --inputs <globOrDir> --out <out.png> [--columns N] [--title <text>]
@@ -209,6 +221,43 @@ without failing valid changes: `ui_unregistered_routes` and `ui_baseline_shrink`
 (`warning` with `--strict-sync`), `ui_crutch_expired` is `warning`. Exit code stays `0` when only
 advisories exist.
 
+### `probe` picture sharpness
+
+A picture is blurry when it has fewer pixels than the screen uses to draw it, and that depends on the screen.
+For each route the probe opens a large laptop, a monitor and a phone, in every color scheme you ask for. It scrolls
+down the page and along every box in it that scrolls and holds a picture, in steps no longer than what shows at once.
+At each stop it waits a few seconds for pictures that are still loading, fading in or growing, and it
+compares every `<img>`, `<video>`, poster, `<canvas>` and CSS background (also in open shadow roots) with its
+largest size on screen × density × zoom. It reports each picture once, at its worst:
+
+```text
+WARN  sharpness_image  app/play/page.tsx
+      [/play] Image /arcade/runner.webp (img.card) is clearly blurry: stretched 2.54x at 1728x1117@2.
+      It has 960×540 pixels and needs 2436×1371. Export it 2437px wide from a sharp original, or show it smaller.
+```
+
+- Real pixels are read from the file. `naturalWidth` is not enough, because the browser corrects it for `srcset`.
+  `object-fit`, `background-size`, CSS transforms and scenes that grow while scrolling are followed.
+- `sharpness_image`, `sharpness_video` and `sharpness_canvas` mean too few pixels. `sharpness_sizes` means a larger
+  file exists in `srcset`, but `sizes` told the browser to take a smaller one. A `srcset` of densities (`2x`) has
+  the same problem on a normal screen with a large box, and the message then advises widths. `sharpness_unmeasured`
+  (info) lists pictures that failed or could not be read, and each page or box the probe did not reach the end of
+  (after 80 stops, 60 in a box). A clean report without it means everything the probe came across was measured. The
+  others are warnings; set `rules: { sharpness_image: error }` to make them block.
+- `max_stretch: 1.25` lets a picture be slightly under, which nobody sees. From 2x the message says "clearly blurry".
+- `max_density: 2` means a 3x phone asks for 2x files. More is not visible at reading distance.
+- Say what your product needs with `zoom`: a map people enlarge, a drawing the camera moves into, a photo with a
+  lightbox. `{ selector: ".map img", factor: 2 }` asks those pictures for twice the pixels. A screen such as
+  `"1728x1117@2 zoom 150%"` opens the page the way a person sees it after zooming in the browser.
+- `min_size` is in CSS pixels, after `zoom`. Selectors in `zoom` and `ignore` also match what is inside: for a web
+  component, name its host (`.map`), because a selector cannot reach from the page into a shadow root (`.map img`).
+- Not reported: SVG, pixel art (`image-rendering: pixelated`), repeated tiles, pictures under `min_size`, small
+  `data:` images and files that only hold the place for another one, and layers that are blurred or almost
+  transparent. With `--only sharpness` the probe counts the pictures that never became visible.
+- Not covered: what needs a click, a hover or an arrow button to appear, pages that replace scrolling with their own
+  wheel handling, iframes, `::before`/`::after` and `data:` backgrounds, SVG `<image>`, and a large file that was
+  enlarged from a small one. Open those by hand.
+
 ### `probe` runtime scale, themes and auth
 
 - `budgets.max_dom_nodes` (default 2500) → `dom_node_budget_exceeded`, naming the largest repeated
@@ -253,7 +302,7 @@ This repo also ships `.github/dependabot.yml` (weekly grouped minor/patch PRs fo
 sync advisories `ui_unregistered_routes`, `ui_baseline_shrink` (info) and `ui_crutch_expired` (warning).
 Override any of them via `rules:`.
 
-Probe codes include `layout_*`, `target_size_small`, `focus_*`, `a11y_*`, `census_*_over_budget`,
+Probe codes include `layout_*`, `target_size_small`, `focus_*`, `a11y_*`, `census_*_over_budget`, `sharpness_*`,
 `dom_node_budget_exceeded`, `transfer_budget_exceeded`, `route_redirected`, `color_scheme_*`,
 `probe_http_error`, `probe_navigation_failed`, `probe_zero_coverage` (every requested route redirected/failed:
 nothing was audited), `probe_failed` (browser launch, context, capture or contact-sheet failure),
@@ -275,7 +324,7 @@ With `--base-ref origin/main` (or `WAYPOST_BASE_SHA`, which Waypost CI exports, 
 `WAYPOST_BASE_REF`), the contract and baseline are compared with the base commit. Each of these is an
 `error`: removing a token source, shell, or probed route/viewport that was live **on the base tree**;
 narrowing a shell (`file`, `routes`, `owns_heading`); loosening budgets (`0` on `max_dom_nodes` /
-`max_transfer_kb` means *disabled*, so setting it is loosening) or `probe.max_focus_steps`; lowering any
+`max_transfer_kb` means *disabled*, so setting it is loosening) or `probe.max_focus_steps`; asking less of pictures (`probe.sharpness`); lowering any
 rule's **effective** severity (default + override — deleting a stricter override counts); turning off
 `forbid_gradients` or a strict property; scope expansion (new `ignore` globs, `art_slots`,
 `probe.art_selectors`, token-exempt files, `framework` / `design_md` changes); growing any baseline

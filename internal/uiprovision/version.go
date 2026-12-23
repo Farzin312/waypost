@@ -1,6 +1,7 @@
 package uiprovision
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -63,9 +64,18 @@ func parseVersion(raw string) (string, bool, error) {
 
 // Story briefs have been supported since UI 0.3.0. A newer bundled patch
 // must not force an install when the user's existing tool can do the work.
-func (r Result) SupportsStory() bool {
+func (r Result) SupportsStory() bool { return r.atLeast("0.3.0") }
+
+// SupportsSharpness reports whether this release measures pictures and knows
+// the probe.sharpness settings. An older one reads past them without a word.
+func (r Result) SupportsSharpness() bool { return r.atLeast("0.4.0") }
+
+// UsesSharpness reports whether a UI contract says anything about them.
+func UsesSharpness(contract []byte) bool { return bytes.Contains(contract, []byte("sharpness")) }
+
+func (r Result) atLeast(release string) bool {
 	m := semver.FindStringSubmatch(r.Version)
-	return m != nil && !older(m, "0.3.0")
+	return m != nil && !older(m, release)
 }
 
 // Compare numeric identifiers without integer overflow. Prereleases sort

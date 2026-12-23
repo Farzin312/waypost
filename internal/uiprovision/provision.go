@@ -19,7 +19,7 @@ import (
 const (
 	Binary              = "waypost-ui"
 	MinSupportedVersion = "0.1.0"
-	PinnedVersion       = "0.3.1"
+	PinnedVersion       = "0.4.0"
 )
 
 var ErrNotFound = errors.New("waypost-ui is unavailable")

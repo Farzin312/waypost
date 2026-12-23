@@ -436,7 +436,7 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 	if ctx.Err() == nil && slices.ContainsFunc(plan.Checks, func(check changeplan.Check) bool {
 		return check.Selected && check.Check.RequiresBin == uiprovision.Binary
 	}) {
-		cleanup := input.resolveUI(ctx, mode == "local", opts.Offline)
+		cleanup := input.resolveUI(ctx, mode == "local", opts.Offline, usesSharpness(head, prior))
 		defer cleanup()
 	}
 	safe := mode == "local" && !plan.Full && input.file != "" && safeChanges(plan, headView, head.Map)

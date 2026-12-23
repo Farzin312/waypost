@@ -46,7 +46,7 @@ const TOP_ORDER = [
 const TOKEN_ORDER = ["sources", "dtcg_sources", "css_output"];
 const BUDGET_ORDER = Object.keys(DEFAULT_BUDGETS);
 const SHELL_ORDER = ["id", "file", "routes", "owns_heading"];
-const PROBE_ORDER = ["base_url", "art_selectors", "max_focus_steps"];
+const PROBE_ORDER = ["base_url", "art_selectors", "max_focus_steps", "sharpness"];
 const CSS_ORDER = ["strict_properties"];
 
 const snake = (k: string) => k.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/-/g, "_").toLowerCase();

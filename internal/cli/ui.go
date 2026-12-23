@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Farzin312/waypost/internal/agentgov"
@@ -42,6 +43,9 @@ func runUI(args []string, w, stderr io.Writer) error {
 	}
 	if len(args) > 0 && slices.Contains([]string{"init", "sync", "static", "proto", "probe", "sheet", "upgrade"}, args[0]) {
 		result, err := uiTool(localOnly, args[0] == "init" && slices.Contains(args, "--story"))
+		if err == nil && (args[0] == "probe" || args[0] == "static" && contractUsesSharpness(args)) {
+			result, err = pictureTool(result, localOnly, args, stderr)
+		}
 		if err != nil {
 			return err
 		}
@@ -147,4 +151,47 @@ func uiTool(offline, story bool) (uiprovision.Result, error) {
 		return uiprovision.Ensure(uiprovision.Options{Offline: offline, Bundled: true})
 	}
 	return result, err
+}
+
+// contractUsesSharpness reads the contract that a static run is about to check.
+func contractUsesSharpness(args []string) bool {
+	dir, contract := ".", agentgov.UIContractPath
+	for i, arg := range args {
+		name, value, joined := strings.Cut(arg, "=")
+		if !joined && i+1 < len(args) {
+			value = args[i+1]
+		}
+		switch name {
+		case "--dir":
+			dir = value
+		case "--contract":
+			contract = value
+		}
+	}
+	if !filepath.IsAbs(contract) {
+		contract = filepath.Join(dir, contract)
+	}
+	raw, err := os.ReadFile(contract)
+	return err == nil && uiprovision.UsesSharpness(raw)
+}
+
+// pictureTool replaces an installed waypost-ui that does not know the picture
+// check with the bundled one. Silently leaving it out would look like a pass.
+func pictureTool(installed uiprovision.Result, offline bool, args []string, stderr io.Writer) (uiprovision.Result, error) {
+	if installed.SupportsSharpness() || os.Getenv("WAYPOST_UI_SPEC") != "" {
+		return installed, nil
+	}
+	bundled, err := uiprovision.Ensure(uiprovision.Options{Offline: offline, Bundled: true})
+	if err == nil {
+		return bundled, nil
+	}
+	asked := func(arg string) bool {
+		name, _, _ := strings.Cut(arg, "=")
+		return name == "--only" || name == "--screens"
+	}
+	if args[0] == "static" || slices.ContainsFunc(args, asked) {
+		return installed, fmt.Errorf("measuring pictures needs waypost-ui 0.4.0 and %s is %s: %w", installed.Path, installed.Version, err)
+	}
+	fmt.Fprintf(stderr, "waypost ui: pictures were not measured, because %s is %s and that needs 0.4.0 (%v)\n", installed.Path, installed.Version, err)
+	return installed, nil
 }

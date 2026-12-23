@@ -70,12 +70,14 @@ program
 
 program
   .command("probe")
-  .description("headless Chromium + axe: overflow, clipping, overlap, target size, focus, WCAG 2.2 AA, style census, captures")
+  .description("headless Chromium + axe: overflow, clipping, overlap, target size, focus, WCAG 2.2 AA, style census, picture sharpness, captures")
   .option("--dir <dir>", "project root", ".")
   .option("--contract <path>", "contract path (relative to --dir)", "ui/contract.v1.yaml")
   .option("--url <baseUrl>", "base URL of the running app (or probe.base_url / $WAYPOST_UI_BASE_URL)")
   .option("--routes <list>", "comma-separated routes, e.g. /,/app (default: contract routes)")
   .option("--viewports <list>", "comma-separated viewports, e.g. 1440x900,390x844")
+  .addOption(new Option("--only <part>", "run one part: sharpness (pictures, films and canvases) or audits (everything else)").choices(["sharpness", "audits"]))
+  .option("--screens <list>", "sharpness: comma-separated screens, e.g. 1728x1117@2,390x844@3 or \"1728x1117@2 zoom 150%\" (default: probe.sharpness)")
   .option("--storage-state <path>", "Playwright storageState JSON (cookies/localStorage) for auth-gated routes")
   .option("--color-schemes <list>", "comma-separated color schemes to audit each route under, e.g. light,dark")
   .option("--sheet <out.png>", "stitch all captures into a labelled contact sheet")
@@ -90,6 +92,8 @@ program
         url: o.url,
         routes: o.routes,
         viewports: o.viewports,
+        only: o.only,
+        screens: o.screens,
         storageState: o.storageState,
         colorSchemes: o.colorSchemes,
         sheet: o.sheet,

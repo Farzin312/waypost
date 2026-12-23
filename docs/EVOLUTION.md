@@ -1,5 +1,33 @@
 # Growing With Newer AI Models & Agents
 
+## v0.13.0
+
+- `waypost ui probe` finds blurry pictures. It opens each route on a large laptop,
+  a monitor and a phone, scrolls it, and reports each image, film, canvas and CSS
+  background with fewer pixels than the screen needs, once, at its worst screen.
+  It says whether the file is too small or `sizes` made the browser pick a small
+  one, and lists what it could not measure or reach. Pictures that need a click or
+  a hover, iframes, `::before` and `::after` backgrounds and pictures inside an SVG
+  are not covered. `--only sharpness` runs just this. A route with few pictures
+  takes about ten seconds, a long page with moving scenes up to a minute.
+- `probe.sharpness` in the UI contract says what the product needs: screens, page
+  zoom, pictures people enlarge, limits and exceptions. A contract without it gets
+  the defaults. The findings are warnings unless `rules` makes them errors, and
+  the CI policy floor reports a change that asks for less.
+- `review` adds the reason `picture_surface` when a change touches a picture, a
+  film or the code that decides which file is shown, and names that command. It
+  says nothing for documents, design files, or a page whose pictures stayed the
+  same. In a monorepo each app answers to its own UI contract. A project without
+  one is unaffected.
+- `waypost ui probe` uses the bundled waypost-ui when the installed one is older
+  than 0.4.0. If the bundle cannot be installed, it says that pictures were not
+  measured, and `--only` and `--screens` fail. `WAYPOST_UI_SPEC` still decides.
+- Older releases of waypost-ui read past `probe.sharpness`. When a contract, or
+  the one on the base branch, mentions it, `verify` no longer accepts them: a local
+  run takes the bundled tool, and CI fails until it installs 0.4.0. `waypost ui
+  static` does the same.
+- waypost-ui is 0.4.0. Presets, schemas and resolver version 1 are unchanged.
+
 ## v0.12.0
 
 - `pinned_model` blocks a repository skill or agent whose frontmatter sets

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Farzin312/waypost/internal/config"
@@ -76,5 +77,79 @@ checks:
 	r, err := Run(dir, Options{Mode: "ci", All: true, Base: "main", Frozen: true})
 	if err != nil || len(r.Checks) != 1 || r.Checks[0].Status != StatusFail {
 		t.Fatalf("broken shim: %+v %v", r, err)
+	}
+}
+
+// A release from before probe.sharpness reads past it, so its pass would hide a
+// change that switches the picture check off.
+func TestVerifyRefusesAToolThatCannotReadPictureSettings(t *testing.T) {
+	dir, bins := t.TempDir(), t.TempDir()
+	for _, name := range []string{"git", "sh"} {
+		tool, err := exec.LookPath(name)
+		if err != nil {
+			t.Skipf("%s is unavailable: %v", name, err)
+		}
+		if err := os.Symlink(tool, filepath.Join(bins, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bins)
+	t.Setenv("WAYPOST_CACHE_DIR", t.TempDir())
+	t.Setenv("WAYPOST_NO_AUTO_DOWNLOAD", "1")
+	t.Setenv("WAYPOST_UI_SPEC", "")
+	install := func(version string) {
+		t.Helper()
+		writeBoundaryFixture(t, bins, uiprovision.Binary, "#!/bin/sh\necho "+version+"\n")
+		if err := os.Chmod(filepath.Join(bins, uiprovision.Binary), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := func(options Options) (string, string) {
+		t.Helper()
+		r, err := Run(dir, options)
+		if err != nil || len(r.Checks) != 1 {
+			t.Fatalf("verify(%+v) = %+v, %v", options, r, err)
+		}
+		return r.Checks[0].Status, r.Checks[0].Reason
+	}
+	contract := func(message, body string) {
+		t.Helper()
+		writeBoundaryFixture(t, dir, "apps/site/ui/contract.v1.yaml", body)
+		gitBoundaryFixture(t, dir, "add", ".")
+		gitBoundaryFixture(t, dir, "commit", "-m", message)
+	}
+	gitBoundaryFixture(t, dir, "init", "-b", "main")
+	writeBoundaryFixture(t, dir, config.ConfigFileName, `schema_version: '1'
+checks:
+  - id: ui-static
+    command: 'waypost-ui static'
+    requires_bin: waypost-ui
+    required: true
+`)
+	writeBoundaryLock(t, dir)
+	contract("base", "framework: html\n")
+	gitBoundaryFixture(t, dir, "checkout", "-b", "candidate")
+	gitBoundaryFixture(t, dir, "commit", "--allow-empty", "-m", "candidate")
+	ci := Options{Mode: "ci", All: true, Base: "main", Frozen: true}
+	install("0.3.1")
+	if got, why := status(ci); got != StatusPass {
+		t.Fatalf("without picture settings: %s %s", got, why)
+	}
+	contract("off", "framework: html\nprobe: { sharpness: off }\n")
+	for _, options := range []Options{ci, {Mode: "local", All: true}} {
+		if got, why := status(options); got != StatusFail || !strings.Contains(why, "needs waypost-ui 0.4.0, and this is 0.3.1") {
+			t.Fatalf("%s with picture settings: %s %s", options.Mode, got, why)
+		}
+	}
+	install("0.4.0")
+	if got, why := status(ci); got != StatusPass {
+		t.Fatalf("current release: %s %s", got, why)
+	}
+	// Taking the settings out again is a change to them as well.
+	gitBoundaryFixture(t, dir, "branch", "-f", "main", "candidate")
+	contract("gone", "framework: html\n")
+	install("0.3.1")
+	if got, _ := status(ci); got != StatusFail {
+		t.Fatalf("settings only on the base: %s", got)
 	}
 }

@@ -17,6 +17,7 @@ type ReviewSignals struct {
 	GuardFindings  []string
 	UISurface      []string
 	MediaSurface   []string
+	PictureSurface []string
 	PlanIncomplete bool
 }
 
@@ -53,6 +54,7 @@ func Assess(plan Plan, signals ReviewSignals) ReviewAssessment {
 	reasons = appendReason(reasons, "cross_component_impact", impact)
 	reasons = appendReason(reasons, "ui_surface", signals.UISurface)
 	reasons = appendReason(reasons, "media_surface", signals.MediaSurface)
+	reasons = appendReason(reasons, "picture_surface", signals.PictureSurface)
 	if signals.PlanIncomplete {
 		reasons = appendReason(reasons, "incomplete_plan", []string{"change attribution is incomplete"})
 	}

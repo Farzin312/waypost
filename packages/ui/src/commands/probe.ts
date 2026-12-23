@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { ContractError, DEFAULT_CONTRACT_PATH, DEFAULT_VIEWPORTS, defaultContract, loadContract, type Contract } from "../core/contract.js";
+import { ContractError, DEFAULT_CONTRACT_PATH, DEFAULT_VIEWPORTS, defaultContract, loadContract, parseScreen, type Contract } from "../core/contract.js";
 import { slugify, toRepoRel } from "../core/paths.js";
 import { applyRuleOverrides, emit } from "../core/report.js";
 import type { Finding } from "../core/types.js";
@@ -17,6 +17,7 @@ import {
   withDeadline,
   type Viewport,
 } from "../runtime/audit.js";
+import { auditSharpness, badSelectors, loadTrouble } from "../runtime/sharpness.js";
 import { routeMatches } from "../static/tsx.js";
 import { buildSheet } from "./sheet.js";
 
@@ -26,6 +27,10 @@ export interface ProbeOptions {
   url?: string;
   routes?: string;
   viewports?: string;
+  /** Run one part only. */
+  only?: "sharpness" | "audits";
+  /** Comma-separated screens for the sharpness check (default: contract). */
+  screens?: string;
   /** Playwright storageState JSON for auth-gated routes. */
   storageState?: string;
   /** Comma-separated color schemes (light,dark,no-preference). */
@@ -178,8 +183,20 @@ async function probeRoutes(
   } catch (err) {
     return fail("probe_invalid_option", `--viewports: ${errText(err)}`);
   }
+  const sharpness = { ...contract.probe.sharpness };
+  try {
+    if (opts.screens !== undefined) {
+      sharpness.screens = parseList(opts.screens).map(parseScreen);
+      if (!sharpness.screens.length) throw new Error("name at least one screen, e.g. 1728x1117@2");
+    }
+  } catch (err) {
+    return fail("probe_invalid_option", `--screens: ${errText(err)}`);
+  }
+  if (opts.only === "sharpness" && !sharpness.enabled) return fail("probe_invalid_option", "probe.sharpness is off in the contract, so --only sharpness has nothing to run.");
+  if (opts.only === "sharpness") targets = targets.map((t) => ({ ...t, viewports: [] }));
+  const measure = sharpness.enabled && opts.only !== "audits";
   const outDir = path.resolve(root, opts.outDir ?? ".waypost-ui/probe");
-  fs.mkdirSync(outDir, { recursive: true });
+  if (opts.only !== "sharpness") fs.mkdirSync(outDir, { recursive: true });
 
   const captures: Array<{ route: string; viewport: string; color_scheme?: string; screenshot: string; aria: string }> = [];
   const schemeRuns: Array<ColorScheme | undefined> = schemes.length ? [...new Set(schemes as ColorScheme[])] : [undefined];
@@ -192,8 +209,16 @@ async function probeRoutes(
   /** Page loads that were actually audited (loaded < 400, not redirected, audit completed). */
   let audited = 0;
   let requested = 0;
+  /** The same for the picture check, which opens other screens and can fail on its own. */
+  const pictures = { audited: 0, requested: 0 };
   try {
+    if (measure) {
+      const bad = await badSelectors(browser, sharpness);
+      if (bad.length) return fail("contract_invalid", `probe.sharpness: ${bad.map((s) => `"${s}"`).join(", ")} is not a selector the browser understands.`);
+    }
     for (const target of targets) {
+      /** Why this route did not load, or loaded another page, as already reported. */
+      const troubles = new Set<string>();
       const url = new URL(target.path.replace(/^\/+/, ""), baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`).toString();
       const attributed = attributeRoute(root, contract, target.path, contractPath);
       const base = attributed ? { path: attributed } : {};
@@ -231,6 +256,7 @@ async function probeRoutes(
             await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
             const httpError = Boolean(res && res.status() >= 400);
             if (httpError) {
+              troubles.add(loadTrouble("http", String(res!.status())));
               findings.push({ ...base, code: "probe_http_error", severity: "error", message: `[${label}] ${url} responded HTTP ${res!.status()}.` });
             }
             const slug = `${captureBase(target.path)}${scheme ? `-${scheme}` : ""}@${vp.label}`;
@@ -253,6 +279,7 @@ async function probeRoutes(
             // Server or client redirect (e.g. /dashboard → /login): never audit the wrong page under this route.
             const landed = redirectTarget(url, page.url());
             if (landed) {
+              troubles.add(loadTrouble("redirected", landed));
               findings.push({
                 ...base,
                 code: "route_redirected",
@@ -294,6 +321,7 @@ async function probeRoutes(
             const over = transferFinding(entries, contract.budgets.max_transfer_kb, label, base);
             if (over) findings.push(over);
           } catch (err) {
+            troubles.add(loadTrouble("failed", errText(err)));
             findings.push({
               ...base,
               code: "probe_navigation_failed",
@@ -313,18 +341,36 @@ async function probeRoutes(
           });
         }
       }
+      if (measure) {
+        const seen = await auditSharpness(browser, {
+          url,
+          route: target.path,
+          base,
+          settings: sharpness,
+          storageState,
+          colorSchemes: schemeRuns,
+          redirectTarget,
+          troubles,
+        });
+        findings.push(...seen.findings);
+        pictures.requested += seen.requested;
+        pictures.audited += seen.audited;
+        if (opts.only === "sharpness") process.stderr.write(`${target.path}: ${seen.measured} picture(s) measured${seen.hidden ? `, ${seen.hidden} never became visible` : ""}\n`);
+      }
     }
   } finally {
     await withDeadline(browser.close().then(() => true), 15_000, false);
   }
-  if (requested > 0 && audited === 0) {
+  const uncovered = requested > 0 && audited === 0 ? requested : pictures.requested > 0 && pictures.audited === 0 ? pictures.requested : 0;
+  if (uncovered) {
     findings.push({
       code: "probe_zero_coverage",
       severity: "error",
-      message: `None of the ${requested} requested page load(s) was audited (every route redirected, failed or returned an HTTP error). A probe that audits nothing cannot pass: fix the routes, pass --storage-state for auth-gated pages, or register the final URLs in routes[].`,
+      message: `None of the ${uncovered} requested page load(s) was ${requested > 0 && audited === 0 ? "audited" : "opened to measure its pictures"} (every route redirected, failed or returned an HTTP error). A probe that audits nothing cannot pass: fix the routes, pass --storage-state for auth-gated pages, or register the final URLs in routes[].`,
       ...(fs.existsSync(path.join(root, contractPath)) ? { path: contractPath } : {}),
     });
   }
+  if (opts.only === "sharpness") return emit(applyRuleOverrides(findings, contract.rules), out);
   try {
     fs.writeFileSync(path.join(outDir, "captures.json"), JSON.stringify({ schema_version: "1", base_url: baseUrl, captures }, null, 2) + "\n");
   } catch (err) {

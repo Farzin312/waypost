@@ -27,6 +27,8 @@ type changeInspection struct {
 	untested    []string
 	gaps        []string
 	composition func(rel string) bool
+	pictures    []string // filled once by pictureSurface
+	pictureDirs []string // the UI contracts those pictures answer to
 }
 
 // inspectReview reads the shared policy without local overrides, and only
@@ -110,7 +112,7 @@ func projectPaths(prefix string, changes []gitdiff.Change, paths []string) ([]gi
 // assess gathers the review signals. The guard scan is the only costly one, so
 // a caller that needs just the tier skips it once the tier cannot rise.
 func (c *changeInspection) assess(allReasons bool) changeplan.ReviewAssessment {
-	signals := changeplan.ReviewSignals{Untested: c.untested, PlanIncomplete: !c.complete}
+	signals := changeplan.ReviewSignals{Untested: c.untested, PictureSurface: c.pictureSurface(), PlanIncomplete: !c.complete}
 	for _, rel := range c.snap.AffectedPaths {
 		switch {
 		case c.mediaSurface(rel):
