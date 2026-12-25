@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const videoUsage = "waypost video check <file> [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--format text|json]"
+const videoUsage = "waypost video check <file> [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--format text|json]"
 
 type videoReport struct {
 	File           string  `json:"file"`
@@ -30,14 +30,19 @@ type videoReport struct {
 	Duration       float64 `json:"duration_seconds,omitempty"`
 	DurationSource string  `json:"duration_source,omitempty"`
 	Audio          bool    `json:"audio"`
+	MotionChecked  bool    `json:"motion_checked"`
 	Error          string  `json:"error,omitempty"`
+
+	Motion *motionReport `json:"motion,omitempty"`
 }
 
 func runVideo(args []string, w io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") ||
 		len(args) == 2 && args[0] == "check" && (args[1] == "--help" || args[1] == "-h") {
 		fmt.Fprintln(w, "Usage:", videoUsage)
-		fmt.Fprintln(w, "Metadata only. Requires ffprobe with fd support. Checks encoded size, exact average FPS (decimal or fraction), and exact video duration (container duration if absent).")
+		fmt.Fprintln(w, "Checks metadata by default. Requires ffprobe with fd support. Checks encoded size, exact average FPS (decimal or fraction), and exact video duration (container duration if absent).")
+		fmt.Fprintln(w, "--require-motion (same as --motion-mode animated) also decodes the picture with ffmpeg and fails frozen frames and Ken Burns pans or zooms over a still. animated needs 85% independent motion and no still over 3s; documentary needs 70% and 6s. --allow-hold declares an intentional still with a written reason and can repeat. any and still-ok leave motion unchecked.")
+		fmt.Fprintln(w, "Layered 2.5D parallax and effects over a still can pass. Log each shot's source and watch the cut.")
 		return nil
 	}
 	if len(args) < 2 || args[0] != "check" || args[1] == "" || strings.HasPrefix(args[1], "-") {
@@ -72,6 +77,7 @@ func runVideo(args []string, w io.Writer) error {
 		duration = value
 		return nil
 	})
+	motion := videoMotionFlags(f)
 	if err := parseCommandFlags(f, args[2:], w); err != nil {
 		return err
 	}
@@ -79,11 +85,15 @@ func runVideo(args []string, w io.Writer) error {
 		return errors.New("usage: " + videoUsage)
 	}
 
-	r := videoReport{File: args[1], Status: "PASS"}
-	probe, err := probeVideo(r.File)
-	if err == nil {
-		err = r.check(probe, width, height, fps, duration, *audio)
+	options, err := motion.options()
+	if err != nil {
+		return err
 	}
+
+	r := videoReport{File: args[1], Status: "PASS"}
+	err = r.inspect(options, func(probe videoProbe) (int, error) {
+		return r.check(probe, width, height, fps, duration, *audio)
+	})
 	if err != nil {
 		r.Status, r.Error = "FAIL", err.Error()
 	}
@@ -92,9 +102,108 @@ func runVideo(args []string, w io.Writer) error {
 			return writeErr
 		}
 	} else if err == nil {
-		_, err = fmt.Fprintf(w, "PASS %q metadata %dx%d avg_fps=%s %s_duration=%gs audio=%t\n", r.File, r.Width, r.Height, r.Average, r.DurationSource, r.Duration, r.Audio)
+		summary := "motion NOT checked"
+		if r.Motion != nil {
+			summary = "motion " + r.Motion.String()
+		}
+		_, err = fmt.Fprintf(w, "PASS %q metadata %dx%d avg_fps=%s %s_duration=%gs audio=%t; %s\n", r.File, r.Width, r.Height, r.Average, r.DurationSource, r.Duration, r.Audio, summary)
 	}
 	return err
+}
+
+// inspect opens the input once, so the metadata and the decoded picture come
+// from the same file even if the path is replaced meanwhile.
+func (r *videoReport) inspect(options *motionOptions, check func(videoProbe) (int, error)) error {
+	file, err := openVideo(r.File)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	probe, err := probeVideo(file)
+	if err != nil {
+		return err
+	}
+	stream, err := check(probe)
+	if err != nil || options == nil {
+		return err
+	}
+	r.Motion, err = analyseMotion(file, stream, *options)
+	r.MotionChecked = r.Motion != nil
+	return err
+}
+
+type videoMotionInput struct {
+	flags    *flag.FlagSet
+	require  *bool
+	mode     string
+	minRatio float64
+	maxStill float64
+	holds    []motionHold
+}
+
+func videoMotionFlags(f *flag.FlagSet) *videoMotionInput {
+	in := &videoMotionInput{flags: f}
+	in.require = f.Bool("require-motion", false, "fail frozen or Ken Burns stills (same as --motion-mode animated)")
+	f.Func("motion-mode", "any, animated, documentary or still-ok (default any)", func(value string) error {
+		switch value {
+		case "any", "animated", "documentary", "still-ok":
+			in.mode = value
+			return nil
+		}
+		return errors.New("expected any, animated, documentary or still-ok")
+	})
+	f.Func("min-animated-ratio", "minimum share of measurable time that moves (default 0.85 animated, 0.70 documentary)", func(value string) (err error) {
+		if in.minRatio, err = motionNumber(value); err == nil && in.minRatio > 1 {
+			err = errors.New("expected a ratio from 0 to 1")
+		}
+		return err
+	})
+	f.Func("max-still-sec", "longest undeclared still in seconds (default 3 animated, 6 documentary)", func(value string) (err error) {
+		in.maxStill, err = motionNumber(value)
+		return err
+	})
+	f.Func("allow-hold", "declared still as START-END:REASON in seconds (repeatable)", func(value string) error {
+		hold, err := parseMotionHold(value)
+		in.holds = append(in.holds, hold)
+		return err
+	})
+	return in
+}
+
+// options returns nil when no motion analysis was requested.
+func (in *videoMotionInput) options() (*motionOptions, error) {
+	set := map[string]bool{}
+	in.flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	mode := in.mode
+	if *in.require {
+		switch mode {
+		case "", "any":
+			mode = "animated"
+		case "still-ok":
+			return nil, errors.New("--require-motion contradicts --motion-mode still-ok")
+		}
+	}
+	o := &motionOptions{mode: mode, holds: in.holds}
+	switch mode {
+	case "animated":
+		o.minRatio, o.maxStill = 0.85, 3
+	case "documentary":
+		o.minRatio, o.maxStill = 0.70, 6
+	default:
+		for _, name := range []string{"min-animated-ratio", "max-still-sec", "allow-hold"} {
+			if set[name] {
+				return nil, fmt.Errorf("--%s needs --require-motion or --motion-mode animated|documentary", name)
+			}
+		}
+		return nil, nil
+	}
+	if set["min-animated-ratio"] {
+		o.minRatio = in.minRatio
+	}
+	if set["max-still-sec"] {
+		o.maxStill = in.maxStill
+	}
+	return o, nil
 }
 
 func validVideoSize(width, height int) bool {
@@ -136,8 +245,10 @@ type videoStream struct {
 	} `json:"disposition"`
 }
 
-func (r *videoReport) check(probe videoProbe, width, height int, fps, seconds string, requireAudio bool) error {
+// check returns the index of the video stream it judged.
+func (r *videoReport) check(probe videoProbe, width, height int, fps, seconds string, requireAudio bool) (int, error) {
 	var video *videoStream
+	index := 0
 	for i := range probe.Streams {
 		s := &probe.Streams[i]
 		if s.Codec == "" || s.Codec == "unknown" {
@@ -149,20 +260,20 @@ func (r *videoReport) check(probe videoProbe, width, height int, fps, seconds st
 		case "video":
 			d := s.Disposition
 			if video == nil && d.Attached == 0 && d.Still == 0 && d.Thumbnails == 0 && s.Frames != "1" && s.Frames != "0" {
-				video = s
+				video, index = s, i
 			}
 		}
 	}
 	if video == nil {
-		return errors.New("no video stream found (cover art and still images excluded)")
+		return 0, errors.New("no video stream found (cover art and still images excluded)")
 	}
 	r.Width, r.Height = video.Width, video.Height
 	if !validVideoSize(r.Width, r.Height) {
-		return fmt.Errorf("invalid video size %dx%d", r.Width, r.Height)
+		return 0, fmt.Errorf("invalid video size %dx%d", r.Width, r.Height)
 	}
 	rate := videoNumber(video.Average, true)
 	if rate == nil {
-		return errors.New("invalid or missing average video frame rate")
+		return 0, errors.New("invalid or missing average video frame rate")
 	}
 	r.Average = video.Average
 	r.FPS, _ = rate.Float64()
@@ -173,47 +284,50 @@ func (r *videoReport) check(probe videoProbe, width, height int, fps, seconds st
 	}
 	length := videoNumber(duration, false)
 	if length == nil {
-		return errors.New("invalid or missing duration")
+		return 0, errors.New("invalid or missing duration")
 	}
 	r.Duration, _ = length.Float64()
 	switch {
 	case width != 0 && (r.Width != width || r.Height != height):
-		return fmt.Errorf("expected %dx%d, got %dx%d", width, height, r.Width, r.Height)
+		return 0, fmt.Errorf("expected %dx%d, got %dx%d", width, height, r.Width, r.Height)
 	case fps != "" && rate.Cmp(videoNumber(fps, true)) != 0:
-		return fmt.Errorf("expected %s fps, got %s", fps, video.Average)
+		return 0, fmt.Errorf("expected %s fps, got %s", fps, video.Average)
 	case seconds != "" && length.Cmp(videoNumber(seconds, false)) != 0:
-		return fmt.Errorf("expected %s s, got %s s (%s)", seconds, duration, r.DurationSource)
+		return 0, fmt.Errorf("expected %s s, got %s s (%s)", seconds, duration, r.DurationSource)
 	case requireAudio && !r.Audio:
-		return errors.New("required audio stream missing")
+		return 0, errors.New("required audio stream missing")
 	}
-	return nil
+	return index, nil
 }
 
-// Do not pass the pathname to ffprobe. fd: reads the already-checked regular
+// Do not pass the pathname to ffprobe or ffmpeg. fd: reads the already-checked regular
 // file on stdin and allows seeking to a trailing MP4 index. Only single-file
 // demuxers are allowed, with no file, pipe, playlist or network protocol.
-func probeVideo(path string) (videoProbe, error) {
-	var probe videoProbe
+func openVideo(path string) (*os.File, error) {
 	if strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "//") || strings.Contains(path[len(filepath.VolumeName(path)):], ":") {
-		return probe, errors.New("expected a local regular file")
+		return nil, errors.New("expected a local regular file")
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return probe, err
+		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return probe, errors.New("expected a local regular file")
+		return nil, errors.New("expected a local regular file")
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return probe, err
+		return nil, err
 	}
-	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return probe, errors.New("input changed while opening")
+		file.Close()
+		return nil, errors.New("input changed while opening")
 	}
+	return file, nil
+}
 
+func probeVideo(file *os.File) (videoProbe, error) {
+	var probe videoProbe
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error",
@@ -224,7 +338,7 @@ func probeVideo(path string) (videoProbe, error) {
 	var out, diagnostics videoOutput
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = file, &out, &diagnostics
 	cmd.WaitDelay = time.Second
-	err = cmd.Run()
+	err := cmd.Run()
 	switch {
 	case ctx.Err() != nil:
 		return probe, fmt.Errorf("ffprobe timed out: %w", ctx.Err())

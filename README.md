@@ -96,7 +96,8 @@ a static hint, so review custom jobs and the actual verification receipt.
 
 For [YouTube and film](docs/VIDEO.md), use `--video` or `--episode slug`. The
 [stop-motion example](examples/one-lump.md) shows a timed script and a practical
-first test. `waypost video check cut.mp4` is an optional local metadata check.
+first test. `waypost video check cut.mp4` is an optional local metadata check. Add
+`--require-motion` to fail frozen frames and Ken Burns slideshows.
 
 For UI, Waypost builds [the bundled module](packages/ui) on demand and creates
 `ui/contract.v1.yaml` and `design/shape.md`. With `--story` it adds `design/story.md`. Existing briefs

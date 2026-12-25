@@ -15,6 +15,24 @@ choose the slug yourself or resume an existing page. Add a short channel note
 to the existing agent instructions only once something actually repeats, such
 as the audience, recurring subjects, sound palette or rights constraints.
 
+## Still Image vs. Real Motion
+
+Decide this for every shot before choosing a tool. Write the shot as one
+sentence. If it has a verb the viewer should see performed, animate or film it.
+
+| Use a still or 2.5D plate only for | Real motion is mandatory for |
+| --- | --- |
+| A document, map, ledger or receipt the viewer inspects | Game and video openings, trailers and marquee cutscenes |
+| A museum or archival photo being studied | Living environments: water, wind, weather, crowds, vehicles |
+| Thumbnails and posters | Creatures and combat |
+| Reduced-motion plates for accessibility | Character acting |
+| Animatics marked WIP | Any shot whose sentence contains a verb the viewer should see performed |
+| A declared dramatic hold of 2 seconds or less, or a longer one logged with a written reason | |
+
+**Cost and convenience are never valid reasons to fake motion with a Ken Burns
+slideshow.** If real motion is out of reach, cut the shot, shorten it or change
+what it shows.
+
 ## Choose how the cut should work
 
 | Viewer intent | Try first | Evidence worth collecting |
@@ -52,12 +70,42 @@ directory with `guard_policy.ignore_paths`.
 waypost video check cut.mp4 --size 1920x1080 --fps 24 --require-audio
 ```
 
-This optional local metadata check needs ffprobe with the fd protocol and
-accepts MOV/MP4, Matroska/WebM or AVI. Supply only requirements you know.
-Frame rate is an exact average (use `30000/1001` when appropriate). Optional
-`--duration` compares exact seconds, using container duration if stream duration
-is missing. Audio presence says nothing about intelligibility or silence.
-Repository verification cannot approve a script, a film or its rights.
+By default this optional local check reads metadata only and says
+`motion NOT checked`. It needs ffprobe with the fd protocol and accepts MOV/MP4,
+Matroska/WebM or AVI. Supply only requirements you know. Frame rate is an exact
+average (use `30000/1001` when appropriate). Optional `--duration` compares
+exact seconds, using container duration if stream duration is missing. Audio
+presence says nothing about intelligibility or silence. Repository verification
+cannot approve a script, a film or its rights.
+
+A slideshow of stills has perfectly good metadata. When a cut should move, check
+the picture as well. This also needs ffmpeg with the fd protocol:
+
+```sh
+waypost video check trailer.mp4 --require-motion
+waypost video check history.mp4 --motion-mode documentary \
+  --allow-hold "12.0-16.5:archival newspaper study"
+```
+
+| Option | Independent motion | Longest undeclared still |
+| --- | --- | --- |
+| `--require-motion` or `--motion-mode animated` | at least 85% | 3 s |
+| `--motion-mode documentary` | at least 70% | 6 s |
+| `--motion-mode any` (default) or `still-ok` | not checked | not checked |
+
+`--min-animated-ratio` and `--max-still-sec` override those limits. Repeat
+`--allow-hold START-END:REASON` for each intentional still. The reason is
+required and appears in the JSON report.
+
+The check samples two frames a second, works out what one camera move explains
+and counts only what moves on its own. It catches frozen frames and Ken Burns
+pans, zooms and rotations over a still. Black and plain frames are reported as
+`unknown`, never as motion or as a freeze. A clip that is mostly unknown fails.
+
+A pass is not proof of animation. Layered 2.5D parallax can pass, as can grain,
+flicker or particles over a still. Keep a source log for each shot and watch
+the cut. The check can also call a quiet live shot still when only
+something small or faint moves. Watch it, then declare the hold with that reason.
 
 After release, compare observed dips and rewatches with the cut. A replay may
 reflect delight or confusion. Test one explanation in the next episode before
