@@ -1,17 +1,14 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // The motion check asks one question: did anything move that the camera did
@@ -28,8 +25,7 @@ const (
 	motionHeight   = 180
 	motionFPS      = 2
 	motionStep     = 1.0 / motionFPS
-	motionMaxPairs = 4 * 3600 * motionFPS // four hours; longer input fails, never truncates
-	motionTimeout  = 15 * time.Minute
+	motionMaxPairs = decodeSeconds * motionFPS
 
 	motionCols, motionRows = 16, 9
 	motionBlock            = 16
@@ -106,45 +102,16 @@ func motionNumber(s string) (float64, error) {
 	return strconv.ParseFloat(s, 64)
 }
 
-// analyseMotion reads an already-checked regular file on stdin, exactly like
-// probeVideo. The pathname never reaches ffmpeg. MOV external references stay
-// off by default; ffmpeg rejects those MOV-only options for Matroska and AVI.
 func analyseMotion(file *os.File, stream int, options motionOptions) (*motionReport, error) {
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), motionTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-nostdin",
-		"-protocol_whitelist", "fd", "-format_whitelist", "mov,matroska,webm,avi",
-		"-i", "fd:", "-map", "0:"+strconv.Itoa(stream),
+	var classes []motionClass
+	err := decodeMedia(file, "motion", videoDemuxers, stream, []string{
 		"-vf", fmt.Sprintf("fps=%d,scale=%d:%d,format=gray", motionFPS, motionWidth, motionHeight),
-		"-f", "rawvideo", "pipe:1")
-	var diagnostics videoOutput
-	cmd.Stdin, cmd.Stderr = file, &diagnostics
-	cmd.WaitDelay = time.Second
-	stdout, err := cmd.StdoutPipe()
+		"-f", "rawvideo"}, func(r io.Reader) (err error) {
+		classes, err = classifyMotion(r, options.holds)
+		return err
+	})
 	if err != nil {
 		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return nil, errors.New("motion check requires local ffmpeg on PATH with fd support")
-		}
-		return nil, fmt.Errorf("start ffmpeg: %w", err)
-	}
-	classes, readErr := classifyMotion(stdout, options.holds)
-	if readErr != nil {
-		cancel()
-	}
-	waitErr := cmd.Wait()
-	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return nil, fmt.Errorf("ffmpeg timed out: %w", ctx.Err())
-	case readErr != nil:
-		return nil, readErr
-	case waitErr != nil || diagnostics.overflow || diagnostics.buf.Len() != 0:
-		return nil, errors.New("ffmpeg could not decode the whole video cleanly, so motion was not judged")
 	}
 	report := summariseMotion(classes, options)
 	return report, report.judge()

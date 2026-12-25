@@ -196,7 +196,7 @@ func (r *preparation) steps(packages []agentgov.Package, stack map[string]bool) 
 		} else {
 			add("For a requested video, resume its page in episodes/ or use --episode slug. Renderer setup alone needs no page.")
 		}
-		add("Keep original media backed up outside Git. Edit in the existing timeline. Review a real cut for pacing, clarity, rights, captions and sound. Use waypost video check <file> for export metadata and add --require-motion when the picture should move. A pan or zoom over a still is not motion.")
+		add("Keep original media backed up outside Git. Edit in the existing timeline. Review a real cut for pacing, clarity, rights, captions and sound. Use waypost video check <file> for export metadata and add --require-motion when the picture should move. A pan or zoom over a still is not motion. On the assembled cut add --check-cuts, --check-audio-transitions with --audio-file for the music stem, and --voice-manifest for narration.")
 	}
 	add("Reuse existing skills and checks. Vet additions with waypost skills vet and keep only measured gains. Run waypost doctor before building and waypost verify after changes.")
 }

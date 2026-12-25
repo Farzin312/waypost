@@ -2,23 +2,19 @@ package cli
 
 import (
 	"bytes"
-	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"math/big"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
 
-const videoUsage = "waypost video check <file> [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--format text|json]"
+const videoUsage = "waypost video check <file> [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--check-audio-transitions] [--audio-file PATH] [--allow-silence-hit START-END:REASON]... [--check-cuts] [--max-polarity-flips N] [--allow-cut-jump SECONDS:REASON]... [--voice-manifest PATH] [--max-wpm N] [--min-gap-sec SECONDS] [--max-pitch-jump-hz HZ] [--format text|json] [--json]"
 
 type videoReport struct {
 	File           string  `json:"file"`
@@ -34,6 +30,7 @@ type videoReport struct {
 	Error          string  `json:"error,omitempty"`
 
 	Motion *motionReport `json:"motion,omitempty"`
+	storyReports
 }
 
 func runVideo(args []string, w io.Writer) error {
@@ -43,6 +40,7 @@ func runVideo(args []string, w io.Writer) error {
 		fmt.Fprintln(w, "Checks metadata by default. Requires ffprobe with fd support. Checks encoded size, exact average FPS (decimal or fraction), and exact video duration (container duration if absent).")
 		fmt.Fprintln(w, "--require-motion (same as --motion-mode animated) also decodes the picture with ffmpeg and fails frozen frames and Ken Burns pans or zooms over a still. animated needs 85% independent motion and no still over 3s; documentary needs 70% and 6s. --allow-hold declares an intentional still with a written reason and can repeat. any and still-ok leave motion unchecked.")
 		fmt.Fprintln(w, "Layered 2.5D parallax and effects over a still can pass. Log each shot's source and watch the cut.")
+		fmt.Fprintln(w, "--check-audio-transitions fails level cliffs over 14 dB and a loud cold start in the video's own sound or in --audio-file. Point it at the music stem: speech and effects hide holes in a mix. --check-cuts fails brightness that flips between day and night more than --max-polarity-flips times (default 1). --voice-manifest measures each voice file and fails rushed lines, crushed pauses and pitch jumps.")
 		return nil
 	}
 	if len(args) < 2 || args[0] != "check" || args[1] == "" || strings.HasPrefix(args[1], "-") {
@@ -51,6 +49,7 @@ func runVideo(args []string, w io.Writer) error {
 
 	f := flag.NewFlagSet("video check <file>", flag.ContinueOnError)
 	format := f.String("format", "text", "text or json")
+	asJSON := f.Bool("json", false, "same as --format json")
 	audio := f.Bool("require-audio", false, "require an audio stream")
 	var width, height int
 	var fps, duration string
@@ -78,8 +77,12 @@ func runVideo(args []string, w io.Writer) error {
 		return nil
 	})
 	motion := videoMotionFlags(f)
+	story := videoStoryFlags(f)
 	if err := parseCommandFlags(f, args[2:], w); err != nil {
 		return err
+	}
+	if *asJSON {
+		*format = "json"
 	}
 	if f.NArg() != 0 || *format != "text" && *format != "json" {
 		return errors.New("usage: " + videoUsage)
@@ -90,8 +93,13 @@ func runVideo(args []string, w io.Writer) error {
 		return err
 	}
 
+	checks, err := story.checks()
+	if err != nil {
+		return err
+	}
+
 	r := videoReport{File: args[1], Status: "PASS"}
-	err = r.inspect(options, func(probe videoProbe) (int, error) {
+	err = r.inspect(options, checks, func(probe videoProbe) (int, error) {
 		return r.check(probe, width, height, fps, duration, *audio)
 	})
 	if err != nil {
@@ -101,19 +109,24 @@ func runVideo(args []string, w io.Writer) error {
 		if writeErr := writeJSON(w, r); writeErr != nil {
 			return writeErr
 		}
-	} else if err == nil {
+		return err
+	}
+	if err == nil {
 		summary := "motion NOT checked"
 		if r.Motion != nil {
 			summary = "motion " + r.Motion.String()
 		}
 		_, err = fmt.Fprintf(w, "PASS %q metadata %dx%d avg_fps=%s %s_duration=%gs audio=%t; %s\n", r.File, r.Width, r.Height, r.Average, r.DurationSource, r.Duration, r.Audio, summary)
 	}
+	if writeErr := r.storyReports.write(w); writeErr != nil {
+		return writeErr
+	}
 	return err
 }
 
 // inspect opens the input once, so the metadata and the decoded picture come
 // from the same file even if the path is replaced meanwhile.
-func (r *videoReport) inspect(options *motionOptions, check func(videoProbe) (int, error)) error {
+func (r *videoReport) inspect(options *motionOptions, story storyChecks, check func(videoProbe) (int, error)) error {
 	file, err := openVideo(r.File)
 	if err != nil {
 		return err
@@ -124,12 +137,17 @@ func (r *videoReport) inspect(options *motionOptions, check func(videoProbe) (in
 		return err
 	}
 	stream, err := check(probe)
-	if err != nil || options == nil {
+	if err != nil {
 		return err
 	}
-	r.Motion, err = analyseMotion(file, stream, *options)
-	r.MotionChecked = r.Motion != nil
-	return err
+	var failures []error
+	if options != nil {
+		r.Motion, err = analyseMotion(file, stream, *options)
+		r.MotionChecked = r.Motion != nil
+		failures = append(failures, err)
+	}
+	// Run every requested check, so one run lists everything to fix.
+	return joinFailures(append(failures, r.storyReports.run(r.File, file, probe, stream, story)...))
 }
 
 type videoMotionInput struct {
@@ -235,6 +253,7 @@ type videoStream struct {
 	Type        string `json:"codec_type"`
 	Width       int    `json:"width"`
 	Height      int    `json:"height"`
+	Channels    int    `json:"channels"`
 	Average     string `json:"avg_frame_rate"`
 	Duration    string `json:"duration"`
 	Frames      string `json:"nb_frames"`
@@ -324,34 +343,6 @@ func openVideo(path string) (*os.File, error) {
 		return nil, errors.New("input changed while opening")
 	}
 	return file, nil
-}
-
-func probeVideo(file *os.File) (videoProbe, error) {
-	var probe videoProbe
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error",
-		"-protocol_whitelist", "fd", "-format_whitelist", "mov,matroska,webm,avi",
-		"-enable_drefs", "0", "-use_absolute_path", "0",
-		"-show_entries", "stream=codec_name,codec_type,width,height,avg_frame_rate,duration,nb_frames:stream_disposition=attached_pic,still_image,timed_thumbnails:format=duration",
-		"-of", "json", "-i", "fd:")
-	var out, diagnostics videoOutput
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = file, &out, &diagnostics
-	cmd.WaitDelay = time.Second
-	err := cmd.Run()
-	switch {
-	case ctx.Err() != nil:
-		return probe, fmt.Errorf("ffprobe timed out: %w", ctx.Err())
-	case errors.Is(err, exec.ErrNotFound):
-		return probe, errors.New("video check requires local ffprobe on PATH with fd support")
-	case out.overflow || diagnostics.overflow:
-		return probe, errors.New("ffprobe output exceeded limit")
-	case err != nil || diagnostics.buf.Len() != 0:
-		return probe, errors.New("ffprobe failed (requires fd support and a valid MOV/MP4, Matroska/WebM or AVI file)")
-	case json.Unmarshal(out.buf.Bytes(), &probe) != nil:
-		return probe, errors.New("invalid ffprobe JSON")
-	}
-	return probe, nil
 }
 
 type videoOutput struct {

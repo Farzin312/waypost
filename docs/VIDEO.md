@@ -50,6 +50,43 @@ For action and stylized water, review decoded frames (not just thumbnails) for
 temporal grain boil, jagged water shimmer, rubbery weapons, repeated static
 compositions, and broken momentum across cuts before scaling up to final resolution.
 
+## Opening sequence and shot-to-shot flow
+
+Good shots can still make a broken opening. Before rendering, write one line per
+shot: where it is, what time and weather it is, and what in this shot causes the
+next one. If the only link is "and then", reorder the shots or cut one.
+
+- **Say where we are.** Tie each opening shot to the place the story starts in.
+  A beautiful view of somewhere else is a second opening.
+- **Bridge every cut.** Carry at least one thing across it: light, weather,
+  camera direction, a moving object, a sound or a question the next shot answers.
+- **Turn the light once.** Day may fall into night when the story takes us there.
+  Sunrise, storm at midnight, then bright noon needs a reason the viewer can see,
+  such as a door, a dawn or a title card. Without one, remove the round trip.
+- **Judge it moving.** A contact sheet shows the light. Only the assembled cut
+  shows whether one shot leads to the next.
+
+## Music openings and transitions
+
+- **Let the music breathe in.** Start from quiet with a fade, a solo pickup or a
+  room tone. Full volume in the first 0.15 seconds sounds like a fault.
+- **Ramp every change.** Ducks, crossfades and exits take 0.4 seconds or longer.
+  An editor or script that switches gain from 0.72 to 0.12 in one frame makes a
+  hole, even when both numbers are right.
+- **Keep a tail.** When the score rests, leave a reverb tail or room tone. Use
+  digital silence only as a planned dramatic hit, and write down why.
+- **Hold the mood.** Join cues by key, pulse or a shared sound. When the mood must
+  turn, turn it on a picture event.
+
+## Narration pace, pitch and breath
+
+- **Pace.** Cinematic storytelling sits around 115 to 145 words per minute. If a
+  line does not fit, cut words or lengthen the shot. Do not speed up the voice.
+- **Breath.** Leave 0.45 to 0.60 seconds between thoughts, and more after a line
+  that should land. Time the gaps from the recordings, not from the subtitles.
+- **One narrator.** Keep the same warm register across takes. Listen to the first
+  line straight after the last: a take recorded alone often comes back higher.
+
 ## Choose how the cut should work
 
 | Viewer intent | Try first | Evidence worth collecting |
@@ -123,6 +160,64 @@ A pass is not proof of animation. Layered 2.5D parallax can pass, as can grain,
 flicker or particles over a still. Keep a source log for each shot and watch
 the cut. The check can also call a quiet live shot still when only
 something small or faint moves. Watch it, then declare the hold with that reason.
+
+### Check the sound, the cuts and the narration
+
+Three more checks look at the assembled film. Each is off until you ask for it,
+and one run reports every failure.
+
+```sh
+waypost video check prologue.mp4 \
+  --check-audio-transitions --audio-file score-stem.ogg \
+  --allow-silence-hit "15.6-18.5:the lamps go out" \
+  --check-cuts --allow-cut-jump "33.0:the storm ends and it is morning" \
+  --voice-manifest cinema-manifest.json
+```
+
+| Check | Fails on | Adjust or declare |
+| --- | --- | --- |
+| `--check-audio-transitions` | a level change over 14 dB between neighbouring 0.25 s windows that is a step, not a ramp; a drop into digital silence that later returns; an opening 0.15 s above -14 dBFS with no fade in | `--audio-file PATH`, `--allow-silence-hit START-END:REASON` |
+| `--check-cuts` | more than one flip between bright and dark | `--max-polarity-flips N`, `--allow-cut-jump SECONDS:REASON` |
+| `--voice-manifest PATH` | a line over 155 words per minute, a pause under 0.40 s, a line more than 28 Hz from that speaker's median pitch | `--max-wpm`, `--min-gap-sec`, `--max-pitch-jump-hz` |
+
+The limits are where a line is clearly broken. Aim for the ranges above.
+Declarations repeat, need a reason and appear in the report. `--json` (or
+`--format json`) adds `audio_transitions`, `cuts` and `voice`, each with a
+`status` and a list of `problems`.
+
+**Point the sound check at the music stem.** In a full mix, a narrator starting
+to speak over a quiet bed is also a sudden rise, and wind or rain can hide a hole
+in the score. Without `--audio-file` the check uses the film's own sound. A
+struck note after a rest can trip it too. Listen, then declare it.
+
+**The cut check only knows brightness.** It samples two frames a second, so a cut
+time is within half a second and a very fast edit can be missed. Slow changes
+count as flips too. Mid tones, fades through black and flashes shorter than a
+second do not. It cannot see a jump in place, weather or meaning between two
+shots of equal brightness.
+
+**The voice manifest** is a JSON list of
+`{"file", "text", "startSec", "speaker"}`, or a manifest with `clips` or `videos`
+whose entry for this film has `storyLines` and `voiceCues` (directly or under
+`audio`). Recordings are looked for beside the manifest and in its `Audio` folder.
+`speaker` defaults to `narrator`. Length comes from the recording. Lines under
+four words get no pace limit, and a line with too little voice to measure is
+counted as `pitch_not_measured`.
+
+## Catch it in review, fix it, check again
+
+A reviewer who sees only stills and separate stems will miss all of this.
+
+1. Run the checks on the assembled cut and keep the report with the review.
+2. Watch the cut at normal speed with sound. Watch every join, then listen once
+   without picture for music transitions, rushed lines and changes of voice.
+3. Write each break as a time, what happens and what should happen.
+4. Block delivery until each break is fixed or declared with a reason someone
+   else accepts. A declaration explains a choice. It is not a way to pass.
+5. Fix the source (the gain curve, the take or the shot order), export again and
+   repeat from step 1. Checking the old export proves nothing.
+
+A pass means none of these faults was measured. It does not mean the film is good.
 
 After release, compare observed dips and rewatches with the cut. A replay may
 reflect delight or confusion. Test one explanation in the next episode before

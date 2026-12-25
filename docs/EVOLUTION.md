@@ -1,5 +1,19 @@
 # Growing With Newer AI Models & Agents
 
+## Unreleased
+
+`waypost video check` gains three opt-in checks for the assembled cut. Existing
+commands and their reports are unchanged.
+
+- `--check-audio-transitions` fails music that jumps, drops or starts at full
+  volume. `--audio-file` checks a separate stem or mix.
+- `--check-cuts` fails unexplained flips between bright and dark shots.
+- `--voice-manifest` measures each narration recording and fails rushed lines,
+  crushed pauses and pitch jumps. Pitch is measured in Go, with no Python.
+- `--json` is a short form of `--format json`.
+- [The video guide](VIDEO.md) covers openings, music transitions, narration and a
+  review loop.
+
 ## v0.14.0
 
 Four new findings name settings that an agent harness accepts and then ignores,
