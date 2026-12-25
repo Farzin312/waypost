@@ -260,6 +260,34 @@ func TestReceiptMarkdownEscapesAllRepositoryText(t *testing.T) {
 	}
 }
 
+// A repository that passed before must not fail when the binary is upgraded.
+func TestHarnessFindingsOnlyWarn(t *testing.T) {
+	dir := t.TempDir()
+	gitBoundaryFixture(t, dir, "init", "-b", "main")
+	writeBoundaryFixture(t, dir, config.ConfigFileName, "schema_version: '1'\nagents_policy: {mode: enforce}\n")
+	writeBoundaryLock(t, dir)
+	writeBoundaryFixture(t, dir, ".claude/settings.json", `{"permissions":{"deny":["Write(./secrets/**)"]}}`)
+	writeBoundaryFixture(t, dir, ".codex/agents/critic.toml", "sandbox_mode = \"read-only\"\n")
+	gitBoundaryFixture(t, dir, "add", ".")
+	gitBoundaryFixture(t, dir, "commit", "-m", "policy")
+	gitBoundaryFixture(t, dir, "commit", "--allow-empty", "-m", "change")
+	for _, mode := range []string{"local", "ci"} {
+		receipt, err := Run(dir, Options{Mode: mode, Base: "HEAD^", Offline: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found bool
+		for _, check := range receipt.Checks {
+			if check.ID == governanceCheckID {
+				found = check.Status == StatusWarn && strings.Contains(check.OutputExcerpt, "[claude_dead_deny_rule]") && strings.Contains(check.OutputExcerpt, "[codex_dead_agent_setting]")
+			}
+		}
+		if !found || receipt.Summary.Outcome != StatusWarn {
+			t.Fatalf("%s: outcome %s, preflight %q, checks %+v", mode, receipt.Summary.Outcome, receipt.Policy.PreflightFailures, receipt.Checks)
+		}
+	}
+}
+
 func TestVerifyRejectsInterruptedPublicationAndExpiredPolicy(t *testing.T) {
 	dir := t.TempDir()
 	gitBoundaryFixture(t, dir, "init", "-b", "main")

@@ -95,7 +95,7 @@ agents:
   - {id: inventory, kind: invariant, purpose: tool-restriction, read_only: true}
 `)
 	put(t, root, ".agents/skills/source-review/SKILL.md", skill("source-review", "Inspect source clauses.", "", "# Review\n"))
-	put(t, root, ".agents/agents/inventory.md", skill("inventory", "Inspect file paths.", "tools: Read, Grep, Glob\n", "# Review\n"))
+	put(t, root, ".agents/agents/inventory.md", skill("inventory", "Inspect file paths.", "tools: [Read, Grep, Glob]\n", "# Review\n"))
 	link(t, root, ".claude/skills", "../.agents/skills")
 	link(t, root, ".claude/agents/inventory.md", "../../.agents/agents/inventory.md")
 	git(t, root, "init")

@@ -26,6 +26,8 @@ type definition struct {
 	err                                                          string
 	digest, model                                                string
 	hidden                                                       []hiddenText
+	toolsString, argumentHint                                    bool
+	placeholders                                                 []string // $0 to $9 in code
 }
 
 // hiddenText is a character that an agent reads and a reviewer cannot see.
@@ -98,6 +100,9 @@ func (d *definition) parse(raw []byte, view *repoview.View) {
 	}
 	if d.Category == "skill" {
 		d.invalidReferences = invalidReferences(body, path.Dir(d.Path), view)
+		if !d.argumentHint {
+			d.placeholders = argPlaceholders(body)
+		}
 	}
 	colors := make(map[string]bool)
 	for _, hit := range hexColor.FindAllString(body, -1) {
@@ -173,6 +178,9 @@ func (d *definition) parseHeader(header string) error {
 			d.model = strings.TrimSpace(v.Value)
 		case "tools":
 			d.tools = values(v)
+			d.toolsString = v.Kind == yaml.ScalarNode
+		case "argument-hint":
+			d.argumentHint = true
 		case "skills":
 			d.skills = values(v)
 		}

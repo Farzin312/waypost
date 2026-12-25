@@ -196,6 +196,7 @@ func (i *Inventory) Evaluate(cfg *config.Config, cm *compmap.Map, now time.Time,
 	}
 	r.compareTriggers(triggers, &work)
 	i.stackFindings(&r, cfg, registered)
+	i.codexFindings(&r, registered)
 	r.Reading = i.Reading()
 	i.readingFindings(&r, limits.MaxSkillWords)
 	if missing := i.unmirrored; len(missing) > 0 && i.usesClaude() {
@@ -350,7 +351,13 @@ func (r *Report) checkDefinition(name string, d definition, m metadata, managed 
 	for _, ref := range d.invalidReferences {
 		r.add("invalid_definition", name, ref, fmt.Sprintf("%s reference %q must name a regular file under references/", d.Path, ref), 1, false)
 	}
+	if d.Category == "skill" && d.err == "" && len(d.placeholders) > 0 {
+		r.add("skill_arg_placeholder", name, "", fmt.Sprintf("%s has %s in code; Claude Code replaces $N with $ARGUMENTS[N] when the skill is invoked with arguments, so escape it as \\$N, reword it or declare argument-hint", d.Path, strings.Join(d.placeholders, ", ")), len(d.placeholders), true)
+	}
 	if d.Category == "agent" && d.err == "" {
+		if d.toolsString {
+			r.add("agent_tools_format", name, "", d.Path+" gives tools as a string; use a YAML list such as tools: [Read, Grep, Glob], which both Antigravity and Claude Code accept", 1, true)
+		}
 		if m.purpose == "tool-restriction" && len(d.tools) == 0 {
 			r.add("agent_tools", name, "empty", "tool-restriction agents require an explicit non-empty tools allowlist", 1, false)
 		}

@@ -1,5 +1,29 @@
 # Growing With Newer AI Models & Agents
 
+## v0.14.0
+
+Four new findings name settings that an agent harness accepts and then ignores,
+or text that it rewrites. They are advice in every mode, so no repository that
+passed before is blocked. `verify` reports them as `WARN`.
+
+- `claude_dead_deny_rule` names a `Write(path)` or `MultiEdit(path)` deny rule in
+  `.claude/settings.json` or `.claude/settings.local.json`. Claude Code checks
+  writes against `Edit(path)` and `Read(path)` only. It says whether another rule
+  already covers the path or nothing protects it. `Write(*)` does work and is
+  left alone.
+- `codex_dead_agent_setting` names a `.codex/agents/*.toml` file that sets
+  `sandbox_mode`. Codex ignores it there, and the subagent gets the sandbox of
+  its parent session.
+- `agent_tools_format` asks for `tools: [Read, Grep, Glob]` in place of
+  `tools: Read, Grep, Glob`, so one file works in Antigravity and Claude Code.
+  Both forms are still read and enforced.
+- `skill_arg_placeholder` names `$0` to `$9` in the code of a skill without an
+  `argument-hint`. Claude Code replaces them with the arguments of the skill.
+- `init` starts in `warn` mode when it finds one of these in a repository without
+  skills or agents, as it does for any other finding.
+- `prepare` recognizes the CI workflow that 0.13.0 wrote.
+- waypost-ui stays at 0.4.0. Presets, schemas and resolver version 1 are unchanged.
+
 ## v0.13.0
 
 - `waypost ui probe` finds blurry pictures. It opens each route on a large laptop,

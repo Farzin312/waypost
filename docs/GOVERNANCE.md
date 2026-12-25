@@ -86,6 +86,24 @@ and Hebrew text are allowed. The finding cannot enter a baseline.
 `waypost doctor` warns when a tracked `.claude/settings.json` lets an agent run
 any code without asking, for example with `Bash(npm *)`. Name the scripts instead.
 
+## Settings that an agent ignores
+
+Four findings are advice and never block, in any mode:
+
+- `claude_dead_deny_rule`: Claude Code matches file writes against `Edit(path)`
+  and `Read(path)`, never `Write(path)` or `MultiEdit(path)`. Deny
+  `Edit(./secrets/**)` instead.
+- `codex_dead_agent_setting`: Codex ignores `sandbox_mode` in
+  `.codex/agents/*.toml`. Start the parent session with the sandbox you need.
+- `agent_tools_format`: write `tools` as a YAML list, which Antigravity and
+  Claude Code both accept.
+- `skill_arg_placeholder`: Claude Code replaces `$0` to `$9` in a skill with its
+  arguments, so `awk '{print $1}'` can change. Write `\$1`, reword it, or declare
+  `argument-hint` when the skill does take arguments.
+
+An ignored `settings.local.json` is checked only where Git can see it, so CI
+reports the shared file alone.
+
 ## Let the repository teach the policy
 
 `waypost sync` names a component when at least 8 fixes in 30 days changed no

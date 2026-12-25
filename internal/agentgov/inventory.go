@@ -31,6 +31,8 @@ type Inventory struct {
 	unmirrored  []Mirror
 	pages       []page
 	unread      string // the first guidance page left out of pages
+	// codexSandbox lists the Codex agent files that set sandbox_mode.
+	codexSandbox []string
 }
 
 // Mirror is a relative link that exposes a canonical definition to Claude Code.
@@ -108,11 +110,12 @@ func Scan(view *repoview.View) *Inventory {
 		i.scanRoot(root, folded)
 	}
 	i.scanInstructions()
+	i.scanHarness()
 	return i
 }
 
 func (i *Inventory) HasInventory() bool {
-	return len(i.definitions) != 0 || len(i.findings) != 0
+	return len(i.definitions) != 0 || len(i.findings) != 0 || len(i.codexSandbox) != 0
 }
 
 func (i *Inventory) scanRoot(root definitionRoot, folded map[string]string) {

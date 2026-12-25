@@ -358,6 +358,7 @@ func sameStarter(old, current []byte) bool {
 		{"0.10.0", "0.3.1"},
 		{"0.11.0", "0.3.1"},
 		{"0.12.0", "0.3.1"},
+		{"0.13.0", "0.4.0"},
 	} {
 		pin := []byte(source + previous.cli + "\n")
 		if !bytes.Contains(old, pin) {
