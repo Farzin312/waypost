@@ -33,6 +33,23 @@ sentence. If it has a verb the viewer should see performed, animate or film it.
 slideshow.** If real motion is out of reach, cut the shot, shorten it or change
 what it shows.
 
+## Choose the motion architecture for the story
+
+Passing a motion check only proves pixels moved — not that the film flows cleanly.
+Match the production architecture to the story before rendering:
+
+| Story or shot type | Right motion architecture | Avoid |
+| --- | --- | --- |
+| **Epic opening, anime/stylized fight, chase, fluid water/storms, unbroken visual flow** | **Continuous multi-shot sequences (`15–20 s` acts)** guided by clean plain-ground character/prop design sheets (design references only, never pinned to a static textured painting) with time-coded camera moves, action anticipation, impact beats, follow-through, and momentum matched across act joins | Chaining 6–8 separate `5 s` single-still I2V clips from dense textured paintings (creates jagged stop-start cuts, boiling water grain, and recycled static framings) |
+| **Exact frame-locked handoff into/out of real footage or a 3D engine frame** | **Short frame-locked beat (`5–8 s`)** from a clean, low-noise frame designed specifically for movement | Overusing frame-locked clips to build a whole story sequence, or feeding noisy paper texture into fluid water/sky shots |
+| **Live game reveals, interactive scenes, countable clues, customized avatars** | **Live 3D engine (`Sequencer` / Blender)** | Pre-rendering state that conflicts with live gameplay or player appearance |
+| **Explainers, typography, diagrams, UI walkthroughs, exact loops** | **Code motion (HyperFrames / Remotion / Manim) or real `2×` screen capture** | Synthetic video that garbles text or drifts layout |
+| **Documentary proof, nature truth, archival art study** | **Real cleared video or honest museum/archival stills (logged holds)** | Synthetic faces/places presented as truth, or Ken Burns slideshows on living environments |
+
+For action and stylized water, review decoded frames (not just thumbnails) for
+temporal grain boil, jagged water shimmer, rubbery weapons, repeated static
+compositions, and broken momentum across cuts before scaling up to final resolution.
+
 ## Choose how the cut should work
 
 | Viewer intent | Try first | Evidence worth collecting |
