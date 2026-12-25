@@ -44,3 +44,25 @@ boundaries:
 		t.Errorf("superseded %+v", report.SupersededDefinitions)
 	}
 }
+
+func TestRetirementsAndStaleReferences(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	writeFixture(t, dir, config.ConfigFileName, `schema_version: '1'
+retirements:
+  - {id: past, retired: Old Tool, review_after: '2025-03-01', match: {literals: [old tool]}}
+  - {id: soon, retired: Old Name, review_after: '2025-04-08', match: {literals: [old name]}}
+  - {id: open, retired: Old Word, match: {literals: [old word]}}
+`)
+	writeFixture(t, dir, "AGENTS.md", "x\n\nold tool\n")
+	report, err := inspect(dir, true, time.Date(2025, time.April, 1, 0, 0, 0, 0, time.UTC), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(report.ExpiredCrutches, []Crutch{{"retirement", "past", "2025-03-01"}}) || !slices.Equal(report.ExpiringCrutches, []Crutch{{"retirement", "soon", "2025-04-08"}}) {
+		t.Errorf("expired %+v, expiring %+v", report.ExpiredCrutches, report.ExpiringCrutches)
+	}
+	if len(report.StaleReferences) != 1 || report.StaleReferences[0].Path != "AGENTS.md" || report.StaleReferences[0].Line != 3 {
+		t.Errorf("%+v", report.StaleReferences)
+	}
+}

@@ -241,21 +241,49 @@ var (
 	fenceStart     = regexp.MustCompile("^[ \t]*(`{3,}|~{3,})(.*)$")
 )
 
-// markdownCode returns the fenced code and the inline code spans of a page. A
-// span never crosses a block, so a stray backtick cannot turn prose into code.
+// markdownCode returns the fenced code and the inline code spans of a page.
 func markdownCode(body string) []string {
 	var out []string
+	for _, block := range markdownBlocks(body) {
+		if block.code {
+			out = append(out, block.text)
+			continue
+		}
+		for _, span := range codeSpans(block.text) {
+			out = append(out, block.text[span[0]:span[1]])
+		}
+	}
+	return out
+}
+
+// markdownBlock is one line of fenced code or one block of prose, without its
+// quote markers. Lines count from 1.
+type markdownBlock struct {
+	line int
+	text string
+	code bool
+}
+
+// markdownBlocks splits a page. A code span never crosses a block, so a stray
+// backtick cannot turn prose into code.
+func markdownBlocks(body string) []markdownBlock {
+	var out []markdownBlock
 	var block strings.Builder
-	flush := func() {
-		out = append(out, codeSpans(block.String())...)
-		block.Reset()
+	line, start := 0, 1
+	flush := func(next int) {
+		if block.Len() > 0 {
+			out = append(out, markdownBlock{line: start, text: block.String()})
+			block.Reset()
+		}
+		start = next
 	}
 	fence, fenceIndent, fenceQuoted := "", 0, false
-	for line := range strings.SplitSeq(body, "\n") {
-		text := line
-		quoted := quoteMarker.MatchString(line)
+	for raw := range strings.SplitSeq(body, "\n") {
+		line++
+		text := raw
+		quoted := quoteMarker.MatchString(raw)
 		if quoted && (fence == "" || fenceQuoted) {
-			text = quoteMarker.ReplaceAllString(line, "")
+			text = quoteMarker.ReplaceAllString(raw, "")
 		}
 		if fence != "" && (!fenceQuoted || quoted) {
 			trimmed := strings.TrimSpace(text)
@@ -263,35 +291,37 @@ func markdownCode(body string) []string {
 			if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]) == "" && indent <= fenceIndent+3 {
 				fence = ""
 			} else {
-				out = append(out, text)
+				out = append(out, markdownBlock{line: line, text: text, code: true})
 			}
+			start = line + 1
 			continue
 		}
 		fence = "" // A quoted fence also ends with its quote.
 		item := listMarker.ReplaceAllString(text, "")
 		if m := fenceStart.FindStringSubmatch(item); m != nil && (m[1][0] == '~' || !strings.Contains(m[2], "`")) {
-			flush()
+			flush(line + 1)
 			fence, fenceQuoted = m[1], quoted
 			fenceIndent = strings.Index(text, m[1])
 			continue
 		}
 		starts := blockStart.MatchString(text)
 		if starts || item != text || strings.TrimSpace(text) == "" {
-			flush()
+			flush(line)
 		}
 		block.WriteString(text)
 		block.WriteByte('\n')
 		if starts {
-			flush()
+			flush(line + 1)
 		}
 	}
-	flush()
+	flush(line)
 	return out
 }
 
-// codeSpans pairs each run of backticks with the next run of the same length.
-func codeSpans(text string) []string {
-	var out []string
+// codeSpans pairs each run of backticks with the next run of the same length
+// and returns the offsets of the text between them.
+func codeSpans(text string) [][2]int {
+	var out [][2]int
 	unmatched := make(map[int]bool) // lengths that no later run has
 	for n := 0; n < len(text); {
 		if text[n] == '\\' {
@@ -313,7 +343,7 @@ func codeSpans(text string) []string {
 			end += next
 			closing := backticks(text[end:])
 			if closing == size {
-				out = append(out, text[n:end])
+				out = append(out, [2]int{n, end})
 				n = end + closing
 				break
 			}

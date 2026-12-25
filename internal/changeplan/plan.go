@@ -354,6 +354,7 @@ func SemanticChanges(a, b *config.Config) []string {
 	}
 	out = append(out, ChangedIDs(a.Components, b.Components, func(c config.ComponentConfig) string { return c.ID })...)
 	out = append(out, ChangedIDs(a.Rules, b.Rules, func(r config.Rule) string { return r.ID })...)
+	out = append(out, ChangedIDs(a.Retirements, b.Retirements, func(r config.Retirement) string { return r.ID })...)
 	out = append(out, ChangedIDs(a.Providers, b.Providers, func(p config.ProviderConfig) string { return p.ID })...)
 	return unique(out)
 }

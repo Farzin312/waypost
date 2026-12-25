@@ -14,10 +14,8 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/Farzin312/waypost/internal/archgraph"
 	"github.com/Farzin312/waypost/internal/changeplan"
@@ -475,19 +473,6 @@ func side(p *project.Snapshot) changeplan.Side {
 	return changeplan.Side{Map: p.Map, Config: p.Config()}
 }
 
-func EscapeControls(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
-			q := strconv.QuoteRuneToASCII(r)
-			b.WriteString(q[1 : len(q)-1])
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
 func comparePolicy(c *Comparison, old, next *project.Snapshot) {
 	a, b := old.Config(), next.Config()
 	if a == nil {
@@ -497,6 +482,7 @@ func comparePolicy(c *Comparison, old, next *project.Snapshot) {
 		b = &config.Config{}
 	}
 	c.Policy = append(c.Policy, deltas("rule", a.Rules, b.Rules, func(r config.Rule) string { return r.ID })...)
+	c.Policy = append(c.Policy, deltas("retirement", a.Retirements, b.Retirements, func(r config.Retirement) string { return r.ID })...)
 	c.Policy = append(c.Policy, deltas("component", a.Components, b.Components, func(c config.ComponentConfig) string { return c.ID })...)
 	c.Policy = append(c.Policy, deltas("check", a.Checks, b.Checks, func(r config.Check) string { return r.ID })...)
 	c.Policy = append(c.Policy, deltas("pin", a.Pins, b.Pins, func(r config.CrossRepoPin) string { return r.ID })...)
@@ -822,7 +808,7 @@ func policyTouchesComponent(deltas []Delta, old, next *project.Snapshot, id stri
 				if value.ID == id {
 					return true
 				}
-			case config.Rule, *config.BoundariesConfig:
+			case config.Rule, config.Retirement, *config.BoundariesConfig:
 				if hasComponent(direction.snapshot) {
 					return true
 				}

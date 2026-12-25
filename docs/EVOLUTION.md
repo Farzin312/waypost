@@ -1,9 +1,34 @@
 # Growing With Newer AI Models & Agents
 
-## Unreleased
+## v0.15.0
 
-`waypost video check` gains three opt-in checks for the assembled cut. Existing
-commands and their reports are unchanged.
+Waypost can now tell agents what a project has replaced, and report text that
+brings it back. A repository that declares nothing keeps its lock and its policy
+digest. [Decision 0002](decisions/0002-anti-staleness-and-retirement-engine.md)
+has the measurements and the options we rejected.
+
+- `retirements` in `.waypost.yaml` lists retired names or paths and what replaced
+  them. `context`, `context --changed` and `review` show them to agents, at most
+  eight in 2 KiB. Modes are `warn` (the default), `ratchet` and `enforce`.
+- `verify` adds the check `waypost-staleness` when a project has a retirement, a
+  superseded decision or a conflict between decisions. In CI, a change that
+  removes or weakens a blocking retirement fails until its decision is superseded.
+- `dead_guidance_link` names a relative link or `@import` in AGENTS.md, CLAUDE.md,
+  GEMINI.md, a skill or an agent that leads nowhere. It is advice in every mode.
+- `superseded_decision_cited` names guidance that relies on a superseded decision.
+- `decision_supersession_conflict`, `decision_supersedes_missing` and
+  `decision_supersession_cycle` compare decision records. They are advice.
+- `supersedes` in a decision record takes a list. Before, a list made the record
+  unreadable.
+- `doctor` and `outdated` report the same findings, and `outdated` lists
+  retirements that are due for review.
+- `waypost-staleness` is a reserved check ID.
+- `prepare` recognizes the CI workflow that 0.14.0 wrote.
+- waypost-ui stays at 0.4.0. Presets and resolver version 1 are unchanged. The
+  config schema gains two optional fields, and the history and spec schemas a
+  `retirement` policy change.
+
+`waypost video check` gains three opt-in checks for the assembled cut.
 
 - `--check-audio-transitions` fails music that jumps, drops or starts at full
   volume. `--audio-file` checks a separate stem or mix.

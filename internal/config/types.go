@@ -30,6 +30,9 @@ type Config struct {
 	// In CI mode, disabling a base-branch required check is caught by the base policy floor.
 	DisableChecks []string `yaml:"disable_checks,omitempty" json:"disable_checks,omitempty"`
 	DisableRules  []string `yaml:"disable_rules,omitempty" json:"disable_rules,omitempty"`
+	// Both must stay omitempty, or the digest in every existing lock changes.
+	Retirements        []Retirement `yaml:"retirements,omitempty" json:"retirements,omitempty"`
+	DisableRetirements []string     `yaml:"disable_retirements,omitempty" json:"disable_retirements,omitempty"`
 }
 
 // PolicyConfig controls fail-closed verification and trust-boundary escalation.

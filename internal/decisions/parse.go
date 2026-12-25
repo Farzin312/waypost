@@ -13,10 +13,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// metadata maps normalized known keys to their values. Only scope may repeat.
+// metadata maps normalized known keys to their values. A scope and the links
+// between records may hold several.
 type metadata map[string][]string
 
-var knownKeys = []string{"id", "title", "status", "date", "lens", "scope", "reopen_when", "learned", "supersedes"}
+var knownKeys = []string{"id", "title", "status", "date", "lens", "scope", "reopen_when", "learned", "supersedes", supersededBy}
+
+// supersededBy is read to name a successor. It is never required, and a value
+// that cannot be read does not make the record unreadable.
+const supersededBy = "superseded_by"
+
+func listKey(key string) bool { return key == "scope" || linkKey(key) }
+
+func linkKey(key string) bool { return key == "supersedes" || key == supersededBy }
 
 func knownKey(name string) (string, bool) {
 	key := strings.NewReplacer(" ", "_", "-", "_").Replace(strings.ToLower(strings.TrimSpace(name)))
@@ -51,9 +60,16 @@ func (m metadata) record(rel, title string) Record {
 	if own := m.text("title"); own != "" {
 		title = own
 	}
+	var replaces []string
+	for _, item := range m["supersedes"] {
+		if item = strings.Join(strings.Fields(item), " "); item != "" {
+			replaces = append(replaces, item)
+		}
+	}
 	return Record{
 		ID: m.text("id"), Title: title, Status: m.text("status"), Date: m.text("date"), Lens: m.text("lens"),
-		Scope: m["scope"], ReopenWhen: m.text("reopen_when"), Learned: m.text("learned"), Supersedes: m.text("supersedes"), Path: rel,
+		Scope: m["scope"], ReopenWhen: m.text("reopen_when"), Learned: m.text("learned"), Supersedes: strings.Join(replaces, ", "), Path: rel,
+		replaces: replaces, replacedBy: m[supersededBy],
 	}
 }
 
@@ -69,7 +85,7 @@ func parse(rel string, raw []byte) ([]Record, []error) {
 	lines := proseLines(body)
 	// A title or date alone describes the file, not a single decision.
 	if rel == SharedFile && !slices.ContainsFunc(knownKeys, func(key string) bool {
-		return key != "title" && key != "date" && len(meta[key]) > 0
+		return key != "title" && key != "date" && key != supersededBy && len(meta[key]) > 0
 	}) {
 		if records, problems := parseSections(rel, lines); len(records)+len(problems) > 0 {
 			return records, problems
@@ -130,10 +146,13 @@ func frontmatter(text string) (metadata, string, error) {
 		if !ok {
 			continue
 		}
-		values, ok := scalars(root.Content[i+1], key == "scope")
+		values, ok := scalars(root.Content[i+1], listKey(key))
+		if key == supersededBy && (!ok || meta[key] != nil) {
+			continue
+		}
 		if !ok {
 			want := "a single value"
-			if key == "scope" {
+			if listKey(key) {
 				want = "a string or a list of strings"
 			}
 			return nil, "", fmt.Errorf("%s must be %s", key, want)
@@ -252,13 +271,21 @@ func inlineMetadata(lines []string) (metadata, error) {
 		switch {
 		case value == "":
 			values = nil
-			for key == "scope" && i+1 < len(lines) && !metadataLine.MatchString(lines[i+1]) {
+			for listKey(key) && i+1 < len(lines) && !metadataLine.MatchString(lines[i+1]) {
 				item := listLine.FindStringSubmatch(lines[i+1])
 				if item == nil {
 					break
 				}
 				values = append(values, item[1])
 				i++
+			}
+		case linkKey(key) && strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]"):
+			// A Markdown link ends differently and stays one value.
+			var node yaml.Node
+			if yaml.Unmarshal([]byte(value), &node) == nil && len(node.Content) == 1 {
+				if items, ok := scalars(node.Content[0], true); ok {
+					values = items
+				}
 			}
 		case key == "scope" && strings.HasPrefix(value, "["):
 			var node yaml.Node
@@ -268,6 +295,9 @@ func inlineMetadata(lines []string) (metadata, error) {
 			if values, ok = scalars(node.Content[0], true); !ok {
 				return nil, errors.New("scope must be a string or a list of strings")
 			}
+		}
+		if key == supersededBy && meta[key] != nil {
+			continue
 		}
 		if err := meta.add(key, values); err != nil {
 			return nil, err

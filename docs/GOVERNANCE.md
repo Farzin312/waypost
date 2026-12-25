@@ -104,6 +104,54 @@ Four findings are advice and never block, in any mode:
 An ignored `settings.local.json` is checked only where Git can see it, so CI
 reports the shared file alone.
 
+## Keep guidance current
+
+An agent follows old guidance as faithfully as new guidance. These findings name
+text that no longer holds. Only a retirement in `ratchet` or `enforce` mode can
+fail `verify`. The rest is advice.
+
+| Code | Meaning |
+| --- | --- |
+| `retired_reference` | A file mentions a retired name without its replacement. |
+| `retired_path` | A file exists that matches a retired path. |
+| `dead_guidance_link` | A relative link or `@import` in guidance leads nowhere. |
+| `superseded_decision_cited` | Guidance relies on a decision that was superseded. |
+| `decision_supersession_conflict` | A record in force supersedes one that is still plainly accepted. |
+| `decision_supersedes_missing` | A record supersedes one that does not exist. |
+| `decision_supersession_cycle` | Records supersede each other. |
+| `retirement_review_due` | The `review_after` date of a retirement has passed. |
+| `retirement_decision_missing` | A retirement names a decision that does not exist. |
+| `retirement_scan_skipped` | A file was too large to search. |
+
+A retirement has these fields:
+
+- `id`, `retired` (up to 160 characters) and `match` are required. `replaced_by` (up
+  to 240) says what to use instead.
+- `match.literals` are whole words of at least four characters. Case and line
+  breaks do not matter, unless `case_sensitive` is set. They are not regular
+  expressions.
+- `match.paths` are globs of files that should be gone. They apply to the whole
+  repository, including lockfiles, whatever `scopes` says.
+- `scopes` are globs of files to search for literals. The default is the guidance
+  files. `allow` exempts files from both.
+- `decision` is the ID or path of the record behind the change.
+
+Some text is never searched for literals: decision records, changelogs, `archive/`
+directories, Waypost's own files, lockfiles, migrations, generated and vendored
+code, and files over 1 MiB.
+
+A paragraph is a block between blank lines. In Markdown each list item, table row
+and heading counts on its own, so a replacement named in one item does not excuse
+the next. A `<!-- waypost:retired id -->` comment on its own line covers the
+paragraph or item below it.
+
+In CI the retirements of the base branch apply too. A change that removes a
+blocking entry, lowers its mode, drops a literal or path, narrows its scopes or
+widens `allow` fails. To end a retirement, supersede the decision it names in the
+same change. Removing an entry without a `decision` needs a first change that
+adds one. `disable_retirements: [id]` drops an entry inherited from a preset, and
+the same rule applies to it.
+
 ## Let the repository teach the policy
 
 `waypost sync` names a component when at least 8 fixes in 30 days changed no

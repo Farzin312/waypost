@@ -510,31 +510,33 @@ func starterBoundaries(view *repoview.View, cfg *config.Config) ([]byte, string,
 
 // ContextOutput is the versioned JSON payload emitted by `waypost context`.
 type ContextOutput struct {
-	Snapshot          repoview.Identity        `json:"snapshot"`
-	SchemaVersion     string                   `json:"schema_version"`
-	ResolverVersion   string                   `json:"resolver_version"`
-	CLIVersion        string                   `json:"cli_version"`
-	Configured        bool                     `json:"configured"`
-	RepoName          string                   `json:"repo_name"`
-	Extends           string                   `json:"extends,omitempty"`
-	Chain             []config.InheritanceStep `json:"chain,omitempty"`
-	PolicyDigest      string                   `json:"policy_digest,omitempty"`
-	Lock              *lockfile.VerifyResult   `json:"lock,omitempty"`
-	Rules             []config.Rule            `json:"rules,omitempty"`
-	Decisions         []decisions.Record       `json:"decisions,omitempty"`
-	DecisionsOmitted  int                      `json:"decisions_omitted,omitempty"`
-	Components        []compmap.Component      `json:"components"`
-	Pins              []config.CrossRepoPin    `json:"pins,omitempty"`
-	Checks            []config.Check           `json:"checks,omitempty"`
-	Skills            []config.SkillRef        `json:"skills,omitempty"`
-	Ecosystem         compmap.EcosystemInfo    `json:"ecosystem"`
-	Governance        *governanceContext       `json:"agent_governance,omitempty"`
-	Architecture      *ContextArchitecture     `json:"architecture,omitempty"`
-	ProviderStatuses  []compmap.ProviderStatus `json:"provider_statuses,omitempty"`
-	UnmappedPaths     []string                 `json:"unmapped_paths,omitempty"`
-	UnmappedTruncated int                      `json:"unmapped_truncated,omitempty"`
-	CoverageGaps      []string                 `json:"coverage_gaps,omitempty"`
-	SyncDrift         []syncer.Item            `json:"sync_drift,omitempty"`
+	Snapshot           repoview.Identity        `json:"snapshot"`
+	SchemaVersion      string                   `json:"schema_version"`
+	ResolverVersion    string                   `json:"resolver_version"`
+	CLIVersion         string                   `json:"cli_version"`
+	Configured         bool                     `json:"configured"`
+	RepoName           string                   `json:"repo_name"`
+	Extends            string                   `json:"extends,omitempty"`
+	Chain              []config.InheritanceStep `json:"chain,omitempty"`
+	PolicyDigest       string                   `json:"policy_digest,omitempty"`
+	Lock               *lockfile.VerifyResult   `json:"lock,omitempty"`
+	Rules              []config.Rule            `json:"rules,omitempty"`
+	Decisions          []decisions.Record       `json:"decisions,omitempty"`
+	DecisionsOmitted   int                      `json:"decisions_omitted,omitempty"`
+	Retirements        []retirementNote         `json:"retirements,omitempty"`
+	RetirementsOmitted int                      `json:"retirements_omitted,omitempty"`
+	Components         []compmap.Component      `json:"components"`
+	Pins               []config.CrossRepoPin    `json:"pins,omitempty"`
+	Checks             []config.Check           `json:"checks,omitempty"`
+	Skills             []config.SkillRef        `json:"skills,omitempty"`
+	Ecosystem          compmap.EcosystemInfo    `json:"ecosystem"`
+	Governance         *governanceContext       `json:"agent_governance,omitempty"`
+	Architecture       *ContextArchitecture     `json:"architecture,omitempty"`
+	ProviderStatuses   []compmap.ProviderStatus `json:"provider_statuses,omitempty"`
+	UnmappedPaths      []string                 `json:"unmapped_paths,omitempty"`
+	UnmappedTruncated  int                      `json:"unmapped_truncated,omitempty"`
+	CoverageGaps       []string                 `json:"coverage_gaps,omitempty"`
+	SyncDrift          []syncer.Item            `json:"sync_drift,omitempty"`
 }
 
 type ContextArchitecture struct {
@@ -643,6 +645,7 @@ func runContext(args []string, stdout io.Writer) error {
 		out.CoverageGaps = append(out.CoverageGaps, rep.ScanErrors...)
 	}
 	out.addDecisions(view, maxItems)
+	out.Retirements, out.RetirementsOmitted = retirementNotes(p.Config(), nil)
 	if canonical != nil {
 		cm := p.Map
 		if canonical != p.Policy || *providers {
@@ -751,6 +754,7 @@ func renderContextText(w io.Writer, o *ContextOutput) {
 	}
 
 	renderContextDecisions(w, o)
+	renderContextRetirements(w, o)
 	if len(o.Checks) > 0 {
 		fmt.Fprintf(w, "\nChecks (%d):\n", len(o.Checks))
 		for _, c := range o.Checks {

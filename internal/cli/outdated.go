@@ -47,6 +47,9 @@ func runOutdated(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintln(&output)
 	}
+	for _, ref := range report.StaleReferences {
+		fmt.Fprintf(&output, "  %s %s %s\n", ref.Code, ref.Path, ref.Message)
+	}
 	for _, pin := range report.PinNotes {
 		fmt.Fprintf(&output, "  pin %s %s (declared=%s, observed=%s)", pin.ID, pin.Status,
 			nonEmpty(pin.Declared, "unknown"), nonEmpty(pin.Observed, "unknown"))
@@ -61,7 +64,7 @@ func runOutdated(args []string, stdout io.Writer) error {
 	for _, note := range report.ToolNotes {
 		fmt.Fprintf(&output, "  %s: %s\n", note.Tool, note.Detail)
 	}
-	if err == nil && len(report.StalePresets)+len(report.ExpiredCrutches)+len(report.ExpiringCrutches)+len(report.SupersededDefinitions)+
+	if err == nil && len(report.StalePresets)+len(report.ExpiredCrutches)+len(report.ExpiringCrutches)+len(report.SupersededDefinitions)+len(report.StaleReferences)+
 		len(report.OutdatedPackages)+len(report.PinNotes)+len(report.ToolNotes) == 0 {
 		output.WriteString("  No findings.\n")
 	}

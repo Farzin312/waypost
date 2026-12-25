@@ -197,6 +197,7 @@ func (i *Inventory) Evaluate(cfg *config.Config, cm *compmap.Map, now time.Time,
 	r.compareTriggers(triggers, &work)
 	i.stackFindings(&r, cfg, registered)
 	i.codexFindings(&r, registered)
+	r.Findings = append(r.Findings, i.deadLinks...)
 	r.Reading = i.Reading()
 	i.readingFindings(&r, limits.MaxSkillWords)
 	if missing := i.unmirrored; len(missing) > 0 && i.usesClaude() {
@@ -286,7 +287,7 @@ func ExpiredPolicy(cfg *config.Config, now time.Time) []string {
 	return expired
 }
 
-// NextReview returns the first crutch review date that has not passed, or "".
+// NextReview returns the first crutch or retirement review date that has not passed, or "".
 func NextReview(cfg *config.Config, now time.Time) string {
 	if cfg == nil {
 		return ""
@@ -305,6 +306,10 @@ func NextReview(cfg *config.Config, now time.Time) string {
 	}
 	for _, agent := range cfg.Agents {
 		check(agent.Kind, agent.ReviewAfter)
+	}
+	// Every retirement is a crutch: it can go once nobody remembers the old way.
+	for _, r := range cfg.Retirements {
+		check("crutch", r.ReviewAfter)
 	}
 	return next
 }

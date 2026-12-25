@@ -36,12 +36,36 @@ type Record struct {
 	Learned    string   `json:"learned,omitempty"`
 	Supersedes string   `json:"supersedes,omitempty"`
 	Path       string   `json:"path,omitempty"`
+
+	// The links as written, one per list item, so that a comma inside an item
+	// is not mistaken for a separator.
+	replaces, replacedBy []string
 }
 
 // Superseded also recognizes the common "superseded by ADR-0002" form.
 func (r Record) Superseded() bool {
-	words := strings.FieldsFunc(r.Status, func(c rune) bool { return !unicode.IsLetter(c) })
-	return len(words) > 0 && strings.EqualFold(words[0], "superseded")
+	words := statusWords(r.Status)
+	return len(words) > 0 && words[0] == "superseded"
+}
+
+// Replaced reports a record that no longer holds at all. "Superseded in part"
+// leaves the rest of the decision in force.
+func (r Record) Replaced() bool {
+	return r.Superseded() && !slices.ContainsFunc(statusWords(r.Status), func(word string) bool {
+		return word == "part" || word == "partly" || word == "partially"
+	})
+}
+
+// inForce reports an accepted record without any note that it changed since.
+func (r Record) inForce() bool {
+	words := statusWords(r.Status)
+	return len(words) > 0 && (words[0] == "accepted" || words[0] == "active") && !slices.ContainsFunc(words, func(word string) bool {
+		return slices.Contains([]string{"superseded", "amended", "deprecated", "retired", "replaced"}, word)
+	})
+}
+
+func statusWords(status string) []string {
+	return strings.FieldsFunc(strings.ToLower(status), func(c rune) bool { return !unicode.IsLetter(c) })
 }
 
 // Result holds the sorted records and one concise diagnostic per unreadable

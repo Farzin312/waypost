@@ -740,6 +740,124 @@
         "type": "string"
       }
     },
+    "retirements": {
+      "type": "array",
+      "description": "Things the project replaced. Waypost lists them for agents and reports text or files that bring them back.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "retired",
+          "match"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "maxLength": 64
+          },
+          "retired": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "replaced_by": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "What to use instead. A paragraph that names it is not reported."
+          },
+          "decision": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "Decision ID or repository-relative path. CI accepts removing a blocking entry once this decision is superseded."
+          },
+          "match": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "literals": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 4
+                },
+                "description": "Whole words, matched across line breaks. Not regular expressions."
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Globs of files that should no longer exist. Independent of scopes."
+              },
+              "case_sensitive": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "anyOf": [
+              {
+                "required": [
+                  "literals"
+                ],
+                "properties": {
+                  "literals": {
+                    "minItems": 1
+                  }
+                }
+              },
+              {
+                "required": [
+                  "paths"
+                ],
+                "properties": {
+                  "paths": {
+                    "minItems": 1
+                  }
+                }
+              }
+            ]
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Files searched for literals. Defaults to AGENTS.md, CLAUDE.md, GEMINI.md and .agents/**/*.md."
+          },
+          "allow": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Archives to skip in addition to the built-in exclusions."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "warn",
+              "ratchet",
+              "enforce"
+            ],
+            "default": "warn"
+          },
+          "review_after": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      }
+    },
+    "disable_retirements": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "boundaries": {
       "type": "object",
       "additionalProperties": false,

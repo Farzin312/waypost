@@ -232,6 +232,10 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 	enforce := mode == "ci" && !selfBase && target.Config() != nil && config.BoolVal(target.Config().Policy.EnforceBaseFloorInCI, true)
 	governanceFloor := mode == "ci" && !selfBase && target.Config() != nil && target.Config().AgentsPolicy != nil
 	guardFloor := mode == "ci" && !selfBase && guardPolicy(target) != nil
+	var retirementTarget *project.Snapshot
+	if mode == "ci" && !selfBase && hasBlockingRetirement(target) {
+		retirementTarget = target
+	}
 	var baseBaseline *archgraph.BaselineFile
 	var blockingFloor []string
 	boundaryPreflightOK := len(rec.Policy.PreflightFailures) == 0
@@ -250,7 +254,7 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 			fail(errors.New(item))
 		}
 	}
-	rec.Policy.PolicyFloorEnforced = enforce || governanceFloor || guardFloor
+	rec.Policy.PolicyFloorEnforced = enforce || governanceFloor || guardFloor || retirementTarget != nil
 	if rec.Policy.PolicyFloorEnforced && rec.Digests.HeadPolicyDigest != "" && rec.Digests.TargetPolicyDigest != rec.Digests.HeadPolicyDigest {
 		digest := sha256.Sum256([]byte("waypost-v1-base:" + rec.Digests.TargetPolicyDigest + "\x00head:" + rec.Digests.HeadPolicyDigest))
 		rec.Digests.EffectivePolicyDigest = fmt.Sprintf("%x", digest)
@@ -348,6 +352,14 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 		}
 		check, failures := checkGuard(floor, head, prior, snap.Changes)
 		rec.addCheck(check)
+		rec.Policy.PreflightFailures = append(rec.Policy.PreflightFailures, failures...)
+		rec.Policy.TamperingFindings = append(rec.Policy.TamperingFindings, failures...)
+	}
+
+	if check, failures, err := checkStaleness(retirementTarget, head, prior, snap.Changes, started); err != nil {
+		fail(err)
+	} else if check != nil {
+		rec.addCheck(*check)
 		rec.Policy.PreflightFailures = append(rec.Policy.PreflightFailures, failures...)
 		rec.Policy.TamperingFindings = append(rec.Policy.TamperingFindings, failures...)
 	}

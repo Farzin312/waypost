@@ -33,6 +33,9 @@ type Inventory struct {
 	unread      string // the first guidance page left out of pages
 	// codexSandbox lists the Codex agent files that set sandbox_mode.
 	codexSandbox []string
+	// deadLinks stays apart from findings, which decide whether a repository
+	// has an inventory at all.
+	deadLinks []Finding
 }
 
 // Mirror is a relative link that exposes a canonical definition to Claude Code.
@@ -111,6 +114,7 @@ func Scan(view *repoview.View) *Inventory {
 	}
 	i.scanInstructions()
 	i.scanHarness()
+	i.scanLinks()
 	return i
 }
 

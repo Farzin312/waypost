@@ -47,6 +47,7 @@ type ReviewOutput struct {
 	UntestedComponents   []string                  `json:"untested_components,omitempty"`
 	Invariants           []contextRule             `json:"invariants,omitempty"`
 	Decisions            []reviewDecision          `json:"decisions,omitempty"`
+	Retirements          []retirementNote          `json:"retirements,omitempty"`
 	Skills               []reviewDefinition        `json:"skills,omitempty"`
 	Agents               []reviewDefinition        `json:"agents,omitempty"`
 	PictureCheck         string                    `json:"picture_check,omitempty"`
@@ -136,6 +137,7 @@ func (c *changeInspection) review() *ReviewOutput {
 		}
 		out.addInvariants(c)
 		out.addDecisions(c)
+		out.addRetirements(c)
 		out.addDefinitions(c)
 		if c.base != nil && slices.ContainsFunc(c.snap.AffectedPaths, isGuidance) {
 			if growth := agentgov.Scan(c.project.View).GrowthSince(agentgov.Scan(c.base)); growth.Incomplete || growth.Words > 0 {
@@ -394,6 +396,8 @@ func (r *ReviewOutput) bound() ([]byte, error) {
 		case changeplan.TrimReasons(r.Reasons):
 		case len(r.Decisions) > 0:
 			r.Decisions = capped(r, "decisions", r.Decisions, len(r.Decisions)-1)
+		case len(r.Retirements) > 0:
+			r.Retirements = capped(r, "retirements", r.Retirements, len(r.Retirements)-1)
 		case len(r.Invariants) > 1:
 			r.Invariants = capped(r, "invariants", r.Invariants, len(r.Invariants)-1)
 		case len(r.Skills) > 1:
@@ -453,6 +457,12 @@ func renderReview(w io.Writer, r *ReviewOutput) {
 		fmt.Fprintf(w, "Decisions%s\n", r.more("decisions"))
 		for _, d := range r.Decisions {
 			fmt.Fprintf(w, "- %s (%s)\n", strings.TrimSpace(d.ID+" "+d.Title), d.Path)
+		}
+	}
+	if len(r.Retirements) > 0 {
+		fmt.Fprintf(w, "Retired%s\n", r.more("retirements"))
+		for _, note := range r.Retirements {
+			fmt.Fprintf(w, "- %s\n", note)
 		}
 	}
 	for _, group := range []struct {

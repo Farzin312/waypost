@@ -90,6 +90,7 @@ owner: {team: platform}
 		ID: "0007", Title: "Keep sessions on the server", Status: "accepted", Date: "2026-12-01", Lens: "security",
 		Scope: []string{"internal/auth/**", "api"}, ReopenWhen: "sign-in moves to a provider",
 		Learned: "tokens in storage leaked through logs", Supersedes: "0003", Path: "docs/decisions/0007.md",
+		replaces: []string{"0003"},
 	}
 	for name, content := range map[string]string{"LF": full, "CRLF and BOM": "\uFEFF" + strings.ReplaceAll(full, "\n", "\r\n")} {
 		if got := one(t, "docs/decisions/0007.md", content); !reflect.DeepEqual(got, want) {

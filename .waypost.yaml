@@ -77,7 +77,7 @@ components:
     root: internal/cli
     kind: package
     language: go
-    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "decisions", "gitdiff", "guard", "history", "lockfile", "outdated", "pins", "presets", "project", "remote", "repopath", "repoview", "shellcmd", "spec", "syncer", "uiprovision", "upgrade", "verify", "version", "workstate", "repowrite"]
+    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "decisions", "gitdiff", "guard", "history", "lockfile", "outdated", "pins", "presets", "project", "remote", "repopath", "repoview", "shellcmd", "spec", "staleness", "syncer", "uiprovision", "upgrade", "verify", "version", "workstate", "repowrite"]
     paths: ["internal/cli/**"]
     checks: ["go-vet", "go-test-race"]
   - id: agentgov
@@ -146,6 +146,13 @@ components:
     depends_on: ["compmap", "repoview"]
     paths: ["internal/decisions/**"]
     checks: ["go-vet", "go-test-race"]
+  - id: staleness
+    root: internal/staleness
+    kind: package
+    language: go
+    depends_on: ["compmap", "config", "decisions", "gitdiff", "repoview"]
+    paths: ["internal/staleness/**"]
+    checks: ["go-vet", "go-test-race"]
   - id: policy
     root: internal/policy
     kind: package
@@ -157,7 +164,7 @@ components:
     root: internal/verify
     kind: package
     language: go
-    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "gitdiff", "guard", "lockfile", "policy", "project", "repopath", "repoview", "repowrite", "shellcmd", "uiprovision", "version", "workstate"]
+    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "gitdiff", "guard", "lockfile", "policy", "project", "repopath", "repoview", "repowrite", "shellcmd", "staleness", "uiprovision", "version", "workstate"]
     paths: ["internal/verify/**"]
     checks: ["go-vet", "go-test-race"]
   - id: upgrade
@@ -240,7 +247,7 @@ components:
     root: internal/outdated
     kind: package
     language: go
-    depends_on: ["config", "lockfile", "pins", "presets", "repopath", "repoview"]
+    depends_on: ["config", "lockfile", "pins", "presets", "repopath", "repoview", "staleness"]
     paths: ["internal/outdated/**"]
     checks: ["go-vet", "go-test-race"]
   - id: spec

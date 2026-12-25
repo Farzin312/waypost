@@ -121,6 +121,9 @@ func (c *changeInspection) assess(allReasons bool) changeplan.ReviewAssessment {
 			signals.UISurface = append(signals.UISurface, rel)
 		}
 	}
+	if allReasons || changeplan.Assess(c.plan, signals).Tier == changeplan.ReviewNone {
+		signals.Staleness = c.staleReferences()
+	}
 	if allReasons || changeplan.Assess(c.plan, signals).Tier != changeplan.ReviewDeep {
 		var gap string
 		signals.GuardFindings, gap = c.guardFindings()

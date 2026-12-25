@@ -983,6 +983,7 @@
                 "type": "string",
                 "enum": [
                   "rule",
+                  "retirement",
                   "component",
                   "check",
                   "pin",

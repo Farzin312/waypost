@@ -65,3 +65,11 @@ func TestAgentEntryPointsEscalateWithGovernance(t *testing.T) {
 		t.Fatalf("entry points: %v", got)
 	}
 }
+
+func TestRetirementChangesAreSemantic(t *testing.T) {
+	before := &config.Config{Retirements: []config.Retirement{{ID: "same", Retired: "A"}, {ID: "changed", Retired: "B", Mode: "enforce"}, {ID: "gone", Retired: "C"}}}
+	after := &config.Config{Retirements: []config.Retirement{{ID: "same", Retired: "A"}, {ID: "changed", Retired: "B"}}}
+	if got := SemanticChanges(before, after); !slices.Equal(got, []string{"changed", "gone"}) {
+		t.Error(got)
+	}
+}

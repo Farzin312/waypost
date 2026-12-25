@@ -1,4 +1,4 @@
-# Waypost Architecture (v1 Contract · CLI v0.14.0)
+# Waypost Architecture (v1 Contract · CLI v0.15.0)
 
 Waypost is a single-binary, pure-Go (`CGO_ENABLED=0`) control plane for **agent-first repositories**. It replaces vendored per-repo delivery scripts and bloated passive markdown rules with small, deterministic, offline-first primitives:
 
@@ -7,7 +7,7 @@ Waypost is a single-binary, pure-Go (`CGO_ENABLED=0`) control plane for **agent-
 3. **Agent Skill/Guard Governance & Optional UI/Video Gates** (`waypost skills`, `waypost guard`, `waypost ui`, `waypost video`)
 4. **Fail-Closed Verification & Provenance Receipts** (`waypost verify` → `receipt.v1.json`)
 
-## Surface & Modularity (v0.14.0)
+## Surface & Modularity (v0.15.0)
 
 Waypost preserves the v1 schema contract (`schema_version: "1"`, `resolver_version: "1"`) while growing cleanly through pure-Go, boundary-checked internal packages (`waypost-boundaries` enforced on itself with zero cycles):
 
@@ -34,7 +34,7 @@ Passive markdown rules fail reliably under long context and agent drift, and **a
 2. **Both Sides of Renames & Deletions:** Diff evaluation uses `git diff -M --name-status` and inspects both `old_path` and `new_path` on renames/copies as well as deletions, preventing a PR from moving a file out of a trust boundary to evade checks.
 3. **Fail-Closed Escalation:** Unmapped changed paths (when `fail_closed_on_unmapped: true`), missing merge-bases, or edits to `.waypost.yaml`, `.waypost.lock`, `.github/workflows/**`, or `trust_paths` escalate automatically to full repository verification.
 4. **Zero Local-Override Leakage in CI:** `.waypost.local.yaml` is gitignored and strictly ignored in `--mode ci` (`local_override_ignored: true` in the receipt).
-5. **Honest 4-State Receipts, Bounded Reads & Redaction:** Every check reports strictly `PASS`, `FAIL`, `WARN`, or `SKIP`. Unavailable required binaries (`requires_bin`) fail closed as `FAIL`, never `PASS` or `SKIP`. Decision records (`internal/decisions`) are strictly bounded read-only evidence (never executable authority) and omitted completely when absent. Captured excerpts are bounded and scrubbed for common credential patterns before writing `receipt.v1.json`.
+5. **Honest 4-State Receipts, Bounded Reads & Redaction:** Every check reports strictly `PASS`, `FAIL`, `WARN`, or `SKIP`. Unavailable required binaries (`requires_bin`) fail closed as `FAIL`, never `PASS` or `SKIP`. Decision records (`internal/decisions`) are strictly bounded read-only evidence (never executable authority) and omitted completely when absent. Superseding a record permits one thing: removing the blocking retirement (`internal/staleness`) that names it. Captured excerpts are bounded and scrubbed for common credential patterns before writing `receipt.v1.json`.
 
 ## Why Pure Go for Waypost (While Target Apps Stay Polyglot)
 
@@ -44,4 +44,4 @@ Target applications remain in whatever language best fits their domain (TypeScri
 
 ## Independent Versioning for Clean Rollback
 
-`cli_version`, `schema_version`, and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock`, and `receipt.v1.json`. Because CLI releases like `v0.14.0` preserve `schema_version: "1"` and `resolver_version: "1"` while keeping older embedded presets byte-immutable (`1.0.0`–`1.6.0`), existing locks remain valid and `git revert` always restores the previous verified state cleanly.
+`cli_version`, `schema_version`, and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock`, and `receipt.v1.json`. Because CLI releases like `v0.15.0` preserve `schema_version: "1"` and `resolver_version: "1"` while keeping older embedded presets byte-immutable (`1.0.0`–`1.6.0`), existing locks remain valid and `git revert` always restores the previous verified state cleanly.

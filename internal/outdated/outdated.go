@@ -15,6 +15,7 @@ import (
 	"github.com/Farzin312/waypost/internal/presets"
 	"github.com/Farzin312/waypost/internal/repopath"
 	"github.com/Farzin312/waypost/internal/repoview"
+	"github.com/Farzin312/waypost/internal/staleness"
 )
 
 type Report struct {
@@ -25,6 +26,7 @@ type Report struct {
 	// Crutches due within the review window, including today.
 	ExpiringCrutches      []Crutch               `json:"expiring_crutches,omitempty"`
 	SupersededDefinitions []SupersededDefinition `json:"superseded_definitions,omitempty"`
+	StaleReferences       []StaleReference       `json:"stale_references,omitempty"`
 	PinNotes              []PinNote              `json:"pin_notes,omitempty"`
 	OutdatedPackages      []Package              `json:"outdated_packages"`
 	ToolNotes             []ToolNote             `json:"tool_notes"`
@@ -46,6 +48,16 @@ type SupersededDefinition struct {
 	Kind         string   `json:"kind"`
 	ID           string   `json:"id"`
 	SupersededBy []string `json:"superseded_by"`
+}
+
+// StaleReference is text that relies on something retired or superseded, or a
+// conflict between decision records.
+type StaleReference struct {
+	Code    string `json:"code"`
+	Subject string `json:"subject"`
+	Path    string `json:"path"`
+	Line    int    `json:"line,omitempty"`
+	Message string `json:"message"`
 }
 
 const reviewWindowDays = 14
@@ -187,6 +199,14 @@ func (r *Report) inspectPolicy(view *repoview.View, cfg *config.Config, pinned m
 	for _, agent := range cfg.Agents {
 		addCrutch("agent", agent.ID, agent.Kind, agent.ReviewAfter)
 		addSuperseded("agent", agent.ID, agent.SupersededBy)
+	}
+	for _, r := range cfg.Retirements {
+		addCrutch("retirement", r.ID, "crutch", r.ReviewAfter)
+	}
+	for _, f := range staleness.Inspect(staleness.Input{View: view, Retirements: cfg.Retirements, Now: now}).Findings {
+		if f.Code != "retirement_review_due" { // listed as an expired crutch
+			r.StaleReferences = append(r.StaleReferences, StaleReference{Code: f.Code, Subject: f.Subject, Path: f.Path, Line: f.Line, Message: f.Message})
+		}
 	}
 	for _, pin := range pins.Reconcile([]pins.Input{{View: view, Pins: cfg.Pins, Configured: true}}).Pins {
 		r.PinNotes = append(r.PinNotes, PinNote{

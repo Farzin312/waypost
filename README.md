@@ -231,6 +231,37 @@ never assumes it was accepted. Superseded records stay in the files and appear
 only with `--all`. Malformed or oversized files become coverage gaps and do not
 fail the command. Changed context shows up to eight records and counts the rest.
 
+`supersedes` takes one record or a list. Waypost warns when a record in force
+supersedes one that is still plainly accepted or does not exist. Add a few words,
+as in `"0004: the page layout"`, when only part of the older decision is replaced.
+
+### Retire what the project replaced
+
+When a project replaces a tool, a name or a file, old guidance can bring it back.
+Say so once in `.waypost.yaml`:
+
+```yaml
+retirements:
+  - id: jest
+    retired: Jest
+    replaced_by: Vitest
+    decision: "0007"               # optional
+    match:
+      literals: ["jest"]           # whole words, any case, across line breaks
+      paths: ["**/jest.config.*"]  # files that should be gone
+    mode: ratchet                  # warn (default), ratchet or enforce
+    review_after: "2027-06-01"     # optional
+```
+
+`context` and `review` then tell each session what not to use. `verify` searches
+AGENTS.md, CLAUDE.md, GEMINI.md and `.agents/**/*.md`, or the globs in `scopes`.
+`ratchet` fails when a file gains mentions against the base branch, and `enforce`
+fails on any. A paragraph that also names the replacement is fine. Mark any other
+deliberate mention with `<!-- waypost:retired jest -->`. Decision records,
+changelogs and archives are never searched.
+
+See [Keep guidance current](docs/GOVERNANCE.md#keep-guidance-current) for the rules.
+
 ### Keep the repository contract current
 
 ```bash
@@ -306,7 +337,8 @@ waypost outdated --offline --format json
 ```
 
 `outdated` reports stale built-in presets, rule, skill, and agent crutches that
-have expired or are due within 14 days, superseded skills and agents, and locally observable pin alignment. Its online mode asks Go, npm,
+have expired or are due within 14 days, retirements due for review, text that relies
+on something retired or superseded, superseded skills and agents, and locally observable pin alignment. Its online mode asks Go, npm,
 and pip about available updates for ecosystems detected at the repository root.
 Pip reports from the Python environment currently in use. `--offline` skips
 package tools. Findings exit successfully and operational errors exit with code 1.
