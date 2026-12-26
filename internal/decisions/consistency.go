@@ -103,8 +103,9 @@ func (r Record) Name() string {
 func (x *Index) Resolve(ref, dir string) (found []Record, known, whole bool) {
 	// A full stop can end the note. A leading one is part of a path.
 	ref = strings.TrimRight(strings.TrimSpace(unquote(ref)), " .")
+	relative := strings.HasPrefix(ref, "./") || strings.HasPrefix(ref, "../")
 	if m := recordLink.FindStringSubmatch(ref); m != nil {
-		ref = m[1]
+		ref, relative = m[1], true
 	}
 	if ref == "" {
 		return nil, false, false
@@ -127,7 +128,11 @@ func (x *Index) Resolve(ref, dir string) (found []Record, known, whole bool) {
 		return nil, false, namedID.MatchString(ref)
 	}
 	rel, _, _ := strings.Cut(ref, "#")
-	for _, candidate := range []string{path.Clean(rel), path.Join(dir, rel)} {
+	candidates := []string{path.Clean(rel), path.Join(dir, rel)}
+	if relative {
+		slices.Reverse(candidates)
+	}
+	for _, candidate := range candidates {
 		if _, ok := x.view.Files[candidate]; !ok {
 			continue
 		}

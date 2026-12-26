@@ -83,19 +83,19 @@ func checkVoice(video string, options voiceOptions) (*voiceReport, error) {
 	}
 	r := &voiceReport{Manifest: options.path, MaxWPM: options.maxWPM, MinGap: options.minGap, MaxJump: options.maxJump}
 	for _, line := range lines {
-		duration, pitch, err := measureVoice(line.File)
+		duration, pitch, err := measureVoice(line.recording)
 		if err != nil {
-			return nil, fmt.Errorf("voice line %q: %w", line.File, err)
+			return nil, fmt.Errorf("voice line %q: %w", line.recording.path(), err)
 		}
-		r.Lines = append(r.Lines, voiceLineReport{Speaker: line.Speaker, File: line.File, Text: line.Text,
+		r.Lines = append(r.Lines, voiceLineReport{Speaker: line.Speaker, File: line.recording.path(), Text: line.Text,
 			Start: *line.Start, End: *line.Start + duration, Duration: duration, Pitch: pitch})
 	}
 	r.judge()
 	return r, storyFailure("narration", r.Problems)
 }
 
-func measureVoice(path string) (duration, pitch float64, err error) {
-	file, err := openVideo(path)
+func measureVoice(recording voiceFile) (duration, pitch float64, err error) {
+	file, err := recording.open()
 	if err != nil {
 		return 0, 0, err
 	}
@@ -107,6 +107,9 @@ func measureVoice(path string) (duration, pitch float64, err error) {
 	stream, index := probe.firstAudio()
 	if stream == nil {
 		return 0, 0, errors.New("no audio stream")
+	}
+	if err := stream.checkChannels(); err != nil {
+		return 0, 0, err
 	}
 	pcm, err := decodeVoice(file, index)
 	if err != nil {

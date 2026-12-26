@@ -142,19 +142,7 @@ func guidanceLinks(body string) []guidanceLink {
 				out = append(out, guidanceLink{target, block.line + sort.SearchInts(breaks, offset), imported})
 			}
 		}
-		for at := 0; ; {
-			next := strings.Index(text[at:], "](")
-			if next < 0 {
-				break
-			}
-			at += next
-			if at > 0 && text[at-1] != '\\' && strings.Contains(text[:at], "[") {
-				if target, ok := linkDestination(text[at+2:]); ok {
-					add(at, target, false)
-				}
-			}
-			at += 2
-		}
+		inlineTargets(text, func(at int, target string) { add(at, target, false) })
 		for _, m := range linkDefinition.FindAllStringSubmatchIndex(text, -1) {
 			add(m[2], strings.Trim(text[m[2]:m[3]], "<>"), false)
 		}
@@ -163,6 +151,27 @@ func guidanceLinks(body string) []guidanceLink {
 		}
 	}
 	return out
+}
+
+// inlineTargets finds each "](" with an opening bracket somewhere before it. A
+// page can hold a hundred thousand, so no step looks over the rest of the text.
+func inlineTargets(text string, found func(at int, target string)) {
+	bracket := strings.IndexByte(text, '[')
+	if bracket < 0 {
+		return
+	}
+	for at := bracket + 1; ; at += 2 {
+		next := strings.Index(text[at:], "](")
+		if next < 0 {
+			return
+		}
+		at += next
+		if text[at-1] != '\\' {
+			if target, ok := linkDestination(text[at+2:]); ok {
+				found(at, target)
+			}
+		}
+	}
 }
 
 func lineBreaks(text string) []int {
@@ -222,7 +231,7 @@ func maskExamples(text string, comment bool) (string, bool) {
 func linkDestination(text string) (string, bool) {
 	text = strings.TrimLeft(text, " \t")
 	if strings.HasPrefix(text, "<") {
-		target, _, ok := strings.Cut(text[1:], ">")
+		target, _, ok := strings.Cut(text[1:min(len(text), maxDestination+2)], ">")
 		return target, ok && !strings.Contains(target, "\n")
 	}
 	depth, end := 0, -1

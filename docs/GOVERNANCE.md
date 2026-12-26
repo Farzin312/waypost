@@ -143,7 +143,9 @@ code, and binary or media files.
 
 Blocking entries are searched first, in files up to 16 MiB and 64 MiB of text in
 all. Entries in `warn` mode then have 64 MiB of their own, in files up to 1 MiB. A
-ratchet accepts a file that it cannot search if the change leaves it alone.
+ratchet accepts a file that it cannot search if the change leaves it alone. A
+blocking entry also searches Markdown with a generated-file header, and fails on
+Markdown that holds a NUL byte.
 
 A paragraph is a block between blank lines. In Markdown each list item, table row
 and heading counts on its own, so a replacement named in one item does not excuse

@@ -1,13 +1,13 @@
 package staleness
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/decisions"
 	"github.com/Farzin312/waypost/internal/repoview"
@@ -34,17 +34,11 @@ func (f Finding) Place() string {
 
 // In returns the given paths that the finding is about.
 func (f Finding) In(paths []string) []string {
-	covered := f.Paths
-	if len(covered) == 0 {
-		covered = []string{f.Path}
+	covered := map[string]bool{f.Path: true}
+	for _, rel := range f.Paths {
+		covered[rel] = true
 	}
-	var out []string
-	for _, rel := range covered {
-		if slices.Contains(paths, rel) {
-			out = append(out, rel)
-		}
-	}
-	return out
+	return slices.DeleteFunc(slices.Clone(paths), func(rel string) bool { return !covered[rel] })
 }
 
 func (f Finding) String() string { return fmt.Sprintf("[%s] %s %s", f.Code, f.Place(), f.Message) }
@@ -92,8 +86,16 @@ func Inspect(in Input) Report {
 	for _, f := range conflicts {
 		s.report.Findings = append(s.report.Findings, Finding{Code: f.Code, Subject: f.Subject, Path: f.Path, Message: f.Message})
 	}
-	s.unsearched(s.failed, true)
-	s.unsearched(slices.DeleteFunc(s.skipped, func(rel string) bool { return slices.Contains(s.failed, rel) }), false)
+	var failed, skipped []string
+	for _, rel := range s.skipped {
+		if s.files[rel].failed {
+			failed = append(failed, rel)
+		} else {
+			skipped = append(skipped, rel)
+		}
+	}
+	s.unsearched(failed, true)
+	s.unsearched(skipped, false)
 	slices.SortStableFunc(s.report.Findings, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(severity(a), severity(b)), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Code, b.Code))
 	})
@@ -112,6 +114,7 @@ type file struct {
 	folded  string
 	blocks  []paragraph
 	skipped bool // it may hold text, but could not be read
+	failed  bool // and a blocking rule had to search it
 }
 
 func (f *file) paragraphs(rel string) []paragraph {
@@ -127,7 +130,6 @@ type scan struct {
 	paths   []string
 	spent   map[bool]int // bytes of text read for blocking and for other rules
 	skipped []string
-	failed  []string // skipped files that a blocking rule had to search
 	report  Report
 }
 
@@ -141,9 +143,9 @@ func (s *scan) unsearched(paths []string, blocking bool) {
 	if n := len(paths) - 3; n > 0 {
 		names += fmt.Sprintf(" and %d more", n)
 	}
-	message := "not searched, because it could not be read or is over a size limit: " + names
+	message := "not searched, because it is over a size limit, holds NUL bytes or could not be read: " + names
 	if blocking {
-		message += "; a blocking retirement covers it, so make it smaller or split it"
+		message += "; a blocking retirement covers it, so split it or save it as plain text"
 	}
 	s.add(Finding{Code: "retirement_scan_skipped", Path: paths[0], Paths: paths, Subject: "scan", Blocking: blocking, Message: message})
 }
@@ -169,9 +171,11 @@ func (s *scan) read(rel string, blocking bool) *file {
 		raw, err = s.View.Read(rel, limit)
 	}
 	switch {
-	case err == nil && unreadable(raw):
+	case err == nil && unreadable(raw) && !(blocking && isMarkdown(rel)):
 		return nil // costs nothing, or binary files would use up the budget
-	case err != nil || len(raw) > budget:
+	// A NUL byte or a generated header must not hide guidance from a blocking
+	// rule. A header changes nothing about the text, but a NUL can split a word.
+	case err != nil || len(raw) > budget || blocking && isMarkdown(rel) && bytes.IndexByte(raw, 0) >= 0:
 		s.skipped = append(s.skipped, rel)
 		s.files[rel] = &file{skipped: true}
 		return s.files[rel]
@@ -185,77 +189,6 @@ func (s *scan) read(rel string, blocking bool) *file {
 func newFile(raw []byte) *file {
 	text := strings.ToValidUTF8(string(raw), "?")
 	return &file{text: text, folded: config.FoldCase(text)}
-}
-
-// rule is a retirement with its patterns prepared.
-type rule struct {
-	config.Retirement
-	scopes, allow, paths []compmap.Glob
-	literals             []string
-	replacement          string
-}
-
-func compile(r config.Retirement) rule {
-	out := rule{Retirement: r, scopes: compmap.CompileGlobs(r.ScopeGlobs()), allow: compmap.CompileGlobs(r.Allow),
-		paths: compmap.CompileGlobs(r.Match.Paths), replacement: r.Match.Normal(r.ReplacedBy)}
-	for _, literal := range r.Match.Literals {
-		out.literals = append(out.literals, r.Match.Normal(literal))
-	}
-	return out
-}
-
-func (r rule) searches(rel string) bool {
-	return len(r.literals) > 0 && compmap.MatchCompiled(r.scopes, rel) && !historical(rel) && !noise(rel) && !compmap.MatchCompiled(r.allow, rel)
-}
-
-// forbids matches a path that should be gone. Scopes limit the text search only.
-func (r rule) forbids(rel string) bool {
-	return compmap.MatchCompiled(r.paths, rel) && !historical(rel) && !compmap.MatchCompiled(r.allow, rel)
-}
-
-// hits returns the line of each live mention.
-func (r rule) hits(rel string, f *file) []int {
-	whole := f.folded
-	if r.Match.CaseSensitive {
-		whole = f.text
-	}
-	// Most files hold none of the words, so rule them out before splitting.
-	if !slices.ContainsFunc(r.literals, func(literal string) bool {
-		return !slices.ContainsFunc(strings.Fields(literal), func(word string) bool { return !strings.Contains(whole, word) })
-	}) {
-		return nil
-	}
-	var out []int
-	for _, p := range f.paragraphs(rel) {
-		in := p.folded
-		if r.Match.CaseSensitive {
-			in = p.source
-		}
-		var spans [][2]int
-		for _, literal := range r.literals {
-			for _, at := range config.FindWords(in.text, literal) {
-				spans = append(spans, [2]int{at, at + len(literal)})
-			}
-		}
-		// The old name can hold the new one, as "Old Kit" holds "Kit". That does
-		// not name the replacement.
-		named := slices.ContainsFunc(config.FindWords(in.text, r.replacement), func(at int) bool {
-			return !slices.ContainsFunc(spans, func(span [2]int) bool { return span[0] <= at && at+len(r.replacement) <= span[1] })
-		})
-		if len(spans) == 0 || named || p.marked(r.ID) {
-			continue
-		}
-		// Two literals can overlap in one mention.
-		slices.SortFunc(spans, func(a, b [2]int) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(b[1], a[1])) })
-		end := 0
-		for _, span := range spans {
-			if span[0] >= end {
-				out = append(out, p.line(in, span[0]))
-				end = span[1]
-			}
-		}
-	}
-	return out
 }
 
 func (s *scan) retirements(index *decisions.Index) {
@@ -283,9 +216,7 @@ func (s *scan) retirements(index *decisions.Index) {
 				continue
 			}
 			if f.skipped {
-				if s.mustSearch(r, rel) && !slices.Contains(s.failed, rel) {
-					s.failed = append(s.failed, rel)
-				}
+				f.failed = f.failed || s.mustSearch(r, rel)
 				continue
 			}
 			if lines := r.hits(rel, f); len(lines) > 0 {
@@ -309,17 +240,20 @@ func (s *scan) mustSearch(r rule, rel string) bool {
 	case "enforce":
 		return true
 	case "ratchet":
-		return s.Base != nil && !s.unchanged(rel)
+		return s.Base != nil && !s.unchanged(r, rel)
 	}
 	return false
 }
 
 // unchanged compares the recorded contents. In a working tree those are the
 // staged ones, so an unstaged edit of equal size passes here and not in CI.
-func (s *scan) unchanged(rel string) bool {
+func (s *scan) unchanged(r rule, rel string) bool {
 	now := s.View.Files[rel]
 	if old, ok := s.Renames[rel]; ok {
 		rel = old
+	}
+	if !r.searches(rel) {
+		return false // the rename brings old text into scope
 	}
 	old := s.Base.Files[rel]
 	return now.Blob != "" && now.Blob == old.Blob && now.Size == old.Size
@@ -383,7 +317,7 @@ func (s *scan) before(r rule, rel string) (int, error) {
 		return 0, nil
 	}
 	raw, err := s.Base.Read(rel, maxBlockingFileBytes)
-	if err != nil || unreadable(raw) {
+	if err != nil || unreadable(raw) && !isMarkdown(rel) {
 		return 0, err
 	}
 	return len(r.hits(rel, newFile(raw))), nil

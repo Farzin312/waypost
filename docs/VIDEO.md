@@ -200,7 +200,10 @@ shots of equal brightness.
 **The voice manifest** is a JSON list of
 `{"file", "text", "startSec", "speaker"}`, or a manifest with `clips` or `videos`
 whose entry for this film has `storyLines` and `voiceCues` (directly or under
-`audio`). A cue takes a missing text or speaker from the line nearest its start. Recordings are looked for beside the manifest and in its `Audio` folder.
+`audio`). A cue takes a missing text or speaker from the line nearest its start. Recordings are looked for beside the
+manifest and the film and in their `Audio` folders. A path with a folder can also
+start at any parent up to the repository root. Absolute paths, `..` and symlinks are
+refused.
 `speaker` defaults to `narrator`. Length comes from the decoded sound. Lines under
 four words get no pace limit, and a line with too little voice to measure is
 counted as `pitch_not_measured`.

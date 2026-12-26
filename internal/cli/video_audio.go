@@ -72,6 +72,9 @@ func checkAudioTransitions(path string, file *os.File, probe videoProbe, options
 	if stream == nil {
 		return nil, errors.New("no audio stream to judge; pass the separate mix or music stem with --audio-file")
 	}
+	if err := stream.checkChannels(); err != nil {
+		return nil, err
+	}
 	var levels []float64
 	err := decodeMedia(file, "audio transitions", demuxers, index,
 		[]string{"-ar", fmt.Sprint(audioRate), "-f", "s16le"}, func(r io.Reader) (err error) {

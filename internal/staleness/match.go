@@ -36,16 +36,33 @@ var (
 	quoteMark   = regexp.MustCompile(`^(?:[ \t]*>)+[ \t]?`)
 	blockItem   = regexp.MustCompile(`^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+|^[ \t]*\|`)
 	headingMark = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*)$`)
-	commentOnly = regexp.MustCompile(`^\s*<!--.*-->\s*$`)
 	marker      = regexp.MustCompile(`waypost:retired[ \t]+([a-z0-9-]+(?:[ \t]*,[ \t]*[a-z0-9-]+)*)`)
 )
+
+// commentOnly reports a line of complete comments with nothing between them.
+func commentOnly(line string) bool {
+	line = strings.TrimSpace(line)
+	for line != "" {
+		rest, opens := strings.CutPrefix(line, "<!--")
+		_, after, closes := strings.Cut(rest, "-->")
+		if !opens || !closes {
+			return false
+		}
+		line = strings.TrimSpace(after)
+	}
+	return true
+}
+
+func isMarkdown(rel string) bool {
+	return slices.Contains([]string{".md", ".mdc", ".mdx", ".markdown"}, strings.ToLower(path.Ext(rel)))
+}
 
 // paragraphs splits at blank lines. Markdown is also split at list items, table
 // rows and headings, and record formats at each line, because their neighbours
 // are about something else.
 func paragraphs(rel, text string) []paragraph {
 	extension := strings.ToLower(path.Ext(rel))
-	markdown := slices.Contains([]string{".md", ".mdc", ".mdx", ".markdown"}, extension)
+	markdown := isMarkdown(rel)
 	records := slices.Contains([]string{".json", ".jsonl", ".csv", ".tsv"}, extension)
 	var out []paragraph
 	var current builder
@@ -93,7 +110,7 @@ func paragraphs(rel, text string) []paragraph {
 			}
 			continue
 		}
-		alone := markdown && commentOnly.MatchString(line)
+		alone := markdown && commentOnly(line)
 		// Nor does it cover the text that it directly follows.
 		if alone && !current.comment && marker.MatchString(line) {
 			flush()

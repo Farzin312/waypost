@@ -17,6 +17,8 @@ const (
 	videoDemuxers = "mov,matroska,webm,avi"
 	audioDemuxers = videoDemuxers + ",ogg,wav,flac,mp3,aac,aiff"
 
+	maxAudioChannels = 64 // the count comes from the file and sizes a buffer
+
 	decodeTimeout = 15 * time.Minute
 	decodeSeconds = 4 * 3600 // longer input fails, never truncates
 )
@@ -64,6 +66,13 @@ func (p videoProbe) firstAudio() (*videoStream, int) {
 		}
 	}
 	return nil, 0
+}
+
+func (s *videoStream) checkChannels() error {
+	if s.Channels > maxAudioChannels {
+		return fmt.Errorf("audio stream claims %d channels (limit %d)", s.Channels, maxAudioChannels)
+	}
+	return nil
 }
 
 // decodeMedia streams one decoded track to read. It reads an already-checked

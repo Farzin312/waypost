@@ -7,11 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/Farzin312/waypost/internal/repopath"
 )
 
 const (
@@ -26,6 +30,8 @@ type voiceLine struct {
 	Text    string   `json:"text"`
 	Speaker string   `json:"speaker"`
 	Start   *float64 `json:"startSec"`
+
+	recording voiceFile
 }
 
 // voiceClip covers cinema-manifest.json (path, audio.voiceCues) and
@@ -42,9 +48,9 @@ type voiceClip struct {
 }
 
 // readVoiceManifest returns the lines spoken in video, in play order, with each
-// file resolved to a path.
-func readVoiceManifest(path, video string) ([]voiceLine, error) {
-	file, err := openVideo(path)
+// recording found.
+func readVoiceManifest(manifest, video string) ([]voiceLine, error) {
+	file, err := openVideo(manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +83,7 @@ func readVoiceManifest(path, video string) ([]voiceLine, error) {
 		if line.Speaker == "" {
 			line.Speaker = "narrator"
 		}
-		if line.File, err = findVoiceFile(line.File, audioDir, filepath.Dir(path), filepath.Dir(video)); err != nil {
+		if line.recording, err = findVoiceFile(line.File, audioDir, filepath.Dir(manifest), filepath.Dir(video)); err != nil {
 			return nil, err
 		}
 	}
@@ -167,33 +173,82 @@ func nearestLine(lines []voiceLine, start float64) *voiceLine {
 	return best
 }
 
+// voiceFile is a recording below a folder that may hold it.
+type voiceFile struct{ root, rel string }
+
+func (f voiceFile) path() string { return filepath.Join(f.root, filepath.FromSlash(f.rel)) }
+
+// open never follows a symlink below the folder, so a manifest cannot reach a
+// file outside it.
+func (f voiceFile) open() (*os.File, error) {
+	root, err := os.OpenRoot(f.root)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return repopath.OpenRegular(root, f.rel)
+}
+
 // findVoiceFile looks where manifests usually keep recordings: beside the
 // manifest or the film, in their Audio folder, or below a parent folder for a
 // path written from the repository root.
-func findVoiceFile(name, audioDir, manifestDir, videoDir string) (string, error) {
-	name = filepath.FromSlash(name)
-	if filepath.IsAbs(name) {
-		return name, nil
+func findVoiceFile(name, audioDir, manifestDir, videoDir string) (voiceFile, error) {
+	name = strings.TrimPrefix(name, "./")
+	if audioDir = strings.TrimPrefix(audioDir, "./"); len(audioDir) > 1 {
+		audioDir = strings.TrimSuffix(audioDir, "/")
 	}
-	var bases []string
+	if audioDir == "." {
+		audioDir = ""
+	}
+	for _, rel := range []string{name, audioDir} {
+		if rel != "" && !repopath.Valid(rel) {
+			return voiceFile{}, fmt.Errorf("%q must be a relative path without .. below the manifest or the repository", rel)
+		}
+	}
+	var places []voiceFile
 	for _, dir := range []string{manifestDir, videoDir} {
 		if audioDir != "" {
-			bases = append(bases, filepath.Join(dir, filepath.FromSlash(audioDir)))
+			places = append(places, voiceFile{dir, path.Join(audioDir, name)})
 		}
-		bases = append(bases, dir, filepath.Join(dir, "Audio"), filepath.Join(dir, "audio"))
+		places = append(places, voiceFile{dir, name}, voiceFile{dir, "Audio/" + name}, voiceFile{dir, "audio/" + name})
 	}
-	if strings.ContainsRune(name, filepath.Separator) {
-		if dir, err := filepath.Abs(manifestDir); err == nil {
-			for parent := filepath.Dir(dir); parent != dir; dir, parent = parent, filepath.Dir(parent) {
-				bases = append(bases, parent)
+	if strings.Contains(name, "/") {
+		for _, dir := range repositoryParents(manifestDir) {
+			places = append(places, voiceFile{dir, name})
+		}
+	}
+	var refused error
+	for _, place := range places {
+		file, err := place.open()
+		if err == nil {
+			file.Close()
+			return place, nil
+		}
+		if refused == nil && !errors.Is(err, fs.ErrNotExist) {
+			refused = fmt.Errorf("recording in %q: %w", place.root, err)
+		}
+	}
+	if refused != nil {
+		return voiceFile{}, refused
+	}
+	return voiceFile{}, fmt.Errorf("recording %q not found beside the manifest or in its Audio folder", name)
+}
+
+// repositoryParents lists the folders above dir up to the nearest repository
+// root. Without one there are none, so a lookup never leaves the project.
+func repositoryParents(dir string) []string {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil
+	}
+	var parents []string
+	for parent := filepath.Dir(dir); parent != dir; dir, parent = parent, filepath.Dir(parent) {
+		for _, mark := range []string{".git", ".waypost.yaml"} {
+			if _, err := os.Lstat(filepath.Join(dir, mark)); err == nil {
+				return parents
 			}
 		}
+		parents = append(parents, parent)
 	}
-	for _, base := range bases {
-		path := filepath.Join(base, name)
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-			return path, nil
-		}
-	}
-	return "", fmt.Errorf("recording %q not found beside the manifest or in its Audio folder", name)
+	return nil
 }

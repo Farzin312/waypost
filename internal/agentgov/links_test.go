@@ -128,6 +128,30 @@ func TestLongPagesStayFast(t *testing.T) {
 	}
 }
 
+// Each of these took half a second when a link looked back, or ahead, over the
+// whole page.
+func TestLinkSearchIsLinear(t *testing.T) {
+	for name, text := range map[string]string{
+		"late opening bracket": strings.Repeat("](", 250_000) + "[",
+		"open angle bracket":   "[" + strings.Repeat("](<", 170_000),
+	} {
+		best := time.Hour
+		for range 5 { // a busy machine should not decide the result
+			started := time.Now()
+			inlineTargets(text, func(int, string) { t.Errorf("%s is not a link", name) })
+			best = min(best, time.Since(started))
+		}
+		if best > 50*time.Millisecond {
+			t.Errorf("%s took %s", name, best)
+		}
+	}
+	for length, want := range map[int]bool{maxDestination: true, maxDestination + 1: false} {
+		if _, ok := linkDestination("<" + strings.Repeat("a", length) + ">)"); ok != want {
+			t.Errorf("%d bytes: %t", length, ok)
+		}
+	}
+}
+
 func TestNextReviewCountsRetirements(t *testing.T) {
 	cfg := &config.Config{Retirements: []config.Retirement{{ID: "a", ReviewAfter: "2027-03-01"}, {ID: "b"}, {ID: "c", ReviewAfter: "2026-01-01"}}}
 	if got := NextReview(cfg, time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)); got != "2027-03-01" {

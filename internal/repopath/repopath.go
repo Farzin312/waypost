@@ -2,6 +2,7 @@
 package repopath
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"io/fs"
@@ -33,6 +34,24 @@ func Read(repo, rel string, limit int) ([]byte, error) {
 
 // ReadRoot reads a bounded regular file from an already opened directory.
 func ReadRoot(root *os.Root, rel string, limit int) ([]byte, error) {
+	file, err := OpenRegular(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || info.Size() > int64(limit) {
+		return nil, cmp.Or(err, fmt.Errorf("%q exceeds %d bytes", rel, limit))
+	}
+	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	if len(data) > limit {
+		return nil, fmt.Errorf("%q exceeds %d bytes", rel, limit)
+	}
+	return data, err
+}
+
+// OpenRegular opens a regular file below root. A symlink in any component is an
+// error, even one that stays inside.
+func OpenRegular(root *os.Root, rel string) (*os.File, error) {
 	if !Valid(rel) {
 		return nil, fmt.Errorf("invalid repository path %q", rel)
 	}
@@ -53,26 +72,19 @@ func ReadRoot(root *os.Root, rel string, limit int) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%q is not a regular file", rel)
 	}
-	if info.Size() > int64(limit) {
-		return nil, fmt.Errorf("%q exceeds %d bytes", rel, limit)
-	}
 	file, err := root.Open(name)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
 	opened, err := file.Stat()
+	if err == nil && !os.SameFile(info, opened) {
+		err = fmt.Errorf("%q changed while opening", rel)
+	}
 	if err != nil {
+		file.Close()
 		return nil, err
 	}
-	if !os.SameFile(info, opened) {
-		return nil, fmt.Errorf("%q changed while opening", rel)
-	}
-	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
-	if len(data) > limit {
-		return nil, fmt.Errorf("%q exceeds %d bytes", rel, limit)
-	}
-	return data, err
+	return file, nil
 }
 
 func ValidateGlob(pattern string) error {

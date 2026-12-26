@@ -185,6 +185,16 @@ func TestRelativePathReachesAnotherFolder(t *testing.T) {
 	}
 }
 
+func TestRootFileDoesNotShadowARelativePath(t *testing.T) {
+	for _, ref := range []string{"./0004-a.md", `"[ADR 4](0004-a.md)"`, "../decisions/0004-a.md"} {
+		got := findings(t, map[string]string{"0004-a.md": "# Notes\n", "decisions/0004-a.md": "# Notes\n",
+			"docs/decisions/0004-a.md": adr("0004", "accepted", ""), "docs/decisions/0009-n.md": adr("0009", "accepted", "supersedes: "+ref)})
+		if !slices.Equal(got, []string{"supersession_conflict 0004"}) {
+			t.Errorf("%s: %q", ref, got)
+		}
+	}
+}
+
 func TestEnded(t *testing.T) {
 	const old, next = "docs/decisions/0002-a.md", "docs/decisions/0003-b.md"
 	linked := adr("0003", "accepted", "supersedes: 0002")
