@@ -64,6 +64,9 @@ components:
     lifecycle: ` + lifecycle + "\n"
 }
 
+// Tests here do not call t.Parallel: each one starts many git processes, and on
+// macOS a race-detector binary that forks while other tests run can hang in the
+// child before it reaches exec.
 func newFixture(t *testing.T, lifecycle string) fixture {
 	f := fixture{t, t.TempDir()}
 	f.git("init", "-q", "-b", "main")
@@ -119,7 +122,6 @@ func suggests(c Candidate, part string) bool {
 }
 
 func TestSafeToPruneNeedsAnIdenticalTag(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	c := f.want(ArchiveToTag, "not_archived")
 	if c.Recovery.State != "missing" || !suggests(c, "git tag -a 'old-v1'") || suggests(c, "git --literal-pathspecs rm") {
@@ -161,7 +163,6 @@ func TestSafeToPruneNeedsAnIdenticalTag(t *testing.T) {
 }
 
 func TestDeletedAndUntrackedFilesAreNotLost(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	f.git("tag", "old-v1")
 	f.write("legacy/old/new.txt", "never committed\n")
@@ -184,7 +185,6 @@ func TestDeletedAndUntrackedFilesAreNotLost(t *testing.T) {
 }
 
 func TestRemoteTagState(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	f.git("tag", "-a", "old-v1", "-m", "Archive")
 	bare := filepath.Join(t.TempDir(), "remote.git")
@@ -211,7 +211,6 @@ func TestRemoteTagState(t *testing.T) {
 }
 
 func TestVetoes(t *testing.T) {
-	t.Parallel()
 	for name, tc := range map[string]struct {
 		lifecycle, rel, body string
 		want, code           string
@@ -234,7 +233,6 @@ func TestVetoes(t *testing.T) {
 		"active stage":          {"{stage: active}", "", "", AskOwner, "still_active"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			f := newFixture(t, tc.lifecycle)
 			if tc.rel != "" {
 				f.write(tc.rel, tc.body)
@@ -250,7 +248,6 @@ func TestVetoes(t *testing.T) {
 }
 
 func TestLegacyAndDeclaredUsers(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	f.write(".waypost.yaml", policy(lifecycleDue)+"  - {id: older, root: legacy/older, paths: [\"legacy/older/**\"], lifecycle: {stage: deprecated}}\n")
 	f.write("legacy/older/a.ts", "import { old } from '../old/index'\n")
@@ -266,7 +263,6 @@ func TestLegacyAndDeclaredUsers(t *testing.T) {
 }
 
 func TestPathInheritsTheLifecycle(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	f.git("tag", "old-v1")
 	c := f.evaluate(Options{Path: "legacy/old/data.json"}).Candidates[0]
@@ -282,7 +278,6 @@ func TestPathInheritsTheLifecycle(t *testing.T) {
 }
 
 func TestPathsStayInside(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o600); err != nil {
@@ -311,7 +306,6 @@ func TestPathsStayInside(t *testing.T) {
 }
 
 func TestLocalDirAlwaysAsks(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "huge"), make([]byte, 4096), 0o600); err != nil {
@@ -345,7 +339,6 @@ func TestLocalDirAlwaysAsks(t *testing.T) {
 }
 
 func TestWalkStopsAtItsLimits(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	deep := filepath.Join(dir, "big")
 	for range 12 {
@@ -372,7 +365,6 @@ func TestWalkStopsAtItsLimits(t *testing.T) {
 }
 
 func TestRetirementsAndCrutches(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, "{stage: active}")
 	f.write(".waypost.yaml", policy("{stage: active}")+`retirements:
   - {id: gone, retired: OldName, match: {literals: [OldName]}, review_after: 2026-01-01}
@@ -404,7 +396,6 @@ rules:
 }
 
 func TestQuestionsAreGroupedAndCapped(t *testing.T) {
-	t.Parallel()
 	var many []Candidate
 	for n, ask := range asks[:8] {
 		for i := range 3 {
@@ -420,7 +411,6 @@ func TestQuestionsAreGroupedAndCapped(t *testing.T) {
 }
 
 func TestEveryDoubtHasAQuestion(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, "{stage: deprecated}")
 	f.write("app/old.test.ts", "import '../legacy/old/index'\n")
 	f.commit("test")

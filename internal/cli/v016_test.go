@@ -26,7 +26,6 @@ func readTestFile(t *testing.T, elements ...string) string {
 }
 
 func TestOutcomesCommand(t *testing.T) {
-	t.Parallel()
 	dir := decisionFixture(t, nil)
 	run := func(code int, args ...string) string {
 		t.Helper()
@@ -84,7 +83,6 @@ func TestOutcomesCommand(t *testing.T) {
 }
 
 func TestOutcomesDoNotFollowLinks(t *testing.T) {
-	t.Parallel()
 	dir, outside := decisionFixture(t, nil), t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(dir, "docs")); err != nil {
 		t.Skip(err)
@@ -102,7 +100,6 @@ func outcomeText(id, pattern, remedy, status string) string {
 const outcomesHead = "schema_version: \"1\"\noutcomes:\n"
 
 func TestOutcomesAcross(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	repo := func(name, text string) string {
 		dir := filepath.Join(root, name)
@@ -138,7 +135,6 @@ func TestOutcomesAcross(t *testing.T) {
 }
 
 func TestOutcomesInContextAndReview(t *testing.T) {
-	t.Parallel()
 	dir := reviewFixture(t)
 	text := outcomesHead
 	for n := range 5 {
@@ -168,7 +164,6 @@ func TestOutcomesInContextAndReview(t *testing.T) {
 }
 
 func TestReviewContract(t *testing.T) {
-	t.Parallel()
 	dir := reviewFixture(t)
 	clean := string(command(t, 0, "review", "--dir", dir))
 	if out := reviewJSON(t, dir); out.Tier != "none" || out.Contract != nil || out.Agents != nil || strings.Contains(clean, "BLOCKER") {
@@ -229,7 +224,6 @@ func TestReviewersMatchTheirSubject(t *testing.T) {
 }
 
 func TestGrowthNamesTextThatMovedIntoEverySession(t *testing.T) {
-	t.Parallel()
 	dir := reviewFixture(t)
 	rel := ".agents/skills/api-guide/references/x.md"
 	mustWriteFile(t, filepath.Join(dir, "AGENTS.md"), "# Rules\n")
@@ -253,7 +247,6 @@ func TestGrowthNamesTextThatMovedIntoEverySession(t *testing.T) {
 }
 
 func TestAmendedDecisionsAreLabelled(t *testing.T) {
-	t.Parallel()
 	dir := decisionFixture(t, map[string]string{
 		"docs/decisions/0001-a.md": decisionFile("0001", "accepted", "api", "guard: api"),
 		"docs/decisions/0023-b.md": decisionFile("0023", "accepted", "web", "amends: 0001"),
@@ -279,7 +272,6 @@ func TestAmendedDecisionsAreLabelled(t *testing.T) {
 }
 
 func TestLegacyComponentsAreTagged(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-b", "main")
 	frozenFixture(t, dir, "components:\n  - {id: old, root: old, lifecycle: {stage: archive, review_after: '2020-01-01'}}\n  - {id: app, root: app, depends_on: [old]}\n")
@@ -306,7 +298,6 @@ func TestLegacyComponentsAreTagged(t *testing.T) {
 }
 
 func TestCleanupCommandOnlyReports(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-b", "main")
 	frozenFixture(t, dir, "components: [{id: old, root: old, lifecycle: {stage: archive, review_after: '2020-01-01'}}]\n")
@@ -342,7 +333,6 @@ func TestCleanupCommandOnlyReports(t *testing.T) {
 }
 
 func TestNewPolicyFieldsSchemaConformance(t *testing.T) {
-	t.Parallel()
 	schema := loadJSONSchema(t, filepath.Join("..", "..", "schemas", "waypost.v1.schema.json"))
 	const policy = `schema_version: "1"
 agents_policy: {mode: ratchet, max_always_words: 2000, max_guidance_words: 20000, max_agent_words: 1200}

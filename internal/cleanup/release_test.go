@@ -20,7 +20,6 @@ func (f fixture) one(opts Options) Candidate {
 }
 
 func TestPolicyKeepsWhatItRestsOn(t *testing.T) {
-	t.Parallel()
 	const boundary = "boundaries:\n  enabled: true\n  rules:\n    - {id: wall, from: app, %s}\n"
 	for name, tc := range map[string]struct{ policy, want, code, detail string }{
 		"proof":             {"rules: [{id: contract, kind: invariant, summary: S, verified_by: {tests: [\"legacy/old/*.json\"]}}]\n", KeepAsEvidence, "policy_proof", "rule contract"},
@@ -35,7 +34,6 @@ func TestPolicyKeepsWhatItRestsOn(t *testing.T) {
 		"boundary disabled": {strings.Replace(strings.Replace(boundary, "%s", "deny_depends_on: [old]", 1), "enabled: true", "enabled: false", 1), SafeToPrune, "recoverable", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			f := newFixture(t, lifecycleDue)
 			f.write(".waypost.yaml", policy(lifecycleDue)+tc.policy)
 			f.commit("policy")
@@ -56,7 +54,6 @@ func TestPolicyKeepsWhatItRestsOn(t *testing.T) {
 }
 
 func TestPathAnswersLikeItsComponent(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	f.write(".waypost.yaml", strings.Replace(policy(lifecycleDue), `paths: ["app/**"]`, `paths: ["app/**"], depends_on: [old]`, 1))
 	f.commit("declared")
@@ -76,7 +73,6 @@ func TestPathAnswersLikeItsComponent(t *testing.T) {
 }
 
 func TestStagedWorkIsUncommitted(t *testing.T) {
-	t.Parallel()
 	for name, stage := range map[string]func(f fixture){
 		"staged edit": func(f fixture) {
 			f.write("legacy/old/index.ts", "export const old = 2\n")
@@ -104,7 +100,6 @@ func TestStagedWorkIsUncommitted(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			f := newFixture(t, lifecycleDue)
 			f.git("tag", "old-v1")
 			stage(f)
@@ -117,7 +112,6 @@ func TestStagedWorkIsUncommitted(t *testing.T) {
 }
 
 func TestBlockingRetirementNeedsItsDecisionToEnd(t *testing.T) {
-	t.Parallel()
 	const retirement = "retirements:\n  - {id: gone, retired: OldName, match: {literals: [OldName]}, mode: enforce, review_after: 2026-01-01%s}\n"
 	f := newFixture(t, "{stage: active}")
 	f.write(".waypost.yaml", policy("{stage: active}")+strings.Replace(retirement, "%s", "", 1))
@@ -139,7 +133,6 @@ func TestBlockingRetirementNeedsItsDecisionToEnd(t *testing.T) {
 }
 
 func TestLocalDirDoubtsWhatItCannotSee(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	f.write("Cache/kept.txt", "x")
 	f.write(".gitignore", "")
@@ -167,7 +160,6 @@ func TestLocalDirDoubtsWhatItCannotSee(t *testing.T) {
 }
 
 func TestUnsupportedCodeIsSeenInTestFolders(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	f.write("legacy/old/tests/Old.cpp", "int main() {}\n")
 	f.write("legacy/old/docs/Sample.java", "class A {}\n")
@@ -179,7 +171,6 @@ func TestUnsupportedCodeIsSeenInTestFolders(t *testing.T) {
 }
 
 func TestBareFolderNameInACommand(t *testing.T) {
-	t.Parallel()
 	for name, tc := range map[string]struct{ rel, body, want string }{
 		"script":       {"deploy.sh", "cp -r old /srv/\n", AskOwner},
 		"variable":     {"deploy.sh", "cp -r $ROOT/old /srv/\n", AskOwner},
@@ -191,7 +182,6 @@ func TestBareFolderNameInACommand(t *testing.T) {
 		"another word": {"deploy.sh", "cp -r older old-er x.old old_1 /srv/\n", SafeToPrune},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			f := newFixture(t, lifecycleDue)
 			f.write(".waypost.yaml", strings.ReplaceAll(policy(lifecycleDue), "legacy/old", "old"))
 			f.git("mv", "legacy/old", "old")
@@ -206,7 +196,6 @@ func TestBareFolderNameInACommand(t *testing.T) {
 }
 
 func TestSuggestedCommandsAreSafeToPaste(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	f.write(".waypost.yaml", policy(lifecycleDue)+`skills:
   - {id: "x; touch pwned", source: "https://example.com/x.git", version: v1, kind: crutch, review_after: 2026-01-01}
@@ -288,7 +277,6 @@ func TestRemoteIsAskedOnceForAllTags(t *testing.T) {
 
 // A stored credential must never be used to answer a question nobody asked.
 func TestRemoteLookupRunsNoConfiguredHelper(t *testing.T) {
-	t.Parallel()
 	f := newFixture(t, lifecycleDue)
 	f.git("tag", "old-v1")
 	mark := filepath.Join(t.TempDir(), "ran")

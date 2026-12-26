@@ -14,7 +14,6 @@ import (
 )
 
 func TestReviewTagsOnlyWhatItLists(t *testing.T) {
-	t.Parallel()
 	r := &ReviewOutput{Tier: "deep", Contract: reviewContract(true), Omitted: map[string]int{}, LegacyComponents: map[string]string{}}
 	for n := range 240 {
 		id := fmt.Sprintf("a-rather-long-legacy-component-name-for-a-repository-%03d", n)
@@ -31,7 +30,6 @@ func TestReviewTagsOnlyWhatItLists(t *testing.T) {
 }
 
 func TestCleanupPrintsWholeCommands(t *testing.T) {
-	t.Parallel()
 	command := "git --literal-pathspecs rm -r -- '" + strings.Repeat("a long folder/", 60) + "'"
 	var out bytes.Buffer
 	renderCleanup(&out, &cleanup.Report{Candidates: []cleanup.Candidate{{Kind: "path", ID: "x", Suggested: []string{command}}}})
@@ -41,7 +39,6 @@ func TestCleanupPrintsWholeCommands(t *testing.T) {
 }
 
 func TestCleanupOffline(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-b", "main")
 	frozenFixture(t, dir, "components:\n  - {id: old, root: old, lifecycle: {stage: archive, archive_tag: old-v1, review_after: '2020-01-01'}}\n")
@@ -61,7 +58,6 @@ func TestCleanupOffline(t *testing.T) {
 }
 
 func TestCloseMakesAMechanizedOutcomeCount(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	var dirs []string
 	for _, name := range []string{"a", "b", "c"} {
@@ -95,7 +91,6 @@ func TestCloseMakesAMechanizedOutcomeCount(t *testing.T) {
 // Outside Git nothing lists the files, so a walk would visit every one. A folder
 // that cannot be opened shows whether there was a walk.
 func TestOutcomesDoNotWalkAFolderOutsideGit(t *testing.T) {
-	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a folder that cannot be opened")
 	}
@@ -123,7 +118,6 @@ func TestOutcomesDoNotWalkAFolderOutsideGit(t *testing.T) {
 // `docs` linking to .git must not be written through, or leave a journal that
 // stops every later write.
 func TestOutcomesThroughALinkIntoGit(t *testing.T) {
-	t.Parallel()
 	dir := decisionFixture(t, nil)
 	if err := os.Symlink(".git", filepath.Join(dir, "docs")); err != nil {
 		t.Skip(err)
@@ -140,7 +134,6 @@ func TestOutcomesThroughALinkIntoGit(t *testing.T) {
 }
 
 func TestBaselineRefusesWhatItCannotCount(t *testing.T) {
-	t.Parallel()
 	const policy = "agents_policy: {mode: ratchet%s}\n"
 	fixture := func(t *testing.T, agents string) string {
 		dir := t.TempDir()

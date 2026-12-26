@@ -49,7 +49,6 @@ func syncRepo(t *testing.T, policy string) (dir string, commit func(subject stri
 }
 
 func TestGuidanceChurn(t *testing.T) {
-	t.Parallel()
 	dir, commit := syncRepo(t, "")
 	churn := func() []string {
 		t.Helper()
@@ -83,7 +82,6 @@ func TestGuidanceChurn(t *testing.T) {
 
 // A kind that sync does not know is blocking, so every new one is listed here.
 func TestNewFindingsNeverBlock(t *testing.T) {
-	t.Parallel()
 	dir, commit := syncRepo(t, `components:
   - {id: old, root: old, lifecycle: {stage: archive, review_after: '2020-01-01'}}
   - {id: app, root: app, depends_on: [old]}

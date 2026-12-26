@@ -35,7 +35,6 @@ func TestWordLimitsCannotBeLoosenedInCI(t *testing.T) {
 		"only a warning":  {policy("warn", ", max_always_words: 100"), policy("warn", ", max_always_words: 200"), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			dir := t.TempDir()
 			gitBoundaryFixture(t, dir, "init", "-b", "main")
 			files := map[string]string{config.ConfigFileName: tc.base, "AGENTS.md": "Three short words.\n"}
@@ -125,7 +124,6 @@ func TestAdoptedWordLimitCannotBeInflated(t *testing.T) {
 		"inflated, no policy": {"", []agentgov.BaselineEntry{entry("agent:critic", "words", critic), entry("always_words", "", 999999999)}, "more words than the guidance holds"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			dir := t.TempDir()
 			gitBoundaryFixture(t, dir, "init", "-b", "main")
 			files := map[string]string{config.ConfigFileName: head + tc.base, "AGENTS.md": strings.Repeat("word ", 100),
@@ -153,7 +151,6 @@ func TestAdoptedWordLimitCannotBeInflated(t *testing.T) {
 
 // A page that nobody can count fails CI even where the policy only warns.
 func TestUnreadGuidanceFailsCI(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	gitBoundaryFixture(t, dir, "init", "-b", "main")
 	commitTree(t, dir, map[string]string{config.ConfigFileName: "schema_version: '1'\npolicy: {require_frozen_lock_in_ci: true}\ncomponents: [{id: app, root: .}]\nagents_policy: {mode: warn, max_always_words: 50}\n",
