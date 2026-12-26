@@ -54,6 +54,7 @@ func NewIndex(view *repoview.View, records []Record) *Index {
 var (
 	numberedID   = regexp.MustCompile(`(?i)^(?:ADRs?)?[-_ #]*(\d{1,6})$`)
 	numberedFile = regexp.MustCompile(`(?i)^(?:ADR[-_]?)?(\d{1,6})(?:[-_.]|$)`)
+	namedID      = regexp.MustCompile(`(?i)^[a-z][a-z0-9]*(?:[-_.][a-z0-9]+)*[-_.]\d+$`) // D-12
 	recordPath   = regexp.MustCompile(`^[^\s,;:]+\.md(?:#\S*)?$`)
 	recordLink   = regexp.MustCompile(`^\[[^\]]*\]\(\s*<?([^)>\s]+)>?\s*\)$`)
 )
@@ -100,7 +101,8 @@ func (r Record) Name() string {
 // for a reference to a decision file that could not be read as a record. Whole
 // is false for prose, which may describe only part of a decision.
 func (x *Index) Resolve(ref, dir string) (found []Record, known, whole bool) {
-	ref = strings.Trim(unquote(ref), " .")
+	// A full stop can end the note. A leading one is part of a path.
+	ref = strings.TrimRight(strings.TrimSpace(unquote(ref)), " .")
 	if m := recordLink.FindStringSubmatch(ref); m != nil {
 		ref = m[1]
 	}
@@ -122,7 +124,7 @@ func (x *Index) Resolve(ref, dir string) (found []Record, known, whole bool) {
 		return found, len(found) > 0 || x.named[n], true
 	}
 	if !recordPath.MatchString(ref) {
-		return nil, false, false
+		return nil, false, namedID.MatchString(ref)
 	}
 	rel, _, _ := strings.Cut(ref, "#")
 	for _, candidate := range []string{path.Clean(rel), path.Join(dir, rel)} {
@@ -164,10 +166,7 @@ func (x *Index) references(items []string, dir string) []string {
 func (x *Index) Successors(r Record) []Record {
 	var out []Record
 	add := func(next Record) {
-		same := func(have Record) bool {
-			return have.Path == next.Path && have.ID == next.ID && have.Title == next.Title
-		}
-		if !same(r) && !slices.ContainsFunc(out, same) {
+		if !next.same(r) && !slices.ContainsFunc(out, next.same) {
 			out = append(out, next)
 		}
 	}
@@ -177,7 +176,7 @@ func (x *Index) Successors(r Record) []Record {
 			head, _, _ := strings.Cut(ref, ":")
 			for _, part := range append(strings.Split(ref, ","), head) {
 				for _, old := range x.lookup(part, path.Dir(next.Path)) {
-					if old.Path == r.Path && old.ID == r.ID && old.Title == r.Title {
+					if old.same(r) {
 						add(next)
 					}
 				}
@@ -192,6 +191,53 @@ func (x *Index) Successors(r Record) []Record {
 		}
 	}
 	return out
+}
+
+// wholeStatus accepts only the replacements and a date after "superseded".
+var wholeStatus = regexp.MustCompile(`(?i)^superseded(?:[ ,]+by:?[ ]+(.+?))?(?:[ ,]+(?:on[ ]+)?\(?\d{4}-\d{2}-\d{2}\)?)?[ .]*$`)
+
+// Ended reports whether the decision that ref names was in force in x and is
+// fully superseded in next, by a record in force there.
+func (x *Index) Ended(ref string, next *Index) bool {
+	before, after := x.lookup(ref, "."), next.lookup(ref, ".")
+	return len(before) > 0 && len(after) > 0 &&
+		!slices.ContainsFunc(before, func(r Record) bool { return !r.inForce() }) &&
+		!slices.ContainsFunc(after, func(r Record) bool { return !next.succeeded(r) })
+}
+
+// succeeded reports a record that a record in force replaces as a whole. Words
+// that name no record may limit what was superseded, so they do not count.
+func (x *Index) succeeded(r Record) bool {
+	status := wholeStatus.FindStringSubmatch(strings.TrimSpace(r.Status))
+	if status == nil {
+		return false
+	}
+	claims := slices.Clone(r.replacedBy)
+	if status[1] != "" {
+		claims = append(claims, status[1])
+	}
+	var next []Record
+	for _, claim := range claims {
+		refs := x.references([]string{claim}, path.Dir(r.Path))
+		if len(refs) == 0 {
+			return false
+		}
+		for _, ref := range refs {
+			next = append(next, x.lookup(ref, path.Dir(r.Path))...)
+		}
+	}
+	for _, other := range x.records {
+		for _, ref := range x.references(other.replaces, path.Dir(other.Path)) {
+			if slices.ContainsFunc(x.lookup(ref, path.Dir(other.Path)), r.same) {
+				next = append(next, other)
+			}
+		}
+	}
+	return slices.ContainsFunc(next, func(other Record) bool { return other.inForce() && !other.same(r) })
+}
+
+func (r Record) same(other Record) bool {
+	return r.Path == other.Path && r.ID == other.ID && r.Title == other.Title
 }
 
 func (x *Index) lookup(ref, dir string) []Record {
@@ -254,7 +300,7 @@ func (x *Index) positions(found []Record) []int {
 	var out []int
 	for _, want := range found {
 		for i, r := range x.records {
-			if r.Path == want.Path && r.ID == want.ID && r.Title == want.Title && !slices.Contains(out, i) {
+			if r.same(want) && !slices.Contains(out, i) {
 				out = append(out, i)
 			}
 		}

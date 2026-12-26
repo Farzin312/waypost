@@ -94,8 +94,8 @@ func checkStaleness(target, head, prior *project.Snapshot, changes []gitdiff.Cha
 
 // retirementFloor returns the blocking retirements of the target that head
 // changed or dropped, so that they still apply, and a failure for each one that
-// this change removes or weakens. Superseding the decision behind a retirement
-// is the way to end it.
+// this change removes or weakens. Fully superseding the decision behind a
+// retirement in the same change is the way to end it.
 func retirementFloor(target, head, prior *project.Snapshot) (floor []config.Retirement, failures []string) {
 	if target == nil || target.Config() == nil {
 		return nil, nil
@@ -109,7 +109,7 @@ func retirementFloor(target, head, prior *project.Snapshot) (floor []config.Reti
 		if kept && old.SameMatch(next) {
 			continue
 		}
-		if staleness.DecisionReplaced(head.View, old.Decision) {
+		if staleness.DecisionEnded(target.View, head.View, old.Decision) {
 			continue
 		}
 		floor = append(floor, old)
@@ -126,7 +126,7 @@ func retirementFloor(target, head, prior *project.Snapshot) (floor []config.Reti
 			how = before.Weakened(next)
 		}
 		if how != "" {
-			failures = append(failures, fmt.Sprintf("PR weakens retirement %s: it %s; supersede its decision first, or mark a deliberate mention with waypost:retired %s", old.ID, how, old.ID))
+			failures = append(failures, fmt.Sprintf("PR weakens retirement %s: it %s; fully supersede its decision in the same change, or mark a deliberate mention with waypost:retired %s", old.ID, how, old.ID))
 		}
 	}
 	return floor, failures

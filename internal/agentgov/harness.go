@@ -322,7 +322,7 @@ func markdownBlocks(body string) []markdownBlock {
 // and returns the offsets of the text between them.
 func codeSpans(text string) [][2]int {
 	var out [][2]int
-	unmatched := make(map[int]bool) // lengths that no later run has
+	unmatched := make(map[int]bool)
 	for n := 0; n < len(text); {
 		if text[n] == '\\' {
 			n += 2
@@ -334,23 +334,32 @@ func codeSpans(text string) [][2]int {
 			continue
 		}
 		n += size
-		for end := n; !unmatched[size]; {
-			next := strings.IndexByte(text[end:], '`')
-			if next < 0 {
-				unmatched[size] = true
-				break
-			}
-			end += next
-			closing := backticks(text[end:])
-			if closing == size {
-				out = append(out, [2]int{n, end})
-				n = end + closing
-				break
-			}
-			end += closing
+		if end := spanEnd(text, n, size, unmatched); end >= 0 {
+			out = append(out, [2]int{n, end})
+			n = end + size
 		}
 	}
 	return out
+}
+
+// spanEnd returns where the run of backticks that closes a span begins, or -1.
+// unmatched remembers the lengths that no later run has, which keeps a pass
+// over a long page linear.
+func spanEnd(text string, from, size int, unmatched map[int]bool) int {
+	for end := from; !unmatched[size]; {
+		next := strings.IndexByte(text[end:], '`')
+		if next < 0 {
+			unmatched[size] = true
+			break
+		}
+		end += next
+		closing := backticks(text[end:])
+		if closing == size {
+			return end
+		}
+		end += closing
+	}
+	return -1
 }
 
 func backticks(text string) int { return len(text) - len(strings.TrimLeft(text, "`")) }

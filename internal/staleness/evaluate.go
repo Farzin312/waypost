@@ -18,6 +18,7 @@ type Finding struct {
 	Code     string
 	Subject  string // a retirement or decision id
 	Path     string
+	Paths    []string // every file, when the finding covers more than one
 	Line     int
 	Message  string
 	Blocking bool
@@ -29,6 +30,21 @@ func (f Finding) Place() string {
 		return fmt.Sprintf("%s:%d", f.Path, f.Line)
 	}
 	return f.Path
+}
+
+// In returns the given paths that the finding is about.
+func (f Finding) In(paths []string) []string {
+	covered := f.Paths
+	if len(covered) == 0 {
+		covered = []string{f.Path}
+	}
+	var out []string
+	for _, rel := range covered {
+		if slices.Contains(paths, rel) {
+			out = append(out, rel)
+		}
+	}
+	return out
 }
 
 func (f Finding) String() string { return fmt.Sprintf("[%s] %s %s", f.Code, f.Place(), f.Message) }
@@ -63,7 +79,7 @@ func (r Report) Blocking() int {
 
 // Inspect runs every check on one tree.
 func Inspect(in Input) Report {
-	s := &scan{Input: in, files: make(map[string]*file)}
+	s := &scan{Input: in, files: make(map[string]*file), spent: make(map[bool]int)}
 	records := decisions.Discover(in.View).Records
 	index := decisions.NewIndex(in.View, records)
 	conflicts := index.Consistency()
@@ -76,13 +92,8 @@ func Inspect(in Input) Report {
 	for _, f := range conflicts {
 		s.report.Findings = append(s.report.Findings, Finding{Code: f.Code, Subject: f.Subject, Path: f.Path, Message: f.Message})
 	}
-	if n := len(s.skipped); n > 0 {
-		names := strings.Join(s.skipped[:min(3, n)], ", ")
-		if n > 3 {
-			names += fmt.Sprintf(" and %d more", n-3)
-		}
-		s.add(Finding{Code: "retirement_scan_skipped", Path: s.skipped[0], Subject: "scan", Message: "not searched, because of the 1 MiB file or 64 MiB total limit: " + names})
-	}
+	s.unsearched(s.failed, true)
+	s.unsearched(slices.DeleteFunc(s.skipped, func(rel string) bool { return slices.Contains(s.failed, rel) }), false)
 	slices.SortStableFunc(s.report.Findings, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(severity(a), severity(b)), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Code, b.Code))
 	})
@@ -97,9 +108,10 @@ func severity(f Finding) int {
 }
 
 type file struct {
-	text   string
-	folded string
-	blocks []paragraph
+	text    string
+	folded  string
+	blocks  []paragraph
+	skipped bool // it may hold text, but could not be read
 }
 
 func (f *file) paragraphs(rel string) []paragraph {
@@ -113,46 +125,66 @@ type scan struct {
 	Input
 	files   map[string]*file
 	paths   []string
-	spent   int
+	spent   map[bool]int // bytes of text read for blocking and for other rules
 	skipped []string
+	failed  []string // skipped files that a blocking rule had to search
 	report  Report
 }
 
 func (s *scan) add(f Finding) { s.report.Findings = append(s.report.Findings, f) }
 
-// read returns nil for a file that holds no text or is over a limit.
-func (s *scan) read(rel string) *file {
+func (s *scan) unsearched(paths []string, blocking bool) {
+	if len(paths) == 0 {
+		return
+	}
+	names := strings.Join(paths[:min(3, len(paths))], ", ")
+	if n := len(paths) - 3; n > 0 {
+		names += fmt.Sprintf(" and %d more", n)
+	}
+	message := "not searched, because it could not be read or is over a size limit: " + names
+	if blocking {
+		message += "; a blocking retirement covers it, so make it smaller or split it"
+	}
+	s.add(Finding{Code: "retirement_scan_skipped", Path: paths[0], Paths: paths, Subject: "scan", Blocking: blocking, Message: message})
+}
+
+// read returns nil for a file that holds no text. Blocking rules run first and
+// have a budget of their own, so that nothing else can leave them without one.
+func (s *scan) read(rel string, blocking bool) *file {
 	if f, ok := s.files[rel]; ok {
 		return f
 	}
 	s.files[rel] = nil
 	entry := s.View.Files[rel]
-	if !entry.Regular() {
+	if !entry.Regular() || media(rel) {
 		return nil
 	}
-	if entry.Size > maxFileBytes || s.spent+int(entry.Size) > maxReadBytes {
-		if !media(rel) {
-			s.skipped = append(s.skipped, rel)
-		}
-		return nil
+	limit, budget := maxFileBytes, maxReadBytes-s.spent[blocking]
+	if blocking {
+		limit = maxBlockingFileBytes
 	}
-	raw, err := s.View.Read(rel, maxFileBytes)
-	if err != nil {
+	var raw []byte
+	err := errOverLimit
+	if entry.Size <= int64(limit) {
+		raw, err = s.View.Read(rel, limit)
+	}
+	switch {
+	case err == nil && unreadable(raw):
+		return nil // costs nothing, or binary files would use up the budget
+	case err != nil || len(raw) > budget:
 		s.skipped = append(s.skipped, rel)
-		return nil
+		s.files[rel] = &file{skipped: true}
+		return s.files[rel]
 	}
-	s.spent += len(raw)
+	s.spent[blocking] += len(raw)
 	s.report.Files++
-	if unreadable(raw) {
-		return nil
-	}
 	s.files[rel] = newFile(raw)
 	return s.files[rel]
 }
 
 func newFile(raw []byte) *file {
 	text := strings.ToValidUTF8(string(raw), "?")
-	return &file{text: text, folded: fold(text)}
+	return &file{text: text, folded: config.FoldCase(text)}
 }
 
 // rule is a retirement with its patterns prepared.
@@ -165,13 +197,9 @@ type rule struct {
 
 func compile(r config.Retirement) rule {
 	out := rule{Retirement: r, scopes: compmap.CompileGlobs(r.ScopeGlobs()), allow: compmap.CompileGlobs(r.Allow),
-		paths: compmap.CompileGlobs(r.Match.Paths), replacement: fold(squeeze(r.ReplacedBy))}
+		paths: compmap.CompileGlobs(r.Match.Paths), replacement: r.Match.Normal(r.ReplacedBy)}
 	for _, literal := range r.Match.Literals {
-		literal = squeeze(literal)
-		if !r.Match.CaseSensitive {
-			literal = fold(literal)
-		}
-		out.literals = append(out.literals, literal)
+		out.literals = append(out.literals, r.Match.Normal(literal))
 	}
 	return out
 }
@@ -199,17 +227,22 @@ func (r rule) hits(rel string, f *file) []int {
 	}
 	var out []int
 	for _, p := range f.paragraphs(rel) {
-		text := p.lower
+		in := p.folded
 		if r.Match.CaseSensitive {
-			text = p.text
+			in = p.source
 		}
 		var spans [][2]int
 		for _, literal := range r.literals {
-			for _, at := range find(text, literal) {
+			for _, at := range config.FindWords(in.text, literal) {
 				spans = append(spans, [2]int{at, at + len(literal)})
 			}
 		}
-		if len(spans) == 0 || len(find(p.lower, r.replacement)) > 0 || p.marked(r.ID) {
+		// The old name can hold the new one, as "Old Kit" holds "Kit". That does
+		// not name the replacement.
+		named := slices.ContainsFunc(config.FindWords(in.text, r.replacement), func(at int) bool {
+			return !slices.ContainsFunc(spans, func(span [2]int) bool { return span[0] <= at && at+len(r.replacement) <= span[1] })
+		})
+		if len(spans) == 0 || named || p.marked(r.ID) {
 			continue
 		}
 		// Two literals can overlap in one mention.
@@ -217,7 +250,7 @@ func (r rule) hits(rel string, f *file) []int {
 		end := 0
 		for _, span := range spans {
 			if span[0] >= end {
-				out = append(out, p.line(span[0]))
+				out = append(out, p.line(in, span[0]))
 				end = span[1]
 			}
 		}
@@ -228,7 +261,9 @@ func (r rule) hits(rel string, f *file) []int {
 func (s *scan) retirements(index *decisions.Index) {
 	s.paths = s.View.Paths()
 	today := s.Now.UTC().Format(time.DateOnly)
-	for _, retirement := range s.Retirements {
+	rules := slices.Clone(s.Retirements)
+	slices.SortStableFunc(rules, func(a, b config.Retirement) int { return cmp.Compare(rank(a), rank(b)) })
+	for _, retirement := range rules {
 		r := compile(retirement)
 		if r.ReviewAfter != "" && today > r.ReviewAfter {
 			s.add(Finding{Code: "retirement_review_due", Subject: r.ID, Path: config.ConfigFileName, Message: fmt.Sprintf("retirement %s passed its review date %s; remove it if nobody uses the old name, or set a later date", r.ID, r.ReviewAfter)})
@@ -243,8 +278,14 @@ func (s *scan) retirements(index *decisions.Index) {
 			if !r.searches(rel) {
 				continue
 			}
-			f := s.read(rel)
+			f := s.read(rel, r.Blocks())
 			if f == nil {
+				continue
+			}
+			if f.skipped {
+				if s.mustSearch(r, rel) && !slices.Contains(s.failed, rel) {
+					s.failed = append(s.failed, rel)
+				}
 				continue
 			}
 			if lines := r.hits(rel, f); len(lines) > 0 {
@@ -254,10 +295,43 @@ func (s *scan) retirements(index *decisions.Index) {
 	}
 }
 
+func rank(r config.Retirement) int {
+	if r.Blocks() {
+		return 0
+	}
+	return 1
+}
+
+// mustSearch reports a file whose text could fail verification. A ratchet does
+// not mind an old file that this change leaves alone.
+func (s *scan) mustSearch(r rule, rel string) bool {
+	switch r.EffectiveMode() {
+	case "enforce":
+		return true
+	case "ratchet":
+		return s.Base != nil && !s.unchanged(rel)
+	}
+	return false
+}
+
+// unchanged compares the recorded contents. In a working tree those are the
+// staged ones, so an unstaged edit of equal size passes here and not in CI.
+func (s *scan) unchanged(rel string) bool {
+	now := s.View.Files[rel]
+	if old, ok := s.Renames[rel]; ok {
+		rel = old
+	}
+	old := s.Base.Files[rel]
+	return now.Blob != "" && now.Blob == old.Blob && now.Size == old.Size
+}
+
 func (s *scan) mention(r rule, rel string, lines []int) {
 	blocking, note := r.EffectiveMode() == "enforce", ""
 	if r.EffectiveMode() == "ratchet" && s.Base != nil {
-		if before, ok := s.before(r, rel); ok && len(lines) > before {
+		switch before, err := s.before(r, rel); {
+		case err != nil:
+			blocking, note = true, ", and the base version could not be read to compare"
+		case len(lines) > before:
 			blocking, note = true, ", which is new"
 			if before > 0 {
 				note = fmt.Sprintf(", up from %d", before)
@@ -299,27 +373,20 @@ func (r rule) advice(text bool) string {
 	return fix
 }
 
-// before counts the mentions in the base tree. It is false when the old file
-// could not be read, because a wrong count must not fail a change.
-func (s *scan) before(r rule, rel string) (int, bool) {
+// before counts the mentions in the base tree.
+func (s *scan) before(r rule, rel string) (int, error) {
 	if old, ok := s.Renames[rel]; ok {
 		rel = old
 	}
 	entry, exists := s.Base.Files[rel]
-	if !exists || !r.searches(rel) {
-		return 0, true
+	if !exists || !r.searches(rel) || !entry.Regular() {
+		return 0, nil
 	}
-	if !entry.Regular() {
-		return 0, true
+	raw, err := s.Base.Read(rel, maxBlockingFileBytes)
+	if err != nil || unreadable(raw) {
+		return 0, err
 	}
-	raw, err := s.Base.Read(rel, maxFileBytes)
-	if err != nil {
-		return 0, false
-	}
-	if unreadable(raw) {
-		return 0, true
-	}
-	return len(r.hits(rel, newFile(raw))), true
+	return len(r.hits(rel, newFile(raw))), nil
 }
 
 func (s *scan) stalePaths(r rule) {
@@ -352,7 +419,7 @@ func (s *scan) stalePaths(r rule) {
 			if n > 1 {
 				names = fmt.Sprintf("%d files, such as %s", n, names)
 			}
-			s.add(Finding{Code: "retired_path", Subject: r.ID, Path: group.paths[0], Blocking: group.blocking,
+			s.add(Finding{Code: "retired_path", Subject: r.ID, Path: group.paths[0], Paths: group.paths, Blocking: group.blocking,
 				Message: fmt.Sprintf("belongs to %s, which is retired (%s); %s", r.Retired, names, r.advice(false))})
 		}
 	}

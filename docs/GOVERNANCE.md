@@ -121,15 +121,16 @@ fail `verify`. The rest is advice.
 | `decision_supersession_cycle` | Records supersede each other. |
 | `retirement_review_due` | The `review_after` date of a retirement has passed. |
 | `retirement_decision_missing` | A retirement names a decision that does not exist. |
-| `retirement_scan_skipped` | A file was too large to search. |
+| `retirement_scan_skipped` | A file is over a limit or could not be read. It fails `verify` when a blocking retirement had to search it. |
 
 A retirement has these fields:
 
 - `id`, `retired` (up to 160 characters) and `match` are required. `replaced_by` (up
-  to 240) says what to use instead.
-- `match.literals` are whole words of at least four characters. Case and line
-  breaks do not matter, unless `case_sensitive` is set. They are not regular
-  expressions.
+  to 240) says what to use instead. It cannot contain one of the literals, because
+  that text would excuse itself.
+- `match.literals` are whole words of at least four characters. Line breaks do not
+  matter, and case matters only with `case_sensitive`, which covers `replaced_by`
+  too. They are not regular expressions.
 - `match.paths` are globs of files that should be gone. They apply to the whole
   repository, including lockfiles, whatever `scopes` says.
 - `scopes` are globs of files to search for literals. The default is the guidance
@@ -138,18 +139,26 @@ A retirement has these fields:
 
 Some text is never searched for literals: decision records, changelogs, `archive/`
 directories, Waypost's own files, lockfiles, migrations, generated and vendored
-code, and files over 1 MiB.
+code, and binary or media files.
+
+Blocking entries are searched first, in files up to 16 MiB and 64 MiB of text in
+all. Entries in `warn` mode then have 64 MiB of their own, in files up to 1 MiB. A
+ratchet accepts a file that it cannot search if the change leaves it alone.
 
 A paragraph is a block between blank lines. In Markdown each list item, table row
 and heading counts on its own, so a replacement named in one item does not excuse
 the next. A `<!-- waypost:retired id -->` comment on its own line covers the
-paragraph or item below it.
+paragraph or item below it, never the text above.
 
 In CI the retirements of the base branch apply too. A change that removes a
-blocking entry, lowers its mode, drops a literal or path, narrows its scopes or
-widens `allow` fails. To end a retirement, supersede the decision it names in the
-same change. Removing an entry without a `decision` needs a first change that
-adds one. `disable_retirements: [id]` drops an entry inherited from a preset, and
+blocking entry, lowers its mode, drops a literal or path, narrows its scopes,
+widens `allow`, or adds or widens `replaced_by` fails.
+
+To end a retirement, supersede the decision it names in the same change. The
+record must have been in force before, its status must say `superseded` or
+`superseded by ID` without limits such as "for layout only", and a record in force
+must replace it. An entry without a `decision`, or with one that was superseded
+earlier, needs a first change that names a decision in force. `disable_retirements: [id]` drops an entry inherited from a preset, and
 the same rule applies to it.
 
 ## Let the repository teach the policy

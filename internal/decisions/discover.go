@@ -49,10 +49,10 @@ func (r Record) Superseded() bool {
 }
 
 // Replaced reports a record that no longer holds at all. "Superseded in part"
-// leaves the rest of the decision in force.
+// or "for layout only" leaves the rest of the decision in force.
 func (r Record) Replaced() bool {
 	return r.Superseded() && !slices.ContainsFunc(statusWords(r.Status), func(word string) bool {
-		return word == "part" || word == "partly" || word == "partially"
+		return slices.Contains([]string{"part", "partly", "partial", "partially", "only", "except", "unless", "for"}, word)
 	})
 }
 

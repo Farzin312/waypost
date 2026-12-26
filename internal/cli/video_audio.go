@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"slices"
 )
 
 const (
@@ -19,7 +21,7 @@ const (
 	audioColdStart = -14.0 // dBFS
 	audioInaudible = -60.0 // quieter levels count as this, so dither is not a cliff
 	audioLeadIn    = -50.0 // the opening starts at the first chunk above this
-	audioSilent    = -80.0 // below any room tone or tail: the track has stopped
+	audioSilent    = -70.0 // below any room tone or tail: the track has stopped
 	audioFloor     = -120.0
 	audioRampStep  = 0.35 // most of the level change a ramp may cover in 50 ms
 )
@@ -153,32 +155,40 @@ func judgeAudio(levels []float64, hits []motionHold) *audioReport {
 			heard = i
 		}
 	}
+	holes := audioHoles(levels, heard)
+	for _, hole := range holes {
+		if !declared(hole.At) {
+			r.Abrupt = append(r.Abrupt, hole.audioStep)
+		}
+	}
 	// Compare the 0.25 s before and after every chunk edge. A fixed grid would
 	// split a step that falls inside a window into two smaller ones and miss it.
-	last := -2
+	last, steps := -2, []audioStep{}
 	for edge := audioWindow; edge+audioWindow <= len(levels); edge++ {
 		from, to := decibels(rms(levels[edge-audioWindow:edge])), decibels(rms(levels[edge:edge+audioWindow]))
 		if math.Abs(max(from, audioInaudible)-max(to, audioInaudible)) <= audioMaxStep {
 			continue
 		}
-		at, ramp := audioEdge(levels, edge)
-		kind := "step"
-		if to < audioSilent && edge+audioWindow <= heard {
-			kind, ramp = "silence", false
+		// The fall into a hole is already reported as one.
+		if to < from && slices.ContainsFunc(holes, func(h audioHole) bool { return edge > h.edge-audioWindow && edge < h.edge+audioWindow }) {
+			continue
 		}
+		at, ramp := audioEdge(levels, edge)
 		if ramp || declared(at) {
 			continue
 		}
-		step := audioStep{kind, at, from, to, to - from}
-		n := len(r.Abrupt) - 1
+		step := audioStep{"step", at, from, to, to - from}
+		n := len(steps) - 1
 		switch {
-		case last != edge-1 || (r.Abrupt[n].Change > 0) != (step.Change > 0):
-			r.Abrupt = append(r.Abrupt, step)
-		case math.Abs(step.Change) > math.Abs(r.Abrupt[n].Change):
-			r.Abrupt[n] = step // neighbouring edges see one event; keep its full size
+		case last != edge-1 || (steps[n].Change > 0) != (step.Change > 0):
+			steps = append(steps, step)
+		case math.Abs(step.Change) > math.Abs(steps[n].Change):
+			steps[n] = step // neighbouring edges see one event; keep its full size
 		}
 		last = edge
 	}
+	r.Abrupt = append(r.Abrupt, steps...)
+	slices.SortStableFunc(r.Abrupt, func(a, b audioStep) int { return cmp.Compare(a.At, b.At) })
 	for _, s := range r.Abrupt {
 		if s.Kind == "silence" {
 			r.Problems = append(r.Problems, fmt.Sprintf("%.2fs: sound falls %.1f dB into digital silence (%.1f to %.1f dBFS) and later returns; hold a quiet tail or room tone, or declare --allow-silence-hit START-END:REASON", s.At, -s.Change, s.From, s.To))
@@ -192,6 +202,34 @@ func judgeAudio(levels []float64, hits []motionHold) *audioReport {
 	}
 	r.Status = storyStatus(r.Problems)
 	return r
+}
+
+// audioHole is a place where the track stops and later returns.
+type audioHole struct {
+	audioStep
+	edge int // first chunk of the silence
+}
+
+// audioHoles compares levels with fixed limits, not with each other: a quiet
+// track that stops changes by less than a step, and a slow fade never steps.
+func audioHoles(levels []float64, heard int) []audioHole {
+	var out []audioHole
+	window := func(edge int) float64 { return decibels(rms(levels[edge:][:audioWindow])) }
+	audible, from := false, 0.0
+	for edge := 0; edge+audioWindow <= heard; edge++ {
+		level := window(edge)
+		switch {
+		case level > audioInaudible:
+			audible, from = true, level
+		case level < audioSilent && audible && edge >= audioWindow:
+			// After a cut the last audible window already holds some silence.
+			from = max(from, window(edge-audioWindow))
+			at, _ := audioEdge(levels, edge)
+			out = append(out, audioHole{audioStep{"silence", at, from, level, level - from}, edge})
+			audible = false
+		}
+	}
+	return out
 }
 
 // audioEdge finds the steepest 50 ms within 0.25 s of an edge and reports

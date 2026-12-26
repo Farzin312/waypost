@@ -8,23 +8,28 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"unicode"
-	"unicode/utf8"
+
+	"github.com/Farzin312/waypost/internal/config"
 )
 
 // paragraph is a block of text that is read together. A mention of the
 // replacement excuses the old name only inside the same paragraph.
 type paragraph struct {
-	text    string // words joined by single spaces
-	lower   string
-	section string // the nearest Markdown heading above
-	offsets []int  // where each source line starts in text
-	lines   []int
+	source, folded passage
+	section        string // the nearest Markdown heading above
+	lines          []int
 }
 
-func (p paragraph) line(offset int) int {
-	n := sort.SearchInts(p.offsets, offset+1) - 1
-	return p.lines[max(0, n)]
+// passage is one form of the text, with words joined by single spaces. Folding
+// case can change the length of a letter, so each form keeps its own offsets.
+type passage struct {
+	text   string
+	starts []int // where each source line begins
+}
+
+// line returns the source line of an offset in the given form.
+func (p paragraph) line(in passage, offset int) int {
+	return p.lines[max(0, sort.SearchInts(in.starts, offset+1)-1)]
 }
 
 var (
@@ -88,7 +93,12 @@ func paragraphs(rel, text string) []paragraph {
 			}
 			continue
 		}
-		comment := markdown && commentOnly.MatchString(line) && (len(current.lines) == 0 || current.comment)
+		alone := markdown && commentOnly.MatchString(line)
+		// Nor does it cover the text that it directly follows.
+		if alone && !current.comment && marker.MatchString(line) {
+			flush()
+		}
+		comment := alone && (len(current.lines) == 0 || current.comment)
 		current.add(number, line)
 		current.comment = comment
 	}
@@ -97,76 +107,37 @@ func paragraphs(rel, text string) []paragraph {
 }
 
 type builder struct {
-	text    strings.Builder
-	offsets []int
-	lines   []int
-	comment bool // holds nothing but comments so far
+	source, folded strings.Builder
+	block          paragraph
+	lines          []int
+	comment        bool // holds nothing but comments so far
 }
 
 func (b *builder) add(number int, line string) {
-	words := strings.Join(strings.Fields(line), " ")
+	words := config.JoinWords(line)
 	if words == "" {
 		return
 	}
-	if b.text.Len() > 0 {
-		b.text.WriteByte(' ')
+	if len(b.lines) > 0 {
+		b.source.WriteByte(' ')
+		b.folded.WriteByte(' ')
 	}
-	b.offsets = append(b.offsets, b.text.Len())
+	b.block.source.starts = append(b.block.source.starts, b.source.Len())
+	b.block.folded.starts = append(b.block.folded.starts, b.folded.Len())
 	b.lines = append(b.lines, number)
-	b.text.WriteString(words)
+	b.source.WriteString(words)
+	b.folded.WriteString(config.FoldCase(words))
 }
 
 func (b *builder) done(section string) paragraph {
-	text := b.text.String()
-	return paragraph{text: text, lower: fold(text), section: section, offsets: b.offsets, lines: b.lines}
-}
-
-// fold lowers case and keeps every byte offset, so a hit in the result can be
-// located in the source.
-func fold(text string) string {
-	return strings.Map(func(r rune) rune {
-		if lower := unicode.ToLower(r); utf8.RuneLen(lower) == utf8.RuneLen(r) {
-			return lower
-		}
-		return r
-	}, strings.ToValidUTF8(text, "?"))
-}
-
-func squeeze(text string) string { return strings.Join(strings.Fields(text), " ") }
-
-// find returns the offsets of needle in text at word boundaries.
-func find(text, needle string) []int {
-	if needle == "" {
-		return nil
-	}
-	first, _ := utf8.DecodeRuneInString(needle)
-	last, _ := utf8.DecodeLastRuneInString(needle)
-	var out []int
-	for at := 0; ; {
-		next := strings.Index(text[at:], needle)
-		if next < 0 {
-			return out
-		}
-		start, end := at+next, at+next+len(needle)
-		before, _ := utf8.DecodeLastRuneInString(text[:start])
-		after, _ := utf8.DecodeRuneInString(text[end:])
-		if wordRune(first) && wordRune(before) || wordRune(last) && wordRune(after) {
-			_, size := utf8.DecodeRuneInString(text[start:])
-			at = start + size
-			continue
-		}
-		out = append(out, start)
-		at = end
-	}
-}
-
-func wordRune(r rune) bool {
-	return r != utf8.RuneError && (r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r))
+	p := b.block
+	p.source.text, p.folded.text, p.section, p.lines = b.source.String(), b.folded.String(), section, b.lines
+	return p
 }
 
 // marked reports an explicit "waypost:retired id" note.
 func (p paragraph) marked(id string) bool {
-	for _, m := range marker.FindAllStringSubmatch(p.text, -1) {
+	for _, m := range marker.FindAllStringSubmatch(p.source.text, -1) {
 		for name := range strings.SplitSeq(m[1], ",") {
 			// The end of a comment can touch the last id.
 			if strings.TrimRight(strings.TrimSpace(name), "-") == id {

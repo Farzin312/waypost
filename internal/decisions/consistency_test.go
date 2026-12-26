@@ -85,6 +85,12 @@ func TestConsistency(t *testing.T) {
 		"path":              {adr("0004", "accepted", ""), adr("0009", "accepted", "supersedes: 0004-old.md"), []string{"supersession_conflict 0004"}},
 		"repo path":         {adr("0004", "accepted", ""), adr("0009", "accepted", "supersedes: docs/decisions/0004-old.md"), []string{"supersession_conflict 0004"}},
 		"link":              {adr("0004", "accepted", ""), adr("0009", "accepted", `supersedes: "[ADR 4](0004-old.md)"`), []string{"supersession_conflict 0004"}},
+		"path upwards":      {adr("0004", "accepted", ""), adr("0009", "accepted", "supersedes: ../../docs/decisions/0004-old.md."), []string{"supersession_conflict 0004"}},
+		"path here":         {adr("0004", "accepted", ""), adr("0009", "accepted", "supersedes: ./0004-old.md"), []string{"supersession_conflict 0004"}},
+		"other id":          {adr("D-12", "accepted", ""), adr("0009", "accepted", "supersedes: d-12"), []string{"supersession_conflict D-12"}},
+		"missing id":        {adr("0004", "accepted", ""), adr("0009", "accepted", "supersedes: D-12"), []string{"supersedes_missing 0009"}},
+		"missing id, list":  {adr("0004", "accepted", ""), adr("0009", "accepted", `supersedes: "D-12, 0004"`), []string{"supersedes_missing 0009", "supersession_conflict 0004"}},
+		"missing upwards":   {adr("0004", "accepted", ""), adr("0009", "accepted", "supersedes: ../../adr/0004-a.md"), []string{"supersedes_missing 0009"}},
 		"part, by prose":    {adr("0004", "accepted", ""), adr("0009", "accepted", `supersedes: ["0004: the layout, and nothing else"]`), nil},
 		"part, by comma":    {adr("0004", "accepted", ""), adr("0009", "accepted", `supersedes: "0004, the layout only"`), nil},
 		"prose":             {adr("0004", "accepted", ""), adr("0009", "accepted", "supersedes: the old layout"), nil},
@@ -167,7 +173,51 @@ func TestSuccessorsAndReplaced(t *testing.T) {
 	if !slices.Equal(names, []string{"0007", "0008", "0009"}) {
 		t.Error(names)
 	}
-	if !records[0].Replaced() || records[1].Replaced() || records[2].Replaced() {
+	if !records[0].Replaced() || records[1].Replaced() || records[2].Replaced() || (Record{Status: "superseded for layout only"}).Replaced() {
 		t.Error("only a full supersession replaces a record")
+	}
+}
+
+func TestRelativePathReachesAnotherFolder(t *testing.T) {
+	got := findings(t, map[string]string{"adr/0004-a.md": adr("0004", "accepted", ""), "docs/decisions/0009-n.md": adr("0009", "accepted", "supersedes: ../../adr/0004-a.md")})
+	if !slices.Equal(got, []string{"supersession_conflict 0004"}) {
+		t.Error(got)
+	}
+}
+
+func TestEnded(t *testing.T) {
+	const old, next = "docs/decisions/0002-a.md", "docs/decisions/0003-b.md"
+	linked := adr("0003", "accepted", "supersedes: 0002")
+	for name, tc := range map[string]struct {
+		before, after, next string
+		want                bool
+	}{
+		"linked":              {"accepted", "superseded", linked, true},
+		"named in the status": {"active", "Superseded by [ADR-3](0003-b.md) (2026-12-25)", adr("0003", "accepted", ""), true},
+		"dated":               {"accepted", "superseded on 2026-12-25", linked, true},
+		"already superseded":  {"superseded by 0003", "superseded by 0003", linked, false},
+		"was only proposed":   {"proposed", "superseded by 0003", linked, false},
+		"for layout only":     {"accepted", "superseded for layout only", linked, false},
+		"in part":             {"accepted", "superseded in part by 0003", linked, false},
+		"by, with a limit":    {"accepted", "superseded by 0003 for layout", linked, false},
+		"comma, with a limit": {"accepted", "superseded, layout", linked, false},
+		"no successor":        {"accepted", "superseded", adr("0003", "accepted", ""), false},
+		"unknown successor":   {"accepted", "superseded by 0009", adr("0003", "accepted", ""), false},
+		"proposed successor":  {"accepted", "superseded by 0003", adr("0003", "proposed", "supersedes: 0002"), false},
+		"successor of a part": {"accepted", "superseded", adr("0003", "accepted", `supersedes: ["0002: the layout"]`), false},
+		"replaced by itself":  {"accepted", "superseded by 0002", adr("0003", "accepted", ""), false},
+		"not superseded":      {"accepted", "accepted", linked, false},
+		"replaced successor":  {"accepted", "superseded by 0003", adr("0003", "superseded", "supersedes: 0002"), false},
+	} {
+		base, _ := index(t, map[string]string{old: adr("0002", tc.before, "")})
+		head, _ := index(t, map[string]string{old: adr("0002", tc.after, ""), next: tc.next})
+		for _, ref := range []string{"0002", old} {
+			if got := base.Ended(ref, head); got != tc.want {
+				t.Errorf("%s, by %s: %t", name, ref, got)
+			}
+		}
+		if base.Ended("", head) || base.Ended("0007", head) {
+			t.Errorf("%s: an unknown decision never ends", name)
+		}
 	}
 }

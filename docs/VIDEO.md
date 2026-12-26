@@ -176,12 +176,13 @@ waypost video check prologue.mp4 \
 
 | Check | Fails on | Adjust or declare |
 | --- | --- | --- |
-| `--check-audio-transitions` | a level change over 14 dB between neighbouring 0.25 s windows that is a step, not a ramp; a drop into digital silence that later returns; an opening 0.15 s above -14 dBFS with no fade in | `--audio-file PATH`, `--allow-silence-hit START-END:REASON` |
+| `--check-audio-transitions` | a level change over 14 dB between neighbouring 0.25 s windows that is a step, not a ramp; a fall into digital silence (under -70 dBFS) that later returns, however quiet or slow; an opening 0.15 s above -14 dBFS with no fade in | `--audio-file PATH`, `--allow-silence-hit START-END:REASON` |
 | `--check-cuts` | more than one flip between bright and dark | `--max-polarity-flips N`, `--allow-cut-jump SECONDS:REASON` |
 | `--voice-manifest PATH` | a line over 155 words per minute, a pause under 0.40 s, a line more than 28 Hz from that speaker's median pitch | `--max-wpm`, `--min-gap-sec`, `--max-pitch-jump-hz` |
 
 The limits are where a line is clearly broken. Aim for the ranges above.
-Declarations repeat, need a reason and appear in the report. `--json` (or
+Declarations repeat, need a reason and appear in the report. Each
+`--allow-cut-jump` explains one flip, the nearest within 0.75 s. `--json` (or
 `--format json`) adds `audio_transitions`, `cuts` and `voice`, each with a
 `status` and a list of `problems`.
 
@@ -199,8 +200,8 @@ shots of equal brightness.
 **The voice manifest** is a JSON list of
 `{"file", "text", "startSec", "speaker"}`, or a manifest with `clips` or `videos`
 whose entry for this film has `storyLines` and `voiceCues` (directly or under
-`audio`). Recordings are looked for beside the manifest and in its `Audio` folder.
-`speaker` defaults to `narrator`. Length comes from the recording. Lines under
+`audio`). A cue takes a missing text or speaker from the line nearest its start. Recordings are looked for beside the manifest and in its `Audio` folder.
+`speaker` defaults to `narrator`. Length comes from the decoded sound. Lines under
 four words get no pace limit, and a line with too little voice to measure is
 counted as `pitch_not_measured`.
 

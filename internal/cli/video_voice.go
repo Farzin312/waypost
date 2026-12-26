@@ -108,14 +108,6 @@ func measureVoice(path string) (duration, pitch float64, err error) {
 	if stream == nil {
 		return 0, 0, errors.New("no audio stream")
 	}
-	length := videoNumber(stream.Duration, false)
-	if length == nil {
-		length = videoNumber(probe.Format.Duration, false)
-	}
-	if length == nil {
-		return 0, 0, errors.New("invalid or missing duration")
-	}
-	duration, _ = length.Float64()
 	pcm, err := decodeVoice(file, index)
 	if err != nil {
 		return 0, 0, err
@@ -123,7 +115,8 @@ func measureVoice(path string) (duration, pitch float64, err error) {
 	if !slices.ContainsFunc(pcm, func(v int16) bool { return v > 32 || v < -32 }) {
 		return 0, 0, errors.New("recording is silent")
 	}
-	return duration, medianPitch(pcm), nil
+	// A container can claim more time than its sound fills.
+	return float64(len(pcm)) / pitchRate, medianPitch(pcm), nil
 }
 
 func decodeVoice(file *os.File, stream int) ([]int16, error) {

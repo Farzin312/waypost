@@ -125,6 +125,21 @@ func TestReviewNamesTouchedStaleReferences(t *testing.T) {
 	t.Errorf("no stale_reference in %+v", out.Reasons)
 }
 
+func TestReviewNamesEveryNewRetiredPath(t *testing.T) {
+	const entries = `retirements:
+  - {id: old-api, retired: Old API, mode: enforce, match: {paths: ["api/*.old"]}}
+`
+	dir := retirementFixture(t, entries, map[string]string{"api/a.old": "x\n"})
+	mustWriteFile(t, filepath.Join(dir, "api/z.old"), "x\n")
+	out := decodeJSON[ReviewOutput](t, command(t, 0, "review", "--dir", dir, "--format", "json"))
+	for _, reason := range out.Reasons {
+		if reason.Code == "stale_reference" && slices.Equal(reason.Items, []string{"retired_path api/z.old old-api"}) && out.Tier != "none" {
+			return
+		}
+	}
+	t.Errorf("tier %s, %+v", out.Tier, out.Reasons)
+}
+
 func TestDoctorAndOutdatedReportStaleReferences(t *testing.T) {
 	const entries = `retirements:
   - {id: old-tool, retired: Old Tool, replaced_by: New Tool, review_after: '2026-01-01', match: {literals: [old tool]}}
@@ -204,6 +219,43 @@ func TestHistoryListsRetirementChanges(t *testing.T) {
 		schema := loadJSONSchema(t, filepath.Join("..", "..", "schemas", name+".v1.schema.json"))
 		if problems := validateAgainstSchema(schema, decodeJSON[any](t, raw), ""); len(problems) > 0 {
 			t.Errorf("%s: %q", name, problems)
+		}
+	}
+}
+
+// The schema and the loader must agree on every text rule that a schema can hold.
+func TestRetirementTextRulesMatchTheSchema(t *testing.T) {
+	schema := loadJSONSchema(t, "../../schemas/waypost.v1.schema.json")
+	entry := func(field, text string) map[string]any {
+		r := map[string]any{"id": "a", "retired": "A", "match": map[string]any{"literals": []any{"old tool"}}}
+		if field == "literal" {
+			r["match"] = map[string]any{"literals": []any{text}}
+		} else {
+			r[field] = text
+		}
+		return map[string]any{"schema_version": "1", "retirements": []any{r}}
+	}
+	for _, tc := range []struct {
+		field, text string
+		valid       bool
+	}{
+		{"literal", "jest", true}, {"literal", "a bc", true}, {"literal", "ab c", true}, {"literal", "a  b\tc", true}, {"literal", " jest ", true}, {"literal", "--x-", true},
+		{"literal", "日本語版", true}, {"literal", "-- ٣", true}, {"literal", "a b", false}, {"literal", "a    b", false}, {"literal", " ab  ", false}, {"literal", "abc   ", false},
+		{"literal", "  \n abc", false}, {"literal", "    ", false}, {"literal", "", false}, {"literal", "-----", false}, {"literal", "— — —", false}, {"literal", "////", false}, {"literal", "____", false},
+		{"retired", "A", true}, {"retired", "", false}, {"retired", "--", false}, {"replaced_by", "", true}, {"replaced_by", "B", true}, {"replaced_by", "→", false},
+		{"decision", "", true}, {"decision", "0002", true}, {"decision", "-", false},
+	} {
+		value := entry(tc.field, tc.text)
+		raw, err := yaml.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		mustWriteFile(t, filepath.Join(dir, ".waypost.yaml"), string(raw))
+		_, err = config.Load(dir, config.LoadOptions{Mode: "ci", Offline: true})
+		problems := validateAgainstSchema(schema, value, "")
+		if (err == nil) != tc.valid || (len(problems) == 0) != tc.valid {
+			t.Errorf("%s %q: loader %v, schema %q, want valid %t", tc.field, tc.text, err, problems, tc.valid)
 		}
 	}
 }

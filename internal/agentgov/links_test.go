@@ -46,6 +46,9 @@ func TestDeadGuidanceLinks(t *testing.T) {
 		"code span":          {"Write `[a](docs/gone.md)` or `@docs/gone.md`.", nil},
 		"code label":         {"[`a`](docs/gone.md)", []string{"docs/gone.md"}},
 		"comment":            {"<!-- [a](docs/gone.md)\n\n- [b](docs/gone.md) --> [c](docs/lost.md)", []string{"docs/lost.md"}},
+		"code after comment": {"<!-- note\n\n- more --> Write `[a](docs/gone.md)`, not [b](docs/lost.md).", []string{"docs/lost.md"}},
+		"tick in a comment":  {"<!-- a ` tick --> [a](docs/gone.md) and `[b](docs/lost.md)`", []string{"docs/gone.md"}},
+		"comment in code":    {"Write `<!--` first, then [a](docs/gone.md).", []string{"docs/gone.md"}},
 		"escaped bracket":    {`\[a\](docs/gone.md)`, nil},
 		"not a link":         {"list[0](some words here)", nil},
 		"free text":          {"Read docs/gone.md and `docs/gone.md`.", nil},
@@ -116,7 +119,7 @@ func TestDeadLinksAreBoundedAndAreNotAnInventory(t *testing.T) {
 }
 
 func TestLongPagesStayFast(t *testing.T) {
-	for _, text := range []string{strings.Repeat("](", 100_000), strings.Repeat("<!--x-->", 30_000), strings.Repeat("[a](b/c.md)\n", 20_000), strings.Repeat("](((", 80_000)} {
+	for _, text := range []string{strings.Repeat("](", 100_000), strings.Repeat("<!--x-->", 30_000), strings.Repeat("<!--`-->`", 30_000), strings.Repeat("[a](b/c.md)\n", 20_000), strings.Repeat("](((", 80_000)} {
 		started := time.Now()
 		guidanceLinks(text)
 		if took := time.Since(started); took > 5*time.Second {

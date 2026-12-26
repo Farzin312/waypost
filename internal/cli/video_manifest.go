@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,8 +35,9 @@ type voiceClip struct {
 	VoiceCues  []voiceLine `json:"voiceCues"`
 	AudioDir   string      `json:"audioDir"`
 	Audio      struct {
-		VoiceCues []voiceLine `json:"voiceCues"`
-		AudioDir  string      `json:"audioDir"`
+		StoryLines []voiceLine `json:"storyLines"`
+		VoiceCues  []voiceLine `json:"voiceCues"`
+		AudioDir   string      `json:"audioDir"`
 	} `json:"audio"`
 }
 
@@ -133,21 +135,36 @@ func clipVoiceLines(raw []byte, video string) ([]voiceLine, string, error) {
 	if len(cues) == 0 {
 		return nil, "", fmt.Errorf("the entry for %q has no voiceCues, so there are no recordings to measure", filepath.Base(video))
 	}
+	story := append(clip.Audio.StoryLines, clip.StoryLines...)
 	for i := range cues {
-		if cues[i].Text != "" || cues[i].Start == nil {
+		cue := &cues[i]
+		if cue.Start == nil {
 			continue
 		}
-		for _, line := range clip.StoryLines {
-			if line.Start != nil && math.Abs(*line.Start-*cues[i].Start) <= voicePairing {
-				cues[i].Text = line.Text
-				break
-			}
+		if line := nearestLine(story, *cue.Start); line != nil {
+			cue.Text, cue.Speaker = cmp.Or(cue.Text, line.Text), cmp.Or(cue.Speaker, line.Speaker)
 		}
-		if cues[i].Text == "" {
-			return nil, "", fmt.Errorf("voice cue %d has no storyLine at %.2fs", i+1, *cues[i].Start)
+		if cue.Text == "" {
+			return nil, "", fmt.Errorf("voice cue %d has no storyLine at %.2fs", i+1, *cue.Start)
 		}
 	}
 	return cues, dir, nil
+}
+
+// nearestLine returns the line closest to the start of a cue, so that an exact
+// time wins over a neighbour, or nil when none is near enough.
+func nearestLine(lines []voiceLine, start float64) *voiceLine {
+	var best *voiceLine
+	closest := voicePairing
+	for i, line := range lines {
+		if line.Start == nil {
+			continue
+		}
+		if apart := math.Abs(*line.Start - start); apart < closest || best == nil && apart <= closest {
+			best, closest = &lines[i], apart
+		}
+	}
+	return best
 }
 
 // findVoiceFile looks where manifests usually keep recordings: beside the

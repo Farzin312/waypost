@@ -12,7 +12,8 @@ has the measurements and the options we rejected.
   eight in 2 KiB. Modes are `warn` (the default), `ratchet` and `enforce`.
 - `verify` adds the check `waypost-staleness` when a project has a retirement, a
   superseded decision or a conflict between decisions. In CI, a change that
-  removes or weakens a blocking retirement fails until its decision is superseded.
+  removes or weakens a blocking retirement fails unless it also fully supersedes
+  the decision behind it.
 - `dead_guidance_link` names a relative link or `@import` in AGENTS.md, CLAUDE.md,
   GEMINI.md, a skill or an agent that leads nowhere. It is advice in every mode.
 - `superseded_decision_cited` names guidance that relies on a superseded decision.

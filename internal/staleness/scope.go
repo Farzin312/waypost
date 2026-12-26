@@ -2,6 +2,7 @@ package staleness
 
 import (
 	"bytes"
+	"errors"
 	"path"
 	"slices"
 	"strings"
@@ -12,8 +13,13 @@ import (
 
 const (
 	maxFileBytes = 1 << 20
-	maxReadBytes = 64 << 20
+	// A file that a blocking rule cannot search fails verification, so the limit
+	// leaves room for large data files.
+	maxBlockingFileBytes = 16 << 20
+	maxReadBytes         = 64 << 20 // for blocking rules, and again for the others
 )
+
+var errOverLimit = errors.New("over the size limit")
 
 // history keeps the old name on purpose. Waypost's own files hold it too.
 var history = compmap.CompileGlobs([]string{
@@ -40,11 +46,12 @@ func noise(rel string) bool {
 	return false
 }
 
-// media files are over the size limit so often that naming them says nothing.
+// media files hold no text that names a tool, whatever their size.
 func media(rel string) bool {
 	return slices.Contains([]string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".icns", ".psd", ".tif", ".tiff",
 		".mp3", ".wav", ".ogg", ".flac", ".m4a", ".mp4", ".mov", ".webm", ".pdf", ".zip", ".gz", ".tar", ".tgz", ".7z", ".br",
 		".woff", ".woff2", ".ttf", ".otf", ".wasm", ".glb", ".gltf", ".fbx", ".blend", ".obj", ".stl", ".uasset", ".umap", ".pak",
+		".uexp", ".ubulk", ".heic", ".bmp", ".tga", ".exr", ".aac", ".mkv", ".avi", ".zst", ".xz", ".rar", ".jar", ".class", ".pyc", ".safetensors", ".gguf",
 		".exe", ".dll", ".so", ".dylib", ".a", ".o", ".bin", ".dat", ".db", ".sqlite", ".parquet", ".onnx"}, strings.ToLower(path.Ext(rel)))
 }
 

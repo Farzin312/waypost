@@ -31,6 +31,12 @@ func TestRetirementValidation(t *testing.T) {
 		"long text":       {`{id: old, retired: ` + long + `, match: {literals: [old tool]}}`, "limit 160"},
 		"long successor":  {`{id: old, retired: Old, replaced_by: ` + long + long + `, match: {literals: [old tool]}}`, "limit 240"},
 		"empty successor": {`{id: old, retired: Old, replaced_by: "-", match: {literals: [old tool]}}`, "letter or digit"},
+		"excuses itself":  {`{id: old, retired: Old, replaced_by: The Old  Tool kit, match: {literals: [other, old tool]}}`, `holds the retired literal "old tool"`},
+		"case only":       {`{id: old, retired: Github, replaced_by: GitHub, match: {literals: [Github]}}`, "case_sensitive: true if only capitals differ"},
+		"case, sensitive": {`{id: old, retired: Github, replaced_by: GitHub, match: {literals: [Github], case_sensitive: true}}`, ""},
+		"wide letters":    {`{id: old, retired: Old, replaced_by: WEIẞ neu, match: {literals: [weiß]}}`, "holds the retired literal"},
+		"inside a word":   {`{id: old, retired: Old, replaced_by: old toolbox, match: {literals: [old tool]}}`, ""},
+		"shorter name":    {`{id: old, retired: Old, replaced_by: tool, match: {literals: [old tool]}}`, ""},
 		"no match":        {`{id: old, retired: Old, match: {}}`, "match.literals or match.paths"},
 		"short":           {`{id: old, retired: Old, match: {literals: [" ab  "]}}`, "at least 4"},
 		"punctuation":     {`{id: old, retired: Old, match: {literals: ["-----"]}}`, "at least 4"},
@@ -100,11 +106,45 @@ func TestWeakened(t *testing.T) {
 		"case":          {func(r *Retirement) { r.Match.CaseSensitive = true }, "becomes case sensitive", false},
 		"scope":         {func(r *Retirement) { r.Scopes = []string{"AGENTS.md"} }, "narrows scopes", false},
 		"allow":         {func(r *Retirement) { r.Allow = []string{"AGENTS.md"} }, "widens allow", false},
+		"new excuse":    {func(r *Retirement) { r.ReplacedBy = "the" }, "excuses more text through replaced_by", false},
 	} {
 		next := base
 		tc.change(&next)
 		if got := base.Weakened(next); got != tc.want || base.SameMatch(next) != tc.same {
 			t.Errorf("%s: %q, same %t", name, got, base.SameMatch(next))
 		}
+	}
+}
+
+func TestWeakenedByReplacement(t *testing.T) {
+	const wider = "excuses more text through replaced_by"
+	for name, tc := range map[string]struct {
+		old, next      string
+		oldCase, cased bool
+		want           string
+	}{
+		"same":           {"New Tool", "New Tool", false, false, ""},
+		"spelling":       {"New Tool", "new  tool", false, false, ""},
+		"removed":        {"New Tool", "", false, false, ""},
+		"longer":         {"New Tool", "New Tool 2", false, false, ""},
+		"shorter":        {"New Tool", "New", false, false, wider},
+		"part of a word": {"New Tool", "New Toolbox", false, false, wider},
+		"other":          {"New Tool", "the", false, false, wider},
+		"case":           {"GitHub", "github", true, true, wider},
+		"case, dropped":  {"GitHub", "GitHub", true, false, wider},
+	} {
+		old := Retirement{ID: "old", Mode: "enforce", ReplacedBy: tc.old, Match: RetirementMatch{Literals: []string{"old tool"}, CaseSensitive: tc.oldCase}}
+		next := old
+		next.ReplacedBy, next.Match.CaseSensitive = tc.next, tc.cased
+		if got := old.Weakened(next); got != tc.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	// A path has no text to excuse.
+	old := Retirement{ID: "old", Mode: "enforce", Match: RetirementMatch{Paths: []string{"old/**"}}}
+	next := old
+	next.ReplacedBy = "New"
+	if got := old.Weakened(next); got != "" {
+		t.Errorf("paths only: %q", got)
 	}
 }

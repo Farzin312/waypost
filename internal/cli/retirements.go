@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"slices"
 	"time"
 
 	"github.com/Farzin312/waypost/internal/config"
@@ -96,14 +95,13 @@ func (c *changeInspection) staleReferences() []string {
 	}
 	var items []string
 	for _, f := range staleness.Inspect(staleness.Input{View: c.project.View, Retirements: cfg.Retirements, Now: time.Now()}).Findings {
-		if f.Path == config.ConfigFileName || !slices.Contains(c.snap.AffectedPaths, f.Path) {
+		if f.Path == config.ConfigFileName {
 			continue
 		}
-		item := f.Code + " " + f.Path
-		if f.Line > 0 {
-			item += fmt.Sprintf(":%d", f.Line)
+		for _, rel := range f.In(c.snap.AffectedPaths) {
+			f.Path = rel
+			items = append(items, f.Code+" "+f.Place()+" "+f.Subject)
 		}
-		items = append(items, item+" "+f.Subject)
 	}
 	return items
 }

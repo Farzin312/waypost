@@ -67,8 +67,7 @@ func (r Retirement) ScopeGlobs() []string {
 	return r.Scopes
 }
 
-// Weakened names the first way in which next protects less than r, or "". Any
-// replacement text is allowed, because the caller checks files against both.
+// Weakened names the first way in which next protects less than r, or "".
 func (r Retirement) Weakened(next Retirement) string {
 	rank := map[string]int{"warn": 1, "ratchet": 2, "enforce": 3}
 	lost := func(old, kept []string) bool {
@@ -87,8 +86,19 @@ func (r Retirement) Weakened(next Retirement) string {
 		return "narrows scopes"
 	case lost(next.Allow, r.Allow):
 		return "widens allow"
+	case r.excusesLessThan(next):
+		return "excuses more text through replaced_by"
 	}
 	return ""
+}
+
+// excusesLessThan compares the paragraphs that name a replacement, which are not
+// reported. A longer name that still holds the old one excuses fewer of them.
+func (r Retirement) excusesLessThan(next Retirement) bool {
+	if len(r.Match.Literals) == 0 || next.ReplacedBy == "" {
+		return false
+	}
+	return r.ReplacedBy == "" || r.Match.CaseSensitive && !next.Match.CaseSensitive || !r.Match.names(next.ReplacedBy, r.ReplacedBy)
 }
 
 // SameMatch reports whether both entries find the same text and paths.
@@ -125,9 +135,14 @@ func (r Retirement) validate() error {
 		return errors.New("requires match.literals or match.paths")
 	}
 	for _, literal := range r.Match.Literals {
-		text := strings.Join(strings.Fields(literal), " ")
+		text := JoinWords(literal)
 		if utf8.RuneCountInString(text) < minRetiredLiteral || !strings.ContainsFunc(text, wordRune) {
 			return fmt.Errorf("literal %q needs at least %d characters and a letter or digit", literal, minRetiredLiteral)
+		}
+		// Every mention of such a replacement would be reported, or excused by the
+		// very text that is retired.
+		if r.Match.names(r.ReplacedBy, literal) {
+			return fmt.Errorf("replaced_by %q holds the retired literal %q; name the replacement without it, or set case_sensitive: true if only capitals differ", r.ReplacedBy, literal)
 		}
 	}
 	for _, group := range [][]string{r.Match.Paths, r.Scopes, r.Allow} {

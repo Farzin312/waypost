@@ -58,7 +58,9 @@ and `outdated` name the retirements and the findings.
 or carries `waypost:retired <id>`, is not reported. Decision records, changelogs,
 archives and Waypost's own files are never searched. In CI the entries of the base
 branch still apply. A change that removes or weakens a blocking entry fails,
-unless the decision behind it is superseded.
+unless the same change fully supersedes the decision behind it with one in force.
+A blocking entry that cannot search a file fails too, so that a limit never hides
+a mention.
 
 ## Rejected
 

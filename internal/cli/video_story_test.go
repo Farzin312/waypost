@@ -3,10 +3,12 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -61,6 +63,9 @@ func TestVideoAudioTransitionsRealMedia(t *testing.T) {
 		{"hole cut into the score", hole, "digital silence", nil, 2, false},
 		{"declared hole", hole, "", []string{"--allow-silence-hit", "3-5:the lamp goes out"}, 0, false},
 		{"gentle fade into a hole", score("sink.wav", swell+"*(1-clip((t-2)/1,0,1)+clip((t-5)/1,0,1))"), "digital silence", nil, 1, false},
+		{"quiet score that stops and returns", score("quiet.wav", "0.009*if(between(t,3,5),0,1)"), "digital silence", nil, 1, false},
+		{"slow fade into silence and back", score("slow.wav", swell+"*pow(10,-5*(clip((t-1.5)/2,0,1)-clip((t-6)/1.5,0,1)))"), "digital silence", nil, 1, false},
+		{"quiet score that ends", score("ends.wav", "0.009*lt(t,5)"), "", nil, 0, false},
 		{"cold start", score("cold.wav", "1"), "cold start", nil, 0, true},
 		{"cold start after a sliver of silence", score("late.wav", "gte(t,0.17)"), "cold start", nil, 0, true},
 	} {
@@ -151,6 +156,75 @@ func TestCutFades(t *testing.T) {
 	}
 }
 
+func TestDeclaredJumpExplainsOneFlip(t *testing.T) {
+	var samples []cutSample
+	for _, luma := range []float64{40, 40, 180, 180, 40, 40, 40} { // flips at 1.0 and 2.0 s
+		samples = append(samples, cutSample{luma: luma})
+	}
+	for name, tc := range map[string]struct {
+		jumps   []cutJump
+		reasons []string
+	}{
+		"one between two": {[]cutJump{{1.5, "a"}}, []string{"a", ""}},
+		"nearest":         {[]cutJump{{1.6, "a"}}, []string{"", "a"}},
+		"one each":        {[]cutJump{{1.7, "b"}, {1.3, "a"}}, []string{"a", "b"}},
+		"both near one":   {[]cutJump{{1.5, "a"}, {1.1, "b"}}, []string{"b", "a"}},
+		"out of reach":    {[]cutJump{{2.8, "a"}}, []string{"", ""}},
+	} {
+		r := judgeCuts(samples, cutOptions{jumps: tc.jumps})
+		var got []string
+		undeclared := 0
+		for _, flip := range r.Flips {
+			got = append(got, flip.Reason)
+			if flip.Reason == "" {
+				undeclared++
+			}
+		}
+		if !slices.Equal(got, tc.reasons) || r.Undeclared != undeclared || len(r.Problems) != undeclared {
+			t.Errorf("%s: %q, undeclared %d, %q", name, got, r.Undeclared, r.Problems)
+		}
+	}
+}
+
+func TestCueTakesTheNearestLine(t *testing.T) {
+	lines, _, err := clipVoiceLines([]byte(`{"clips":[{"path":"a.mp4","storyLines":[{"startSec":1.0,"text":"near","speaker":"june"},{"startSec":1.04,"text":"exact","speaker":"ruth"}],
+		"audio":{"storyLines":[{"startSec":3,"text":"nested","speaker":"pip"}],"voiceCues":[{"startSec":1.04,"file":"a"},{"startSec":1.0,"file":"b","text":"own words"},{"startSec":3,"file":"c","speaker":"own"}]}}]}`), "a.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, line := range lines {
+		got = append(got, line.Text+"/"+line.Speaker)
+	}
+	if !slices.Equal(got, []string{"exact/ruth", "own words/june", "nested/own"}) {
+		t.Errorf("%q", got)
+	}
+}
+
+// "false" turns a switch off. As a path it is a file name.
+func TestPathNamedFalse(t *testing.T) {
+	for _, tc := range []struct {
+		args                string
+		audio, voice, wrong bool
+	}{
+		{"--voice-manifest false --max-wpm 140", false, true, false},
+		{"--check-audio-transitions --audio-file false", true, false, false},
+		{"--check-audio-transitions=false", false, false, false},
+		{"--check-audio-transitions=false --audio-file false", false, false, true},
+	} {
+		f := flag.NewFlagSet("check", flag.ContinueOnError)
+		in := videoStoryFlags(f)
+		if err := f.Parse(strings.Fields(tc.args)); err != nil {
+			t.Fatal(err)
+		}
+		checks, err := in.checks()
+		if (err != nil) != tc.wrong || (checks.audio != nil) != tc.audio || (checks.voice != nil) != tc.voice ||
+			tc.voice && checks.voice.path != "false" || tc.audio && checks.audio.path != "false" {
+			t.Errorf("%s: %+v, %v", tc.args, checks, err)
+		}
+	}
+}
+
 func TestVideoVoiceRealMedia(t *testing.T) {
 	media := motionMedia(t)
 	film := media("prologue.mp4", "-f", "lavfi", "-i", "color=gray:size=64x48:rate=24:duration=2")
@@ -167,6 +241,7 @@ func TestVideoVoiceRealMedia(t *testing.T) {
 	speak("fast.ogg", "162", "2")
 	speak("high.ogg", "203", "4")
 	media("Audio/hush.wav", "-f", "lavfi", "-i", "anullsrc", "-t", "2")
+	media("Audio/padded.mkv", "-f", "lavfi", "-i", "color=gray:size=64x48:rate=24:duration=5", "-f", "lavfi", "-i", "aevalsrc='0.3*sin(2*PI*160*t)':d=1:s=48000", "-c:a", "pcm_s16le")
 	const words = "Some roads out — of town never stop at all." // nine words, 135 wpm over 4 s
 	manifest := func(name, body string) string {
 		path := filepath.Join(dir, name)
@@ -198,6 +273,10 @@ func TestVideoVoiceRealMedia(t *testing.T) {
 		{"silent recording", list("hush.json", "hush.wav", "5.2"), "silent", nil, 0},
 		{"no start", manifest("start.json", `[{"file":"a.ogg","text":"WORDS"}]`), "needs file, text and startSec", nil, 0},
 		{"empty", manifest("empty.json", `[]`), "got 0", nil, 0},
+		{"lines under audio", manifest("nested.json", `{"clips":[{"path":"prologue.mp4","audio":{"storyLines":[{"startSec":0.5,"text":"WORDS"}],"voiceCues":[{"startSec":0.5,"file":"a.ogg"}]}}]}`), "", nil, 1},
+		{"speakers on the lines", manifest("cast.json", `{"clips":[{"path":"prologue.mp4","storyLines":[{"startSec":0.5,"text":"WORDS","speaker":"june"},{"startSec":5.5,"text":"WORDS","speaker":"ruth"}],
+			"audio":{"voiceCues":[{"startSec":0.5,"file":"a.ogg"},{"startSec":5.5,"file":"high.ogg","text":"WORDS"}]}}]}`), "", nil, 2},
+		{"padded container", manifest("padded.json", `[{"file":"padded.mkv","text":"One two three four five.","startSec":0}]`), "rushed at 300 wpm", nil, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

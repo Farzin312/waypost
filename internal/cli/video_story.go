@@ -85,8 +85,12 @@ func videoStoryFlags(f *flag.FlagSet) *videoStoryInput {
 // checks refuses an option whose check was not requested, so a typo can never
 // look like a check that ran.
 func (in *videoStoryInput) checks() (storyChecks, error) {
+	// Only a switch can be given and still be off. For a path, "false" is a name.
 	set := map[string]bool{}
-	in.flags.Visit(func(f *flag.Flag) { set[f.Name] = f.Value.String() != "false" })
+	in.flags.Visit(func(f *flag.Flag) {
+		toggle, ok := f.Value.(interface{ IsBoolFlag() bool })
+		set[f.Name] = !ok || !toggle.IsBoolFlag() || f.Value.String() == "true"
+	})
 	for _, group := range []struct {
 		check   string
 		options []string

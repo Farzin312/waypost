@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"slices"
 )
 
 const (
@@ -178,20 +180,14 @@ func judgeCuts(samples []cutSample, options cutOptions) *cutReport {
 				if flip.Kind == "gradual" {
 					starts[i] = true
 				}
-				for _, jump := range options.jumps {
-					if flip.At-cutReach <= jump.At && jump.At <= flip.At+cutReach {
-						flip.Reason = jump.Reason
-					}
-				}
-				if flip.Reason == "" {
-					r.Undeclared++
-				}
 				r.Flips = append(r.Flips, flip)
 			}
 			held, heldEnd = band, end
 		}
 		i = end
 	}
+
+	r.declare(options.jumps)
 
 	for i := 0; i < len(samples); {
 		end := i + 1
@@ -217,4 +213,34 @@ func judgeCuts(samples []cutSample, options cutOptions) *cutReport {
 	}
 	r.Status = storyStatus(r.Problems)
 	return r
+}
+
+// declare gives each declared jump to the nearest flip that has none, closest
+// pair first. One declaration explains one flip.
+func (r *cutReport) declare(jumps []cutJump) {
+	type pair struct {
+		apart      float64
+		jump, flip int
+	}
+	var pairs []pair
+	for j, jump := range jumps {
+		for f, flip := range r.Flips {
+			if apart := math.Abs(jump.At - flip.At); apart <= cutReach {
+				pairs = append(pairs, pair{apart, j, f})
+			}
+		}
+	}
+	slices.SortStableFunc(pairs, func(a, b pair) int { return cmp.Compare(a.apart, b.apart) })
+	used := make(map[int]bool)
+	for _, p := range pairs {
+		if flip := &r.Flips[p.flip]; !used[p.jump] && flip.Reason == "" {
+			used[p.jump], flip.Reason = true, jumps[p.jump].Reason
+		}
+	}
+	r.Undeclared = 0
+	for _, flip := range r.Flips {
+		if flip.Reason == "" {
+			r.Undeclared++
+		}
+	}
 }

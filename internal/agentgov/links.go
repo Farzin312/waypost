@@ -1,7 +1,6 @@
 package agentgov
 
 import (
-	"bytes"
 	"fmt"
 	"net/url"
 	"path"
@@ -177,7 +176,7 @@ func lineBreaks(text string) []int {
 }
 
 // maskExamples blanks code spans and comments and keeps every offset. A comment
-// can run across blocks.
+// can run across blocks. Whichever opens first hides the marks of the other.
 func maskExamples(text string, comment bool) (string, bool) {
 	masked := []byte(text)
 	blank := func(from, to int) {
@@ -187,26 +186,33 @@ func maskExamples(text string, comment bool) (string, bool) {
 			}
 		}
 	}
-	if !comment {
-		for _, span := range codeSpans(text) {
-			blank(span[0], span[1])
-		}
-	}
-	for at := 0; at < len(masked); {
-		if !comment {
-			next := bytes.Index(masked[at:], []byte("<!--"))
-			if next < 0 {
+	unmatched := make(map[int]bool)
+	for n := 0; n < len(text); {
+		if comment {
+			end := strings.Index(text[n:], "-->")
+			if end < 0 {
+				blank(n, len(text))
 				break
 			}
-			at, comment = at+next, true
+			blank(n, n+end+3)
+			n, comment = n+end+3, false
+			continue
 		}
-		end := strings.Index(text[at:], "-->")
-		if end < 0 {
-			blank(at, len(masked))
-			break
+		size := backticks(text[n:])
+		switch {
+		case size > 0:
+			n += size
+			if end := spanEnd(text, n, size, unmatched); end >= 0 {
+				blank(n, end)
+				n = end + size
+			}
+		case strings.HasPrefix(text[n:], "<!--"):
+			comment = true
+		case text[n] == '\\':
+			n += 2
+		default:
+			n++
 		}
-		blank(at, at+end+3)
-		at, comment = at+end+3, false
 	}
 	return string(masked), comment
 }

@@ -760,17 +760,20 @@
           "retired": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 160
+            "maxLength": 160,
+            "pattern": "[\\p{L}\\p{Nd}]"
           },
           "replaced_by": {
             "type": "string",
             "maxLength": 240,
-            "description": "What to use instead. A paragraph that names it is not reported."
+            "pattern": "^$|[\\p{L}\\p{Nd}]",
+            "description": "What to use instead. A paragraph that names it is not reported. It must not contain one of match.literals."
           },
           "decision": {
             "type": "string",
             "maxLength": 240,
-            "description": "Decision ID or repository-relative path. CI accepts removing a blocking entry once this decision is superseded."
+            "pattern": "^$|[\\p{L}\\p{Nd}]",
+            "description": "Decision ID or repository-relative path. CI accepts removing a blocking entry in the change that fully supersedes this decision."
           },
           "match": {
             "type": "object",
@@ -780,9 +783,18 @@
                 "type": "array",
                 "items": {
                   "type": "string",
-                  "minLength": 4
+                  "minLength": 4,
+                  "allOf": [
+                    {
+                      "$comment": "Four characters once each run of spaces counts as one.",
+                      "pattern": "^\\s*(?:(?:\\S\\s*){3}\\S|\\S\\s+\\S\\s*\\S|\\S\\s*\\S\\s+\\S)"
+                    },
+                    {
+                      "pattern": "[\\p{L}\\p{Nd}]"
+                    }
+                  ]
                 },
-                "description": "Whole words, matched across line breaks. Not regular expressions."
+                "description": "Whole words, matched across line breaks. Not regular expressions. At least four characters, not counting outer spaces, with a letter or digit."
               },
               "paths": {
                 "type": "array",

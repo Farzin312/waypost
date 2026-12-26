@@ -257,8 +257,9 @@ retirements:
 AGENTS.md, CLAUDE.md, GEMINI.md and `.agents/**/*.md`, or the globs in `scopes`.
 `ratchet` fails when a file gains mentions against the base branch, and `enforce`
 fails on any. A paragraph that also names the replacement is fine. Mark any other
-deliberate mention with `<!-- waypost:retired jest -->`. Decision records,
-changelogs and archives are never searched.
+deliberate mention with `<!-- waypost:retired jest -->`. If the names differ only
+in capitals, set `case_sensitive: true` under `match`. Decision records, changelogs
+and archives are never searched.
 
 See [Keep guidance current](docs/GOVERNANCE.md#keep-guidance-current) for the rules.
 

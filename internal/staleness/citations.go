@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 
@@ -44,17 +43,17 @@ func citable(r decisions.Record, shared bool) cited {
 
 func (c cited) at(p paragraph) int {
 	for _, name := range c.names {
-		if found := find(p.text, name); len(found) > 0 {
+		if found := config.FindWords(p.source.text, name); len(found) > 0 {
 			return found[0]
 		}
 	}
 	if c.number != "" {
-		for _, m := range citedNumber.FindAllStringSubmatchIndex(p.text, -1) {
+		for _, m := range citedNumber.FindAllStringSubmatchIndex(p.source.text, -1) {
 			from := 2
 			if m[from] < 0 {
 				from = 4
 			}
-			if digits := strings.TrimLeft(p.text[m[from]:m[from+1]], "0"); digits == c.number || digits == "" && c.number == "0" {
+			if digits := strings.TrimLeft(p.source.text[m[from]:m[from+1]], "0"); digits == c.number || digits == "" && c.number == "0" {
 				return m[0]
 			}
 		}
@@ -62,14 +61,17 @@ func (c cited) at(p paragraph) int {
 	return -1
 }
 
-// DecisionReplaced reports whether the decision that ref names no longer holds.
-// It is false when ref is empty, unknown or names a record that still does.
-func DecisionReplaced(view *repoview.View, ref string) bool {
-	if ref == "" {
+// DecisionEnded reports whether the change from base to head fully supersedes
+// the decision that ref names. It is false when the decision did not hold in
+// base, or when no decision in force replaces it in head.
+func DecisionEnded(base, head *repoview.View, ref string) bool {
+	if base == nil || head == nil {
 		return false
 	}
-	found, _, _ := decisions.NewIndex(view, decisions.Discover(view).Records).Resolve(ref, ".")
-	return len(found) > 0 && !slices.ContainsFunc(found, func(r decisions.Record) bool { return !r.Replaced() })
+	index := func(view *repoview.View) *decisions.Index {
+		return decisions.NewIndex(view, decisions.Discover(view).Records)
+	}
+	return ref != "" && index(base).Ended(ref, index(head))
 }
 
 // citations reports guidance that rests on a decision which no longer holds and
@@ -102,15 +104,15 @@ func (s *scan) citations(index *decisions.Index, records []decisions.Record) {
 		if !compmap.MatchCompiled(guidance, rel) || historical(rel) {
 			continue
 		}
-		f := s.read(rel)
-		if f == nil {
+		f := s.read(rel, false)
+		if f == nil || f.skipped {
 			continue
 		}
 		reported := make(map[int]bool)
 		for _, p := range f.paragraphs(rel) {
 			for n, o := range gone {
 				at := o.at(p)
-				if at < 0 || reported[n] || openStatus.MatchString(p.text) || openStatus.MatchString(p.section) {
+				if at < 0 || reported[n] || openStatus.MatchString(p.source.text) || openStatus.MatchString(p.section) {
 					continue
 				}
 				names, current := make([]string, 0, len(o.next)), false
@@ -126,7 +128,7 @@ func (s *scan) citations(index *decisions.Index, records []decisions.Record) {
 				if len(names) > 0 {
 					fix = " by " + strings.Join(names, ", ") + "; cite that instead, or say that it is superseded"
 				}
-				s.add(Finding{Code: "superseded_decision_cited", Subject: o.record.Name(), Path: rel, Line: p.line(at),
+				s.add(Finding{Code: "superseded_decision_cited", Subject: o.record.Name(), Path: rel, Line: p.line(p.source, at),
 					Message: fmt.Sprintf("relies on decision %s, which is superseded%s", o.record.Name(), fix)})
 			}
 		}
