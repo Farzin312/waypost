@@ -16,6 +16,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -132,15 +133,11 @@ type sheetTarget struct {
 // Only an administrator can put a link in the root of a Unix disk, and /tmp is
 // one on macOS, so those are followed.
 func openSheetTarget(path string) (*sheetTarget, error) {
-	dir, name := filepath.Split(path)
-	at := "."
-	if filepath.IsAbs(path) {
-		at = filepath.VolumeName(path) + string(filepath.Separator)
-		dir = dir[len(at):]
+	parts, err := splitSheetPath(path, runtime.GOOS == "windows")
+	if err != nil {
+		return nil, err
 	}
-	split := func(dir string) []string {
-		return strings.FieldsFunc(dir, func(c rune) bool { return c < 128 && os.IsPathSeparator(uint8(c)) })
-	}
+	at := parts.anchor
 	base, err := os.OpenRoot(at)
 	if err != nil {
 		return nil, err
@@ -152,7 +149,7 @@ func openSheetTarget(path string) (*sheetTarget, error) {
 			folder.Close()
 		}
 	}()
-	for steps := split(dir); len(steps) > 0; {
+	for steps := parts.steps; len(steps) > 0; {
 		step, here := steps[0], way[len(way)-1]
 		steps = steps[1:]
 		var next *os.Root
@@ -178,7 +175,7 @@ func openSheetTarget(path string) (*sheetTarget, error) {
 					if err != nil {
 						return nil, err
 					}
-					steps = append(split(real), steps...)
+					steps = append(strings.Split(real[1:], "/"), steps...)
 					continue
 				}
 			}
@@ -191,7 +188,7 @@ func openSheetTarget(path string) (*sheetTarget, error) {
 	}
 	folder := way[len(way)-1]
 	way = way[:len(way)-1]
-	return &sheetTarget{path, name, folder}, nil
+	return &sheetTarget{path, parts.name, folder}, nil
 }
 
 func openFolder(parent *os.Root, name string) (*os.Root, error) {
