@@ -63,7 +63,7 @@ passed" are different facts. Here is a pull request where seven checks pass, one
 warns and one times out:
 
 > ## Waypost Verification Receipt — `FAIL`
-> - **Authority:** `ci` | **CLI:** `waypost 0.17.0` (schema `1`, resolver `1`)
+> - **Authority:** `ci` | **CLI:** `waypost 0.17.1` (schema `1`, resolver `1`)
 > - **Escalation:** trust_boundary=`false`, policy_floor=`false`, full_repo=`false`
 > - **Totals:** 7 PASS · 1 FAIL · 1 WARN · 0 SKIP
 >

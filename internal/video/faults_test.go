@@ -1,0 +1,121 @@
+package video
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestSeamBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		start, end float64
+		want       int
+	}{
+		{1, 1.149, 1}, {1, 1.15, 0}, {1, 1.151, 0},
+	} {
+		s := []frameSignal{{mean: 60}, {at: tc.start, mean: 150, mad: 90, jump: true}, {at: tc.end, mean: 50, mad: 100, jump: true}}
+		if got := judgeSeams(s, FrameOptions{}, nil); len(got.Faults) != tc.want {
+			t.Errorf("%+v: %+v", tc, got)
+		}
+	}
+	for _, tc := range []struct {
+		mean, dev, flank float64
+		frames, want     int
+	}{
+		{242, 18, 202, 3, 1}, {241, 18, 200, 2, 0}, {242, 18.1, 200, 2, 0},
+		{12, 12, 52, 1, 1}, {12, 12, 51, 1, 0}, {12, 13, 60, 3, 0}, {12, 12, 52, 4, 0},
+	} {
+		s := []frameSignal{{mean: tc.flank}}
+		for i := range tc.frames {
+			s = append(s, frameSignal{at: float64(i+1) / 24, mean: tc.mean, deviation: tc.dev})
+		}
+		s = append(s, frameSignal{at: 1, mean: tc.flank})
+		if got := judgeSeams(s, FrameOptions{}, nil); len(got.Faults) != tc.want {
+			t.Errorf("%+v: %+v", tc, got)
+		}
+	}
+	s := []frameSignal{{mean: 100}, {at: 1, mean: 255}, {at: 1.05, mean: 100}, {at: 1.3, mean: 0}, {at: 1.34, mean: 100}}
+	got := judgeSeams(s, FrameOptions{Jumps: []CutJump{{At: 1.29, Reason: "planned"}}}, nil)
+	if len(got.Faults) != 1 || got.Faults[0].At != 1 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestCadenceThresholds(t *testing.T) {
+	for _, tc := range []struct {
+		fps, mad     float64
+		length, want int
+	}{
+		{24, .49, 3, 0}, {25, .49, 4, 1}, {30, .49, 3, 1}, {60, .5, 4, 0}, {60, 0, 3, 1},
+	} {
+		s := []frameSignal{{mean: 100}, {mean: 100, at: 1, mad: 5}}
+		for i := 1; i < tc.length; i++ {
+			s = append(s, frameSignal{at: 1 + float64(i)/tc.fps, mean: 100, mad: tc.mad})
+		}
+		s = append(s, frameSignal{at: 2, mean: 100, mad: 5})
+		if got := judgeCadence(s, tc.fps, 3, FrameOptions{}); len(got.Faults) != tc.want {
+			t.Errorf("%+v: %+v", tc, got)
+		}
+	}
+	for _, n := range []int{11, 12, 13} {
+		s := make([]frameSignal, n)
+		for i := range s {
+			s[i] = frameSignal{at: float64(i) / 24, mean: 90 + float64(i%2)*10, mad: 10}
+		}
+		if got := judgeCadence(s, 24, float64(n)/24, FrameOptions{}); (len(got.Faults) > 0) != (n >= 12) {
+			t.Errorf("%d: %+v", n, got)
+		}
+	}
+}
+
+func TestStripPlanAndWindowsPath(t *testing.T) {
+	r := &SeamReport{HardCuts: []float64{.04, .1, 1.99}, Faults: []FrameFault{{At: .04}, {At: 1}}}
+	const path = `C:\edits\..\review\seams.png`
+	strip := planStrip(path, r, 2)
+	if strip.Seams != 4 || len(strip.Times) != 12 || strip.Times[0] != 0 || strip.Times[7] != 1 || strip.Times[11] != 2 {
+		t.Fatal(strip)
+	}
+	parts, err := splitSheetPath(strip.Path, true)
+	if err != nil || parts.name != "seams.png" || !slices.Equal(parts.steps, []string{"edits", "..", "review"}) {
+		t.Fatal(parts, err)
+	}
+	for _, bad := range []string{`\\?\C:\seams.jpg`, `\\.\seams.jpg`, `C:\clip.mp4:seams.jpeg`, `\??\seams.png`} {
+		if _, err := splitSheetPath(planStrip(bad, r, 2).Path, true); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	for i := range 40 {
+		r.HardCuts = append(r.HardCuts, 2+float64(i))
+	}
+	strip = planStrip(path, r, 42)
+	if strip.Seams != 44 || len(strip.Times) != 96 || !strings.Contains(strip.Note, "first 32 of 44") {
+		t.Fatal(strip)
+	}
+}
+
+func TestMasteringLimits(t *testing.T) {
+	for _, tc := range []struct {
+		peak, duration float64
+		problems       int
+	}{
+		{-1, 1.75, 0}, {-1, 2.75, 0}, {-1, 1.749, 1}, {-1, 2.751, 1}, {-.999, 2, 1}, {0, 3, 2},
+	} {
+		r := LevelReport{VideoDuration: 2, MaxDrift: .25, Tail: .5, MaxPeak: -1, Peak: tc.peak, Duration: tc.duration}
+		r.judge()
+		if len(r.Problems) != tc.problems {
+			t.Errorf("%+v: %+v", tc, r)
+		}
+	}
+	for _, value := range []string{"NaN", "-Inf", "-1", "", "invalid"} {
+		r := LevelReport{}
+		if err := r.readLevels(strings.NewReader(fmt.Sprintf("lavfi.r128.I=-21\nlavfi.r128.true_peak=%s\n", value))); err == nil {
+			t.Error(value)
+		}
+	}
+	var r LevelReport
+	if err := r.readLevels(strings.NewReader("lavfi.r128.I=-21\nlavfi.r128.true_peak=0.4\nlavfi.r128.I=-22\nlavfi.r128.true_peak=0.5\n")); err != nil || r.Integrated != -21 || math.Abs(r.Peak+6.02) > .01 {
+		t.Fatal(err, r)
+	}
+}

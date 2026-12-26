@@ -95,9 +95,8 @@ func writeSheet(file *os.File, stream int, duration float64, options SheetOption
 	// Frame k is the one on screen at start + k/fps, so the frame before the start
 	// has to reach the fps filter. Times are compared in microseconds, with one to
 	// spare for rounding. Only ffmpeg knows the shape of an upright frame.
-	filter := fmt.Sprintf("settb=AVTB,setpts=PTS-%d,fps=%.15g:start_time=0:round=up,"+
-		"scale=w='if(gte(dar,1),%[3]d,max(1,round(%[3]d*dar)))':h='if(gte(dar,1),max(1,round(%[3]d/dar)),%[3]d)',setsar=1,format=rgb24",
-		int64(math.Round(r.Start*1e6))+1, r.FPS, sheetTile)
+	filter := fmt.Sprintf("settb=AVTB,setpts=PTS-%d,fps=%.15g:start_time=0:round=up,%s",
+		int64(math.Round(r.Start*1e6))+1, r.FPS, tileScale())
 	var tiles []*image.RGBA
 	err = decodeMedia(file, "contact sheet", videoDemuxers, stream, []string{
 		"-vf", filter, "-frames:v", fmt.Sprint(count), "-c:v", "ppm", "-f", "image2pipe"}, func(out io.Reader) (err error) {
@@ -109,20 +108,28 @@ func writeSheet(file *os.File, stream int, duration float64, options SheetOption
 	}
 	r.Frames = len(tiles)
 
+	if err := target.encode(file, drawSheet(tiles, r.Start, r.FPS)); err != nil {
+		return nil, fmt.Errorf("contact sheet: %w", err)
+	}
+	return r, nil
+}
+
+func tileScale() string {
+	return fmt.Sprintf("scale=w='if(gte(dar,1),%[1]d,max(1,round(%[1]d*dar)))':h='if(gte(dar,1),max(1,round(%[1]d/dar)),%[1]d)',setsar=1,format=rgb24", sheetTile)
+}
+
+func (target *sheetTarget) encode(file *os.File, sheet *image.RGBA) error {
 	var encoded bytes.Buffer
-	sheet := drawSheet(tiles, r.Start, r.FPS)
-	if strings.EqualFold(filepath.Ext(r.Path), ".png") {
+	var err error
+	if strings.EqualFold(filepath.Ext(target.path), ".png") {
 		err = png.Encode(&encoded, sheet)
 	} else {
 		err = jpeg.Encode(&encoded, sheet, &jpeg.Options{Quality: 90})
 	}
-	if err == nil {
-		err = target.publish(file, encoded.Bytes())
-	}
 	if err != nil {
-		return nil, fmt.Errorf("contact sheet: %w", err)
+		return err
 	}
-	return r, nil
+	return target.publish(file, encoded.Bytes())
 }
 
 // sheetTarget is a file name in a folder that stays open, so the sheet lands in
@@ -286,10 +293,16 @@ func readTiles(r io.Reader, most int) ([]*image.RGBA, error) {
 }
 
 func drawSheet(tiles []*image.RGBA, start, fps float64) *image.RGBA {
-	columns := min(sheetColumns, len(tiles))
+	labels := make([]string, len(tiles))
+	for i := range labels {
+		labels[i] = sheetTime(start+float64(i)/fps, fps)
+	}
+	return drawTiles(tiles, labels, min(sheetColumns, len(tiles)))
+}
+
+func drawTiles(tiles []*image.RGBA, labels []string, columns int) *image.RGBA {
 	rows := (len(tiles) + columns - 1) / columns
-	// The last time is the longest. A narrow film gets room for it.
-	last := sheetTime(start+float64(len(tiles)-1)/fps, fps)
+	last := labels[len(labels)-1]
 	cell := image.Pt(len(last)*sheetDigit+2*sheetGap, 0)
 	for _, tile := range tiles {
 		cell.X, cell.Y = max(cell.X, tile.Rect.Dx()+sheetGap), max(cell.Y, tile.Rect.Dy()+sheetLabel)
@@ -298,7 +311,7 @@ func drawSheet(tiles []*image.RGBA, start, fps float64) *image.RGBA {
 	draw.Draw(sheet, sheet.Rect, image.NewUniform(color.Gray{24}), image.Point{}, draw.Src)
 	for i, tile := range tiles {
 		at := image.Pt(i%columns*cell.X, i/columns*cell.Y)
-		drawTime(sheet, at.Add(image.Pt(sheetGap, sheetGap)), sheetTime(start+float64(i)/fps, fps))
+		drawTime(sheet, at.Add(image.Pt(sheetGap, sheetGap)), labels[i])
 		centre := (cell.X - sheetGap - tile.Rect.Dx()) / 2
 		draw.Draw(sheet, tile.Rect.Add(at.Add(image.Pt(centre, sheetLabel))), tile, image.Point{}, draw.Src)
 	}

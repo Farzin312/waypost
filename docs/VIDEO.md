@@ -88,6 +88,28 @@ the requirements you know:
 - `--require-audio` proves that a track exists, not that it can be heard.
 - `--json`, or `--format json`, prints the full report.
 
+### Choose a profile
+
+```sh
+waypost video check scene.mp4 --profile painted-cinema --seam-strip joins.jpg
+waypost video check capture.mp4 --profile gameplay --max-dup-frames 5
+```
+
+Every profile checks seams and measures audio levels when the film has sound
+or you supply `--audio-file`. The table lists the additional checks.
+
+| Profile | Motion | Bright/dark flips allowed | Cadence | Audio transitions |
+| --- | --- | --- | --- | --- |
+| `painted-cinema` | animated | 1 | yes | off |
+| `gameplay` | animated | off | yes | off |
+| `motion-gfx` | readable-hold | off | off | off |
+| `documentary` | documentary | off | off | yes |
+| `hybrid` | mixed-edit | 2 | yes | yes |
+
+Explicit options win in any order. For example, `--motion-mode any` turns off
+motion and `--check-cadence=false` turns off cadence. A profile skips audio
+checks on silent video. An explicit sound check requires a track.
+
 ### Motion
 
 A slideshow has perfectly good metadata. These checks also need ffmpeg with the fd
@@ -103,6 +125,8 @@ waypost video check history.mp4 --motion-mode documentary \
 | --- | --- | --- |
 | `--require-motion` or `--motion-mode animated` | at least 85% | 3 s |
 | `--motion-mode documentary` | at least 70% | 6 s |
+| `--motion-mode readable-hold` | at least 65% | 5 s |
+| `--motion-mode mixed-edit` | at least 75% | 4 s |
 | `--motion-mode any` (default) or `still-ok` | not checked | not checked |
 
 `--min-animated-ratio` and `--max-still-sec` override those limits. Repeat
@@ -115,9 +139,55 @@ mostly unknown fails. A pass is not proof of animation: layered parallax, grain,
 flicker or particles over a still can pass. A quiet live shot can fail. Watch it,
 then declare the hold with that reason.
 
+### Check individual frames
+
+```sh
+waypost video check edit.mp4 --check-seams --check-cadence --seam-strip joins.png
+```
+
+These checks use source frames and their presentation times. The scan accepts
+up to four hours and 1,728,000 frames. In JSON, `seams` and `cadence` list
+faults with the first affected time and the number of frames.
+
+- `--check-seams` flags two hard cuts less than 0.15 s apart, one to three
+  near-white or near-black frames at least 40 luma levels away from both
+  neighbours, and letterbox or pillarbox bars appearing or disappearing at a cut.
+  Both bars must cover at least 6% of the picture dimension each and average
+  at most 14 on a 0–255 scale. Use `--allow-cut-jump SECONDS:REASON` for a
+  deliberate sliver or flash. Each declaration covers one within 0.75 s.
+- `--check-cadence` flags solid black or white frames outside the first and
+  last 0.5 s, duplicate runs surrounded by motion, and at least 0.5 s of
+  alternating brightness, contrast or texture. The first repeated picture
+  counts toward the run. The threshold is 4 frames below 29.97 fps and 3
+  otherwise. Set `--max-dup-frames N` to the first run length that fails
+  (minimum 2). A repeat changes the average channel by less than 0.5.
+- `--allow-hold START-END:REASON` covers a flash, dead frame or stutter within
+  the declared span. Check deliberate strobes and rapid cuts in playback.
+  These measurements cannot certify flash safety.
+- `--seam-strip PATH` works independently or alongside the checks. Each row
+  shows 0.125 s before, at and 0.125 s after a hard cut, sliver or flash,
+  clamped to the film. Labels show seconds to three decimal places. The
+  first 32 distinct times fit. The report notes any truncation. With no
+  events it says `seams=0, no seam strip written` and leaves the path
+  untouched. The same file types and path rules apply as for a contact sheet.
+
+### Measure the mix
+
+```sh
+waypost video check edit.mp4 --check-audio-levels --audio-file mix.wav --allow-audio-tail-sec 1
+```
+
+`--check-audio-levels` uses ffmpeg's EBU R128 true peak scan. The
+`audio_levels` report gives integrated loudness in LUFS, true peak in dBTP
+and audio duration minus picture duration. The peak limit defaults to
+`--max-true-peak-dbtp -1`. Silence reads at the measurement floor.
+`--max-av-drift-sec` allows 0.25 s in either direction. The example allows
+sound to end up to 1.25 s late or 0.25 s early. Duration agreement cannot
+detect an offset inside a track. Check lip sync in playback.
+
 ### Sound, cuts and narration
 
-Each check is off until you ask for it, and one run reports every failure.
+Ask for individual checks or use a profile. One run reports every failure.
 
 ```sh
 waypost video check prologue.mp4 \

@@ -28,8 +28,9 @@ const (
 
 // AudioOptions names the sound to judge and its declared silences.
 type AudioOptions struct {
-	Path string
-	Hits []Hold
+	Path      string
+	Hits      []Hold
+	IfPresent bool
 }
 
 // AudioStep is one abrupt change of level.
@@ -61,15 +62,7 @@ func (r *AudioReport) String() string {
 func checkAudioTransitions(path string, file *os.File, probe videoProbe, options AudioOptions) (*AudioReport, error) {
 	demuxers := videoDemuxers
 	if options.Path != "" {
-		audio, err := openVideo(options.Path)
-		if err != nil {
-			return nil, fmt.Errorf("audio file: %w", err)
-		}
-		defer audio.Close()
-		path, file, demuxers = options.Path, audio, audioDemuxers
-		if probe, err = probeMedia(file, demuxers, "audio or video"); err != nil {
-			return nil, fmt.Errorf("audio file: %w", err)
-		}
+		demuxers = audioDemuxers
 	}
 	stream, index := probe.firstAudio()
 	if stream == nil {

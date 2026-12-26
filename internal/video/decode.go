@@ -81,15 +81,19 @@ func (s *videoStream) checkChannels() error {
 // MOV-only options for other containers. A decoder that stops early or complains
 // is an error, because a partly decoded file must never look judged.
 func decodeMedia(file *os.File, subject, demuxers string, stream int, output []string, read func(io.Reader) error) error {
+	args := append([]string{"-v", "error", "-nostdin",
+		"-protocol_whitelist", "fd", "-format_whitelist", demuxers,
+		"-i", "fd:", "-map", "0:" + strconv.Itoa(stream)}, output...)
+	return streamMedia(file, "ffmpeg", subject, append(args, "pipe:1"), read)
+}
+
+func streamMedia(file *os.File, tool, subject string, args []string, read func(io.Reader) error) error {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), decodeTimeout)
 	defer cancel()
-	args := append([]string{"-v", "error", "-nostdin",
-		"-protocol_whitelist", "fd", "-format_whitelist", demuxers,
-		"-i", "fd:", "-map", "0:" + strconv.Itoa(stream)}, output...)
-	cmd := exec.CommandContext(ctx, "ffmpeg", append(args, "pipe:1")...)
+	cmd := exec.CommandContext(ctx, tool, args...)
 	var diagnostics videoOutput
 	cmd.Stdin, cmd.Stderr = file, &diagnostics
 	cmd.WaitDelay = time.Second
@@ -99,9 +103,9 @@ func decodeMedia(file *os.File, subject, demuxers string, stream int, output []s
 	}
 	if err := cmd.Start(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return fmt.Errorf("%s check requires local ffmpeg on PATH with fd support", subject)
+			return fmt.Errorf("%s check requires local %s on PATH with fd support", subject, tool)
 		}
-		return fmt.Errorf("start ffmpeg: %w", err)
+		return fmt.Errorf("start %s: %w", tool, err)
 	}
 	readErr := read(stdout)
 	if readErr != nil {
@@ -110,11 +114,11 @@ func decodeMedia(file *os.File, subject, demuxers string, stream int, output []s
 	waitErr := cmd.Wait()
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return fmt.Errorf("ffmpeg timed out: %w", ctx.Err())
+		return fmt.Errorf("%s timed out: %w", tool, ctx.Err())
 	case readErr != nil:
 		return readErr
 	case waitErr != nil || diagnostics.overflow || diagnostics.buf.Len() != 0:
-		return fmt.Errorf("ffmpeg could not decode the whole file cleanly, so %s was not judged", subject)
+		return fmt.Errorf("%s could not decode the whole file cleanly, so %s was not judged", tool, subject)
 	}
 	return nil
 }

@@ -1,5 +1,11 @@
 # Growing With Newer AI Models & Agents
 
+## v0.17.1
+
+[`waypost video check`](VIDEO.md#choose-a-profile) adds five profiles, frame-level
+seam and cadence checks, a timestamped strip of cut boundaries, and audio peak
+and duration checks. With no flags it still reads metadata only.
+
 ## v0.17.0
 
 Waypost now reads the same instruction files everywhere, reports what it could not

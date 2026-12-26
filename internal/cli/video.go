@@ -11,13 +11,16 @@ import (
 	"github.com/Farzin312/waypost/internal/video"
 )
 
-const videoUsage = "waypost video check <file> [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--check-audio-transitions] [--audio-file PATH] [--allow-silence-hit START-END:REASON]... [--check-cuts] [--max-polarity-flips N] [--allow-cut-jump SECONDS:REASON]... [--voice-manifest PATH] [--max-wpm N] [--min-gap-sec SECONDS] [--max-pitch-jump-hz HZ] [--contact-sheet PATH] [--sheet-fps N] [--sheet-range START-END] [--format text|json] [--json]"
+const videoUsage = "waypost video check <file> [--profile NAME] [--check-seams] [--seam-strip PATH] [--check-cadence] [--max-dup-frames N] [--check-audio-levels] [--max-true-peak-dbtp DB] [--max-av-drift-sec SECONDS] [--allow-audio-tail-sec SECONDS] [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|readable-hold|mixed-edit|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--check-audio-transitions] [--audio-file PATH] [--allow-silence-hit START-END:REASON]... [--check-cuts] [--max-polarity-flips N] [--allow-cut-jump SECONDS:REASON]... [--voice-manifest PATH] [--max-wpm N] [--min-gap-sec SECONDS] [--max-pitch-jump-hz HZ] [--contact-sheet PATH] [--sheet-fps N] [--sheet-range START-END] [--format text|json] [--json]"
 
 func runVideo(args []string, w io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") ||
 		len(args) == 2 && args[0] == "check" && (args[1] == "--help" || args[1] == "-h") {
 		fmt.Fprintln(w, "Usage:", videoUsage)
 		fmt.Fprintln(w, "Checks metadata by default. Requires ffprobe with fd support. Checks encoded size, exact average FPS (decimal or fraction), and exact video duration (container duration if absent).")
+		fmt.Fprintln(w, "--profile selects defaults for "+profileNames+". Explicit flags override them, including --check-seams=false. Profiles check levels when sound is present.")
+		fmt.Fprintln(w, "--check-seams finds trim slivers, flash frames and aspect bar changes. --seam-strip writes up to 32 rows of before, at and after frames. --check-cadence finds dead frames, stutter (4 frames below 29.97 fps, 3 otherwise) and flicker.")
+		fmt.Fprintln(w, "--check-audio-levels measures LUFS, true peak (limit -1 dBTP) and duration drift (0.25s). --allow-audio-tail-sec extends only the late limit.")
 		fmt.Fprintln(w, "--require-motion (same as --motion-mode animated) also decodes the picture with ffmpeg and fails frozen frames and Ken Burns pans or zooms over a still. animated needs 85% independent motion and no still over 3s; documentary needs 70% and 6s. --allow-hold declares an intentional still with a written reason and can repeat. any and still-ok leave motion unchecked.")
 		fmt.Fprintln(w, "Layered 2.5D parallax and effects over a still can pass. Log each shot's source and watch the cut.")
 		fmt.Fprintln(w, "--check-audio-transitions fails level cliffs over 14 dB and a loud cold start in the video's own sound or in --audio-file. Point it at the music stem: speech and effects hide holes in a mix. --check-cuts fails brightness that flips between day and night more than --max-polarity-flips times (default 1). --voice-manifest measures each voice file and fails rushed lines, crushed pauses and pitch jumps.")
@@ -68,15 +71,19 @@ func runVideo(args []string, w io.Writer) error {
 		return errors.New("usage: " + videoUsage)
 	}
 
-	options, err := motion.options()
-	if err != nil {
-		return err
-	}
 	checks, err := story.checks()
 	if err != nil {
 		return err
 	}
-	checks.Motion, want.RequireAudio = options, *audio
+	if checks.Frames != nil {
+		checks.Frames.Holds = motion.holds
+	}
+	allowHolds := checks.Frames != nil && (checks.Frames.Seams || checks.Frames.Cadence)
+	checks.Motion, err = motion.options(videoProfiles[story.profile].mode, allowHolds)
+	if err != nil {
+		return err
+	}
+	want.RequireAudio = *audio
 
 	r, err := video.Inspect(args[1], want, checks)
 	if *format == "json" {
@@ -110,13 +117,13 @@ type videoMotionInput struct {
 func videoMotionFlags(f *flag.FlagSet) *videoMotionInput {
 	in := &videoMotionInput{flags: f}
 	in.require = f.Bool("require-motion", false, "fail frozen or Ken Burns stills (same as --motion-mode animated)")
-	f.Func("motion-mode", "any, animated, documentary or still-ok (default any)", func(value string) error {
+	f.Func("motion-mode", "any, animated, documentary, readable-hold, mixed-edit or still-ok (default any)", func(value string) error {
 		switch value {
-		case "any", "animated", "documentary", "still-ok":
+		case "any", "animated", "documentary", "readable-hold", "mixed-edit", "still-ok":
 			in.mode = value
 			return nil
 		}
-		return errors.New("expected any, animated, documentary or still-ok")
+		return errors.New("expected any, animated, documentary, readable-hold, mixed-edit or still-ok")
 	})
 	f.Func("min-animated-ratio", "minimum share of measurable time that moves (default 0.85 animated, 0.70 documentary)", func(value string) (err error) {
 		if in.minRatio, err = video.ParseDecimal(value); err == nil && in.minRatio > 1 {
@@ -137,10 +144,13 @@ func videoMotionFlags(f *flag.FlagSet) *videoMotionInput {
 }
 
 // options returns nil when no motion analysis was requested.
-func (in *videoMotionInput) options() (*video.MotionOptions, error) {
+func (in *videoMotionInput) options(profileMode string, allowHolds bool) (*video.MotionOptions, error) {
 	set := map[string]bool{}
 	in.flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	mode := in.mode
+	if mode == "" && !set["require-motion"] {
+		mode = profileMode
+	}
 	if *in.require {
 		switch mode {
 		case "", "any":
@@ -155,10 +165,14 @@ func (in *videoMotionInput) options() (*video.MotionOptions, error) {
 		o.MinRatio, o.MaxStill = 0.85, 3
 	case "documentary":
 		o.MinRatio, o.MaxStill = 0.70, 6
+	case "readable-hold":
+		o.MinRatio, o.MaxStill = 0.65, 5
+	case "mixed-edit":
+		o.MinRatio, o.MaxStill = 0.75, 4
 	default:
 		for _, name := range []string{"min-animated-ratio", "max-still-sec", "allow-hold"} {
-			if set[name] {
-				return nil, fmt.Errorf("--%s needs --require-motion or --motion-mode animated|documentary", name)
+			if set[name] && !(allowHolds && name == "allow-hold") {
+				return nil, fmt.Errorf("--%s needs a motion check", name)
 			}
 		}
 		return nil, nil
@@ -173,6 +187,7 @@ func (in *videoMotionInput) options() (*video.MotionOptions, error) {
 }
 
 type videoStoryInput struct {
+	videoFaultInput
 	flags *flag.FlagSet
 	audio video.AudioOptions
 	cuts  video.CutOptions
@@ -187,6 +202,7 @@ func videoStoryFlags(f *flag.FlagSet) *videoStoryInput {
 		voice: video.VoiceOptions{MaxWPM: 155, MinGap: 0.40, MaxJump: 28},
 		sheet: video.SheetOptions{FPS: 1},
 	}
+	in.register(f)
 	number := func(name, usage string, target *float64) {
 		f.Func(name, usage, func(value string) (err error) {
 			*target, err = video.ParseDecimal(value)
@@ -251,12 +267,15 @@ func (in *videoStoryInput) checks() (video.Checks, error) {
 		toggle, ok := f.Value.(interface{ IsBoolFlag() bool })
 		set[f.Name] = !ok || !toggle.IsBoolFlag() || f.Value.String() == "true"
 	})
+	in.defaults(set)
 	for _, group := range []struct {
 		check   string
 		options []string
 	}{
-		{"check-audio-transitions", []string{"audio-file", "allow-silence-hit"}},
-		{"check-cuts", []string{"max-polarity-flips", "allow-cut-jump"}},
+		{"check-audio-transitions", []string{"allow-silence-hit"}},
+		{"check-cuts", []string{"max-polarity-flips"}},
+		{"check-cadence", []string{"max-dup-frames"}},
+		{"check-audio-levels", []string{"max-true-peak-dbtp", "max-av-drift-sec", "allow-audio-tail-sec"}},
 		{"voice-manifest", []string{"max-wpm", "min-gap-sec", "max-pitch-jump-hz"}},
 		{"contact-sheet", []string{"sheet-fps", "sheet-range"}},
 	} {
@@ -272,6 +291,9 @@ func (in *videoStoryInput) checks() (video.Checks, error) {
 		}
 	}
 	var c video.Checks
+	if err := in.faultChecks(set, &c); err != nil {
+		return video.Checks{}, err
+	}
 	if set["check-audio-transitions"] {
 		c.Audio = &in.audio
 	}
@@ -303,6 +325,23 @@ func writeVideoStory(w io.Writer, r video.StoryReports) error {
 	}
 	if c := r.Cuts; c != nil {
 		section(c.Status, "cuts", c.String(), c.Problems)
+	}
+	if a := r.AudioLevels; a != nil {
+		section(a.Status, "audio levels", fmt.Sprintf("%q integrated=%.2f LUFS peak=%.3f dBTP audio=%gs video=%gs delta=%+.6gs", a.Source, a.Integrated, a.Peak, a.Duration, a.VideoDuration, a.Delta), a.Problems)
+	}
+	if s := r.Seams; s != nil {
+		section(s.Status, "seams", fmt.Sprintf("hard_cuts=%d faults=%d", len(s.HardCuts), len(s.Problems)), s.Problems)
+	}
+	if c := r.Cadence; c != nil {
+		section(c.Status, "cadence", fmt.Sprintf("frames=%d max_dup_frames=%d faults=%d", c.Frames, c.MaxDup, len(c.Problems)), c.Problems)
+	}
+	if s := r.Strip; s != nil {
+		if s.Frames > 0 {
+			fmt.Fprintf(&b, "WROTE seam strip %q seams=%d frames=%d\n", s.Path, s.Seams, s.Frames)
+		}
+		if s.Note != "" {
+			fmt.Fprintln(&b, s.Note)
+		}
 	}
 	if v := r.Voice; v != nil {
 		section(v.Status, "narration", v.String(), v.Problems)

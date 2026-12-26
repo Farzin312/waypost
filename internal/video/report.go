@@ -68,7 +68,7 @@ func (r *Report) inspect(want Expectation, checks Checks) error {
 		failures = append(failures, err)
 	}
 	// Run every requested check, so one run lists everything to fix.
-	return joinFailures(append(failures, r.StoryReports.run(r.File, file, probe, stream, r.Duration, checks)...))
+	return joinFailures(append(failures, r.StoryReports.run(r.File, file, probe, stream, r.Duration, r.FPS, checks)...))
 }
 
 // Checks holds the opt-in checks; a nil one does not run. Motion asks whether the
@@ -82,25 +82,50 @@ type Checks struct {
 	Cuts   *CutOptions
 	Voice  *VoiceOptions
 	Sheet  *SheetOptions
+	Frames *FrameOptions
+	Levels *LevelOptions
 }
 
 // StoryReports holds the result of each story check that ran.
 type StoryReports struct {
-	AudioTransitions *AudioReport `json:"audio_transitions,omitempty"`
-	Cuts             *CutReport   `json:"cuts,omitempty"`
-	Voice            *VoiceReport `json:"voice,omitempty"`
-	Sheet            *SheetReport `json:"contact_sheet,omitempty"`
+	Seams            *SeamReport    `json:"seams,omitempty"`
+	Cadence          *CadenceReport `json:"cadence,omitempty"`
+	Strip            *StripReport   `json:"seam_strip,omitempty"`
+	AudioLevels      *LevelReport   `json:"audio_levels,omitempty"`
+	AudioTransitions *AudioReport   `json:"audio_transitions,omitempty"`
+	Cuts             *CutReport     `json:"cuts,omitempty"`
+	Voice            *VoiceReport   `json:"voice,omitempty"`
+	Sheet            *SheetReport   `json:"contact_sheet,omitempty"`
 }
 
-func (r *StoryReports) run(path string, file *os.File, probe videoProbe, stream int, duration float64, checks Checks) (failures []error) {
+func (r *StoryReports) run(path string, file *os.File, probe videoProbe, stream int, duration, fps float64, checks Checks) (failures []error) {
 	var err error
-	if checks.Audio != nil {
-		r.AudioTransitions, err = checkAudioTransitions(path, file, probe, *checks.Audio)
-		failures = append(failures, err)
+	// When only the container has a duration, a longer audio tail can hide
+	// its own drift. Measure the end of picture independently.
+	var times []float64
+	length := duration
+	fromContainer := probe.Streams[stream].Duration == "" || probe.Streams[stream].Duration == "N/A"
+	if checks.Frames != nil || fromContainer && checks.Levels != nil && (!checks.Levels.IfPresent || checks.Levels.Path != "" || hasAudio(probe)) {
+		var measured float64
+		times, measured, err = frameTimes(file, stream, fps)
+		if err != nil {
+			failures = append(failures, err)
+			if fromContainer {
+				checks.Levels = nil
+			}
+		} else if fromContainer {
+			length = measured
+		}
+	}
+	if checks.Audio != nil || checks.Levels != nil {
+		failures = append(failures, r.runSound(path, file, probe, length, checks)...)
 	}
 	if checks.Cuts != nil {
 		r.Cuts, err = checkCuts(file, stream, *checks.Cuts)
 		failures = append(failures, err)
+	}
+	if checks.Frames != nil && len(times) > 0 {
+		failures = append(failures, r.runFrames(file, stream, times, fps, length, *checks.Frames)...)
 	}
 	if checks.Voice != nil {
 		r.Voice, err = checkVoice(path, *checks.Voice)
