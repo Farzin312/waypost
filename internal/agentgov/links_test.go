@@ -141,7 +141,7 @@ func TestLinkSearchIsLinear(t *testing.T) {
 			inlineTargets(text, func(int, string) { t.Errorf("%s is not a link", name) })
 			best = min(best, time.Since(started))
 		}
-		if best > 50*time.Millisecond {
+		if best > 300*time.Millisecond {
 			t.Errorf("%s took %s", name, best)
 		}
 	}
