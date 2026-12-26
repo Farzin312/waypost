@@ -68,15 +68,8 @@ func IsSheetPath(path string) bool {
 	return slices.Contains([]string{".jpg", ".jpeg", ".png"}, strings.ToLower(filepath.Ext(path)))
 }
 
-func writeSheet(file *os.File, stream int, duration float64, options SheetOptions) (*SheetReport, error) {
-	target, err := openSheetTarget(options.Path)
-	if err == nil {
-		defer target.folder.Close()
-		err = target.check(file)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("contact sheet: %w", err)
-	}
+func (target *sheetTarget) writeSheet(file *os.File, stream int, duration float64, options SheetOptions) (*SheetReport, error) {
+	var err error
 	r := &SheetReport{Path: options.Path, FPS: options.FPS, Start: options.Start, End: duration}
 	if options.End > 0 {
 		r.End = min(options.End, duration)
@@ -137,6 +130,48 @@ func (target *sheetTarget) encode(file *os.File, sheet *image.RGBA) error {
 type sheetTarget struct {
 	path, name string
 	folder     *os.Root
+}
+
+func checkedTarget(file *os.File, path string) (*sheetTarget, error) {
+	t, err := openSheetTarget(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := t.check(file); err != nil {
+		t.folder.Close()
+		return nil, err
+	}
+	return t, nil
+}
+
+// Compare opened directories for new outputs, and file identities for
+// existing ones. Keep these same directory handles through publication.
+func (t *sheetTarget) separateFrom(other *sheetTarget) error {
+	conflict := errors.New("--seam-strip and --contact-sheet need separate paths")
+	a, err := t.folder.Stat(".")
+	if err != nil {
+		return err
+	}
+	b, err := other.folder.Stat(".")
+	if err != nil {
+		return err
+	}
+	fold := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	if os.SameFile(a, b) && (t.name == other.name || fold && strings.EqualFold(t.name, other.name)) {
+		return conflict
+	}
+	first, err := t.folder.Lstat(t.name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	second, err := other.folder.Lstat(other.name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if first != nil && second != nil && os.SameFile(first, second) {
+		return conflict
+	}
+	return nil
 }
 
 // openSheetTarget walks to the folder one step at a time and refuses links. It

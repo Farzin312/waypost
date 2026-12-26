@@ -32,6 +32,7 @@ const (
 	frameWidth, frameHeight = 200, 100 // 6% is a whole number on both axes
 	framePixels             = frameWidth * frameHeight
 	frameLimit              = decodeSeconds * 120
+	barMinMean              = 14 // darker frames cannot distinguish bars from picture
 )
 
 // frameTimes retains the presentation clock even for variable frame rates.
@@ -66,13 +67,7 @@ func frameTimes(file *os.File, stream int, fps float64) ([]float64, float64, err
 				return errors.New("video exceeds the four-hour or frame limit, check it in parts")
 			}
 			times = append(times, at)
-			lastDuration = 0
-			for field := range strings.SplitSeq(rest, "|") {
-				key, value, _ := strings.Cut(field, "=")
-				if key == "duration_time" || key == "pkt_duration_time" {
-					lastDuration, _ = ParseDecimal(value)
-				}
-			}
+			lastDuration = frameDuration(rest)
 		}
 		return lines.Err()
 	})
@@ -86,6 +81,25 @@ func frameTimes(file *os.File, stream int, fps float64) ([]float64, float64, err
 		lastDuration = 1 / fps
 	}
 	return times, times[len(times)-1] + lastDuration, nil
+}
+
+// Prefer the decoded frame duration regardless of field order. Older
+// probes may only supply a packet duration or report one field as N/A.
+func frameDuration(fields string) float64 {
+	var packet float64
+	for field := range strings.SplitSeq(fields, "|") {
+		key, value, _ := strings.Cut(field, "=")
+		if key != "duration_time" && key != "pkt_duration_time" {
+			continue
+		}
+		if d, err := ParseDecimal(value); err == nil && d > 0 {
+			if key == "duration_time" {
+				return d
+			}
+			packet = d
+		}
+	}
+	return packet
 }
 
 func analyseFrames(file *os.File, stream int, times []float64) ([]frameSignal, error) {
@@ -153,8 +167,8 @@ func measureFrame(at float64, cur, prev, older []byte) frameSignal {
 		different = product/framePixels-s.mean*oldMean < (1-cutStructure)*s.deviation*oldDev
 	}
 	s.jump = s.mad > cutLoudChange || s.mad > cutPictureChange && different
-	if s.mean > 14 {
-		const limit = 14 * framePixels * 6 / 100
+	if s.mean > barMinMean {
+		const limit = barMinMean * framePixels * 6 / 100
 		if max(edges[0], edges[1]) <= limit {
 			s.bars |= 1
 		}
@@ -184,7 +198,7 @@ func held(holds []Hold, start, end float64) bool {
 	return false
 }
 
-func (r *StoryReports) runFrames(file *os.File, stream int, times []float64, fps, duration float64, o FrameOptions) (failures []error) {
+func (r *StoryReports) runFrames(file *os.File, stream int, times []float64, fps, duration float64, o FrameOptions, target *sheetTarget) (failures []error) {
 	s, err := analyseFrames(file, stream, times)
 	if err != nil {
 		return []error{err}
@@ -193,7 +207,7 @@ func (r *StoryReports) runFrames(file *os.File, stream int, times []float64, fps
 		r.Cadence = judgeCadence(s, fps, duration, o)
 		failures = append(failures, storyFailure("cadence", r.Cadence.Problems))
 	}
-	if o.Seams || o.Strip != "" {
+	if o.Seams || target != nil {
 		var hard []float64
 		if r.Cuts != nil {
 			hard = r.Cuts.HardCuts
@@ -203,9 +217,9 @@ func (r *StoryReports) runFrames(file *os.File, stream int, times []float64, fps
 			r.Seams = seams
 			failures = append(failures, storyFailure("seams", seams.Problems))
 		}
-		if o.Strip != "" {
+		if target != nil {
 			strip := planStrip(o.Strip, seams, duration)
-			if err := writeStrip(file, stream, times, strip); err != nil {
+			if err := target.writeStrip(file, stream, times, strip); err != nil {
 				failures = append(failures, fmt.Errorf("seam strip: %w", err))
 			} else {
 				r.Strip = strip

@@ -41,14 +41,9 @@ func planStrip(path string, r *SeamReport, duration float64) *StripReport {
 	return strip
 }
 
-func writeStrip(file *os.File, stream int, times []float64, strip *StripReport) error {
-	target, err := openSheetTarget(strip.Path)
-	if err != nil {
-		return err
-	}
-	defer target.folder.Close()
-	if err = target.check(file); err != nil || strip.Seams == 0 {
-		return err
+func (target *sheetTarget) writeStrip(file *os.File, stream int, times []float64, strip *StripReport) error {
+	if strip.Seams == 0 {
+		return nil
 	}
 
 	// The triptychs can overlap, refer to the same frame or end at EOF.
@@ -72,7 +67,7 @@ func writeStrip(file *os.File, stream int, times []float64, strip *StripReport) 
 	}
 	filter := "select='" + strings.Join(selectors, "+") + "'," + tileScale()
 	var decoded []*image.RGBA
-	err = decodeMedia(file, "seam strip", videoDemuxers, stream, []string{
+	err := decodeMedia(file, "seam strip", videoDemuxers, stream, []string{
 		"-vf", filter, "-fps_mode", "passthrough", "-frames:v", fmt.Sprint(len(unique)), "-c:v", "ppm", "-f", "image2pipe",
 	}, func(out io.Reader) (err error) {
 		decoded, err = readTiles(out, len(unique))

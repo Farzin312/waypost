@@ -70,7 +70,8 @@ func judgeSeams(s []frameSignal, o FrameOptions, legacy []float64) *SeamReport {
 		}
 		a, b := s[i-1], s[i]
 		barChange := a.bars ^ b.bars
-		if barChange != 0 && a.extreme() == "" && b.extreme() == "" && b.mad >= 1 && isolated(s, i, i) {
+		if barChange != 0 && a.mean > barMinMean && b.mean > barMinMean &&
+			a.extreme() == "" && b.extreme() == "" && b.mad >= 1 && isolated(s, i, i) {
 			hard[i] = true
 			for bit, name := range []string{"letterbox", "pillarbox"} {
 				if barChange&(1<<bit) != 0 {

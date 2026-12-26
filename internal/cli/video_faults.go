@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -106,7 +107,8 @@ func (in *videoStoryInput) faultChecks(set map[string]bool, c *video.Checks) err
 	if set["seam-strip"] && !video.IsSheetPath(in.frames.Strip) {
 		return errors.New("--seam-strip needs a .jpg, .jpeg or .png path")
 	}
-	if set["seam-strip"] && in.frames.Strip == in.sheet.Path {
+	// Clean for comparison only. Opening must still walk the original paths.
+	if set["seam-strip"] && set["contact-sheet"] && filepath.Clean(in.frames.Strip) == filepath.Clean(in.sheet.Path) {
 		return errors.New("--seam-strip and --contact-sheet need separate paths")
 	}
 	if set["check-seams"] || set["check-cadence"] || set["seam-strip"] {

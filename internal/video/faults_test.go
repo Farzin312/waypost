@@ -1,8 +1,12 @@
 package video
 
 import (
+	"errors"
 	"fmt"
 	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -117,5 +121,88 @@ func TestMasteringLimits(t *testing.T) {
 	var r LevelReport
 	if err := r.readLevels(strings.NewReader("lavfi.r128.I=-21\nlavfi.r128.true_peak=0.4\nlavfi.r128.I=-22\nlavfi.r128.true_peak=0.5\n")); err != nil || r.Integrated != -21 || math.Abs(r.Peak+6.02) > .01 {
 		t.Fatal(err, r)
+	}
+}
+
+func TestFrameDurationFields(t *testing.T) {
+	for fields, want := range map[string]float64{
+		"duration_time=0.04|pkt_duration_time=N/A":  .04,
+		"pkt_duration_time=0.02|duration_time=0.04": .04,
+		"duration_time=0.04|pkt_duration_time=0.02": .04,
+		"duration_time=N/A|pkt_duration_time=0.02":  .02,
+		"duration_time=0|pkt_duration_time=0.02":    .02,
+		"duration_time=N/A":                         0,
+	} {
+		if got := frameDuration(fields); got != want {
+			t.Errorf("%s: got %g, want %g", fields, got, want)
+		}
+	}
+}
+
+func TestOptionalAudioRequiresUsableStream(t *testing.T) {
+	p := videoProbe{Streams: []videoStream{
+		{Type: "audio", Codec: "unknown", Channels: 2},
+		{Type: "audio", Codec: "aac"},
+		{Type: "audio", Channels: 1},
+	}}
+	if hasAudio(p) {
+		t.Error("unusable streams triggered profile checks")
+	}
+	p.Streams = append(p.Streams, videoStream{Type: "audio", Codec: "aac", Channels: 2})
+	if !hasAudio(p) {
+		t.Error("missed usable stream")
+	}
+}
+
+func TestSharedMixPath(t *testing.T) {
+	// An explicitly named missing mix must fail even with optional checks.
+	missing := filepath.Join(t.TempDir(), "missing.wav")
+	c := Checks{Audio: &AudioOptions{Path: missing, IfPresent: true}, Levels: &LevelOptions{IfPresent: true}}
+	var r StoryReports
+	if err := joinFailures(r.runSound("silent.mkv", nil, videoProbe{}, 1, c)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lost the named mix: %v", err)
+	}
+}
+
+func requireMediaTools(t *testing.T) {
+	t.Helper()
+	for _, tool := range []string{"ffmpeg", "ffprobe"} {
+		out, err := exec.CommandContext(t.Context(), tool, "-hide_banner", "-protocols").Output()
+		if err != nil || !strings.Contains(string(out), "  fd\n") {
+			t.Skipf("optional %s with fd support unavailable", tool)
+		}
+	}
+}
+
+func TestSharedMixRealMedia(t *testing.T) {
+	requireMediaTools(t)
+	mix := filepath.Join(t.TempDir(), "mix.wav")
+	cmd := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=d=1:r=48000", mix)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, paths := range [][2]string{{mix, ""}, {"", mix}} {
+		c := Checks{Audio: &AudioOptions{Path: paths[0]}, Levels: &LevelOptions{Path: paths[1]}}
+		var r StoryReports
+		err := joinFailures(r.runSound("silent.mkv", nil, videoProbe{}, 1, c))
+		if err != nil || r.AudioTransitions == nil || r.AudioLevels == nil || r.AudioTransitions.Source != mix || r.AudioLevels.Source != mix {
+			t.Fatalf("mix paths %v: %+v, %v", paths, r, err)
+		}
+	}
+}
+
+func TestTitleCutWithUnchangedBars(t *testing.T) {
+	requireMediaTools(t)
+	// White title "II" on black, then a lit scene. Both have black mattes.
+	dir := t.TempDir()
+	film := filepath.Join(dir, "title.mkv")
+	const source = "nullsrc=s=200x100:r=24:d=2,geq=lum='if(lt(N,24),16+219*between(Y,32,67)*(between(X,90,95)+between(X,104,109)),if(between(Y,10,89),130,16))':cb=128:cr=128"
+	cmd := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", source, "-c:v", "ffv1", film)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	r, err := Inspect(film, Expectation{}, Checks{Frames: &FrameOptions{Seams: true}})
+	if err != nil || r.Seams == nil || len(r.Seams.HardCuts) != 1 || len(r.Seams.Faults) != 0 {
+		t.Errorf("unchanged bars: %+v, %v", r.Seams, err)
 	}
 }

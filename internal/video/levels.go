@@ -32,24 +32,24 @@ type LevelReport struct {
 }
 
 func hasAudio(p videoProbe) bool {
-	for _, s := range p.Streams {
-		if s.Type == "audio" {
-			return true
-		}
+	s, _ := p.firstAudio()
+	return s != nil
+}
+
+func (c Checks) audioPath() string {
+	if c.Levels != nil && c.Levels.Path != "" {
+		return c.Levels.Path
 	}
-	return false
+	if c.Audio != nil {
+		return c.Audio.Path
+	}
+	return ""
 }
 
 // Open a separate mix once for both checks. An explicit check or a supplied
 // file must produce a measurement even when the picture has no audio track.
 func (r *StoryReports) runSound(path string, file *os.File, probe videoProbe, duration float64, c Checks) (failures []error) {
-	var external string
-	if c.Audio != nil {
-		external = c.Audio.Path
-	}
-	if c.Levels != nil {
-		external = c.Levels.Path
-	}
+	external := c.audioPath()
 	var err error
 	if external != "" {
 		path = external
@@ -65,11 +65,15 @@ func (r *StoryReports) runSound(path string, file *os.File, probe videoProbe, du
 	}
 	present := external != "" || hasAudio(probe)
 	if c.Audio != nil && (present || !c.Audio.IfPresent) {
-		r.AudioTransitions, err = checkAudioTransitions(path, file, probe, *c.Audio)
+		options := *c.Audio
+		options.Path = external
+		r.AudioTransitions, err = checkAudioTransitions(path, file, probe, options)
 		failures = append(failures, err)
 	}
 	if c.Levels != nil && (present || !c.Levels.IfPresent) {
-		r.AudioLevels, err = checkLevels(path, file, probe, duration, *c.Levels)
+		options := *c.Levels
+		options.Path = external
+		r.AudioLevels, err = checkLevels(path, file, probe, duration, options)
 		failures = append(failures, err)
 	}
 	return failures

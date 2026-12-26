@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,7 @@ func TestVideoFaultInputs(t *testing.T) {
 		"--check-audio-levels --max-true-peak-dbtp -Inf", "--check-audio-levels --max-true-peak-dbtp NaN",
 		"--check-audio-levels --max-av-drift-sec -1", "--check-audio-levels --allow-audio-tail-sec -1",
 		"--profile gameplay --check-cadence=false --max-dup-frames 4", "--profile hybrid --check-cuts=false --max-polarity-flips 1",
-		"--seam-strip a.gif", "--seam-strip=", "--seam-strip a.jpg --contact-sheet a.jpg",
+		"--seam-strip ./same.png --contact-sheet same.png", "--seam-strip a.gif", "--seam-strip=", "--seam-strip a.jpg --contact-sheet a.jpg",
 	} {
 		err := runVideo(append([]string{"check", "missing.mp4"}, strings.Fields(flags)...), io.Discard)
 		if err == nil || strings.Contains(err.Error(), "missing.mp4") {
@@ -231,4 +232,40 @@ func TestVideoStripLimitAndTiming(t *testing.T) {
 	if r.Strip.Times[1] != 1.5 {
 		t.Fatal(r.Strip)
 	}
+}
+
+func TestVideoSheetAliases(t *testing.T) {
+	film := faultClip(t)("cut", 24, "if(lt(N,24),55,180)")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, existing := range []bool{false, true} {
+		if existing {
+			mustWriteFile(t, "same.png", "original")
+		}
+		var out bytes.Buffer
+		err := runVideo([]string{"check", film, "--seam-strip", filepath.Join(dir, "same.png"), "--contact-sheet", "same.png"}, &out)
+		if err == nil || !strings.Contains(err.Error(), "separate paths") {
+			t.Errorf("aliased outputs accepted: %v, %s", err, out.String())
+		}
+		data, err := os.ReadFile("same.png")
+		if !existing && !os.IsNotExist(err) || existing && (err != nil || string(data) != "original") {
+			t.Errorf("wrote an aliased output, existing=%v", existing)
+		}
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		storyCheck(t, "separate paths", film, "--seam-strip", "New.png", "--contact-sheet", "new.png")
+		if _, err := os.Stat("new.png"); !os.IsNotExist(err) {
+			t.Fatal("case alias written", err)
+		}
+	}
+	if err := os.Link("same.png", "linked.png"); err != nil {
+		t.Fatal(err)
+	}
+	storyCheck(t, "separate paths", film, "--seam-strip", "linked.png", "--contact-sheet", "same.png")
+	if err := os.Mkdir("other", 0755); err != nil {
+		t.Fatal(err)
+	}
+	storyCheck(t, "", film, "--seam-strip", "other/same.png", "--contact-sheet", "same.png")
+	readSheet(t, "other/same.png", "png")
+	readSheet(t, "same.png", "png")
 }

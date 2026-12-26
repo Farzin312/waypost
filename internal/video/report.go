@@ -105,7 +105,7 @@ func (r *StoryReports) run(path string, file *os.File, probe videoProbe, stream 
 	var times []float64
 	length := duration
 	fromContainer := probe.Streams[stream].Duration == "" || probe.Streams[stream].Duration == "N/A"
-	if checks.Frames != nil || fromContainer && checks.Levels != nil && (!checks.Levels.IfPresent || checks.Levels.Path != "" || hasAudio(probe)) {
+	if checks.Frames != nil || fromContainer && checks.Levels != nil && (!checks.Levels.IfPresent || checks.audioPath() != "" || hasAudio(probe)) {
 		var measured float64
 		times, measured, err = frameTimes(file, stream, fps)
 		if err != nil {
@@ -124,15 +124,36 @@ func (r *StoryReports) run(path string, file *os.File, probe videoProbe, stream 
 		r.Cuts, err = checkCuts(file, stream, *checks.Cuts)
 		failures = append(failures, err)
 	}
+	var sheet, strip *sheetTarget
+	if checks.Sheet != nil {
+		if sheet, err = checkedTarget(file, checks.Sheet.Path); err != nil {
+			failures = append(failures, fmt.Errorf("contact sheet: %w", err))
+		} else {
+			defer sheet.folder.Close()
+		}
+	}
+	if checks.Frames != nil && checks.Frames.Strip != "" {
+		if strip, err = checkedTarget(file, checks.Frames.Strip); err != nil {
+			failures = append(failures, fmt.Errorf("seam strip: %w", err))
+		} else {
+			defer strip.folder.Close()
+		}
+	}
+	if sheet != nil && strip != nil {
+		if err := sheet.separateFrom(strip); err != nil {
+			failures = append(failures, err)
+			sheet, strip = nil, nil
+		}
+	}
 	if checks.Frames != nil && len(times) > 0 {
-		failures = append(failures, r.runFrames(file, stream, times, fps, length, *checks.Frames)...)
+		failures = append(failures, r.runFrames(file, stream, times, fps, length, *checks.Frames, strip)...)
 	}
 	if checks.Voice != nil {
 		r.Voice, err = checkVoice(path, *checks.Voice)
 		failures = append(failures, err)
 	}
-	if checks.Sheet != nil {
-		r.Sheet, err = writeSheet(file, stream, duration, *checks.Sheet)
+	if sheet != nil {
+		r.Sheet, err = sheet.writeSheet(file, stream, duration, *checks.Sheet)
 		failures = append(failures, err)
 	}
 	return failures
