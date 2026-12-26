@@ -58,7 +58,7 @@ func appendHidden(out []hiddenText, rel, text string) []hiddenText {
 			flagEnd = n + len(emojiFlag.FindString(text[n:]))
 		case c >= 0xE0000 && c <= 0xE007F:
 			return append(out, hiddenText{rel, line, c})
-		case c == 0, c >= 0x202A && c <= 0x202E, c >= 0x2066 && c <= 0x2069, c == 0x200B, c == 0x2060, c == 0xFEFF && n > 0:
+		case c == 0, c >= 0x202A && c <= 0x202E, c >= 0x2066 && c <= 0x2069, c == 0x034F, c == 0x200B, c == 0x2060, c == 0xFEFF && n > 0:
 			return append(out, hiddenText{rel, line, c})
 		}
 	}

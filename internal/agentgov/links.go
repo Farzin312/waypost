@@ -45,7 +45,7 @@ func (i *Inventory) scanLinks() {
 		}
 	}
 	for _, rel := range i.paths {
-		if have[rel] || sampleGuidance(rel) || rel != "GEMINI.md" && (path.Ext(rel) != ".md" ||
+		if have[rel] || sampleGuidance(rel) || rel != "GEMINI.md" && (!markdownFile(rel) ||
 			!strings.HasPrefix(rel, ".agents/skills/") && !strings.HasPrefix(rel, ".agents/agents/")) {
 			continue
 		}

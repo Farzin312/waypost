@@ -242,6 +242,7 @@ func writeAgentsBaseline(view *repoview.View, cfg *config.Config, report agentgo
 	trusted, limits := cfg.GovernanceLimits(), cfg.GovernanceLimits()
 	var committed *repoview.View
 	var tree *agentgov.Inventory
+	first := false
 	paths := []string{rel}
 	if view.SHA != "" {
 		store := repoview.NewStore(view.Repo)
@@ -255,9 +256,13 @@ func writeAgentsBaseline(view *repoview.View, cfg *config.Config, report agentgo
 			return nil, fmt.Errorf("load committed agent policy: %w", err)
 		}
 		trusted, tree = prior.Config().GovernanceLimits(), agentgov.Scan(committed)
+		first = trusted.Mode != "ratchet"
 		if cfg := prior.Config(); cfg != nil && cfg.AgentsPolicy != nil && cfg.AgentsPolicy.Mode == "ratchet" && cfg.AgentsPolicy.Baseline != rel {
 			paths = append(paths, cfg.AgentsPolicy.Baseline)
 		}
+	}
+	if first && next.Inflated(tree) > 0 {
+		return nil, errors.New("a first baseline can record at most the words in the last commit; commit or cut the new guidance before the ratchet starts")
 	}
 	if old != nil {
 		previous, err := agentgov.ParseBaseline(old)

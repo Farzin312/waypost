@@ -148,7 +148,8 @@ func (b *Baseline) NewDebt(next *Baseline, trusted, limits config.AgentsPolicyCo
 }
 
 // Inflated counts the word entries that record more than the tree holds, which
-// includes entries for an agent it does not have.
+// includes entries for an agent it does not have. A first baseline is compared
+// with the tree before the change, so no change can add text and excuse it.
 func (b *Baseline) Inflated(tree *Inventory) int {
 	n, words := 0, tree.budgetWords()
 	for _, e := range b.Entries {

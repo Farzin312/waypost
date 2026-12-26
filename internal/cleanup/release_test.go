@@ -209,7 +209,7 @@ func TestSuggestedCommandsAreSafeToPaste(t *testing.T) {
 	mine := false
 	for _, c := range f.evaluate(Options{}).Candidates {
 		for _, s := range c.Suggested {
-			mine = mine || s == "waypost skills retire mine --apply"
+			mine = mine || s == "waypost skills retire mine"
 			if strings.HasPrefix(s, "waypost skills") && strings.Contains(s, "pwned") {
 				t.Errorf("an id reached a command: %s", s)
 			}

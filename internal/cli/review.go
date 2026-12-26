@@ -388,15 +388,14 @@ func (r *ReviewOutput) bound() ([]byte, error) {
 		list         *[]string
 		limit, width int
 	}{
-		{"transitive_dependents", &r.TransitiveDependents, 16, 96}, {"direct_components", &r.DirectComponents, 16, 96},
-		{"untested_components", &r.UntestedComponents, 12, 96}, {"coverage_gaps", &r.CoverageGaps, 4, 200},
+		{"transitive_dependents", &r.TransitiveDependents, 16, 0}, {"direct_components", &r.DirectComponents, 16, 0},
+		{"untested_components", &r.UntestedComponents, 12, 0}, {"coverage_gaps", &r.CoverageGaps, 4, 200},
 	}
 	for _, group := range lists {
 		*group.list = slices.Clone(capped(r, group.name, *group.list, group.limit))
-		for i, value := range *group.list {
-			(*group.list)[i] = clip(value, group.width)
-		}
+		shorten(*group.list, group.width)
 	}
+	r.LegacyComponents = shownTags(r.LegacyComponents)
 	for _, reason := range r.Reasons {
 		for i, item := range reason.Items {
 			reason.Items[i] = clip(item, 120)

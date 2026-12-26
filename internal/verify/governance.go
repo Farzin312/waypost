@@ -78,11 +78,15 @@ func checkGovernance(target, head, prior *project.Snapshot, ci bool, now time.Ti
 		}
 		reports = append(reports, report)
 	}
-	// A ratchet that starts here has no trusted baseline to compare with, but its
-	// first one still cannot record more words than there are.
-	if limits := cfg.GovernanceLimits(); ci && prior != nil && prior.Config().GovernanceLimits().Mode != "ratchet" && limits.Mode == "ratchet" {
-		if first, err := agentgov.ReadBaseline(head.View, limits.Baseline); err == nil && first.Inflated(inventory) > 0 {
-			preflight = append(preflight, fmt.Sprintf("candidate agent baseline %q records more words than the guidance holds", limits.Baseline))
+	// A ratchet that starts here has no trusted baseline to compare with. Its first
+	// one can record only what is there, and no words that this change added.
+	if limits := cfg.GovernanceLimits(); ci && hasHead && limits.Mode == "ratchet" && (prior == nil || prior.Config().GovernanceLimits().Mode != "ratchet") {
+		if first, err := agentgov.ReadBaseline(head.View, limits.Baseline); err == nil {
+			if n := reports[0].CurrentBaseline().Expansion(first); n > 0 {
+				preflight = append(preflight, fmt.Sprintf("first agent baseline %q records %d finding(s) or sizes that are not there; write it with waypost skills baseline --write", limits.Baseline, n))
+			} else if prior != nil && first.Inflated(agentgov.Scan(prior.View)) > 0 {
+				preflight = append(preflight, fmt.Sprintf("first agent baseline %q records more words than the base has; adopt the limit before or after the change that adds them", limits.Baseline))
+			}
 		}
 	}
 	var live []string

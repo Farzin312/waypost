@@ -44,7 +44,8 @@ func (e *evaluation) askRemote(targets []*target, offline bool) {
 }
 
 // remoteTags looks up tags with their local commits. It never asks for a
-// password or uses a stored one, and a tag without an answer is left out.
+// password or uses a stored one, runs no program that the configuration names,
+// and leaves out a tag without an answer.
 func remoteTags(repo string, commits map[string]string) map[string]string {
 	out := make(map[string]string)
 	raw, err := gitdiff.Git(repo, "remote")
@@ -63,14 +64,14 @@ func remoteTags(repo string, commits map[string]string) map[string]string {
 		remote = "origin"
 	}
 	args := []string{"--no-replace-objects", "--no-lazy-fetch", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper=",
-		"-C", repo, "ls-remote", "--tags", "--", remote}
+		"-C", repo, "ls-remote", "--upload-pack=git-upload-pack", "--tags", "--", remote}
 	for tag := range commits {
 		args = append(args, "refs/tags/"+tag, "refs/tags/"+tag+"^{}")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), remoteTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "SSH_ASKPASS=true", "GIT_OPTIONAL_LOCKS=0",
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "SSH_ASKPASS=true", "GIT_OPTIONAL_LOCKS=0", "GIT_PROXY_COMMAND=",
 		"GIT_ALLOW_PROTOCOL=file:git:http:https:ssh", "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oConnectTimeout=5")
 	cmd.WaitDelay = time.Second
 	raw, err = cmd.Output()

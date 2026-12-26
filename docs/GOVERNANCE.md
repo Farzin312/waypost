@@ -68,13 +68,21 @@ agents_policy:
 ```
 
 They follow `mode`, and a ratchet records today's size so it can only shrink. The
-first entry under a new limit can hold at most the words that the target branch
-has. In CI a change that raises or removes a limit of a blocking base policy fails.
-That covers every number in `agents_policy`, and removing one that has a default
-counts as going back to it. A page that cannot be counted, such as `AGENTS.md`
-linked to another file or a symlink under `.agents/skills/`, fails too. Only a link
-between `AGENTS.md` and `CLAUDE.md` is fine. Cut first, then set the limit just
-above the result.
+first entry under a new limit can hold at most the words that the base had, so one
+change cannot add text and record it as old debt. A first baseline, also under
+`--allow-bootstrap`, fails when it lists a finding or a size that is not there. In CI a change that
+raises or removes a limit of a blocking base policy fails. That covers every number
+in `agents_policy`, and removing one that has a default counts as going back to it. Cut first, then set the limit just above the result.
+
+A scan that could not read everything reports `scan_incomplete`. That blocks in
+`enforce` and `ratchet`, fails CI in every mode, needs no limit and cannot be
+recorded as debt. The causes are a link in place of `.agents/skills`,
+`.agents/agents`, a definition or anything inside a skill, an `AGENTS.md` or
+`CLAUDE.md` that is a link or larger than 512 KiB, and more than 4,096 skill pages.
+Only a link between `AGENTS.md` and `CLAUDE.md` is fine. One page outside
+`references/` that is too large by itself fails only where a word limit is set.
+Pages may end in `.md` or `.markdown`. Another casing, such as `agents.md`, is read
+and reported, because many disks open it as `AGENTS.md`.
 
 ### Date a workaround where it stands
 
@@ -316,16 +324,17 @@ one. After the date `sync` and `outdated` give `legacy_review_due`.
 
 | Answer | When |
 | --- | --- |
-| `keep_as_evidence` | It holds decision records or policy, active code imports it, a rule has no other `verified_by` test, its review date is still ahead, or it is migration evidence with a reason. |
-| `ask_owner` | Anything speaks against another: only tests or old components use it, a component, check, pin or boundary names it, a script or workflow runs on it, `delete_when` or `keep_reason` is set, work is not committed, the import graph cannot see its language, or it is a local folder. |
+| `keep_as_evidence` | It holds decision records or policy, active code imports it, a rule has no other `verified_by` test left, its review date is still ahead, or it is migration evidence with a reason. |
+| `ask_owner` | Anything speaks against another: only tests or old components use it, a component, check, pin or boundary names it, a script or workflow runs on it, even one that is not committed yet, removing it with the other candidates would drop the last test of a rule, `delete_when` or `keep_reason` is set, work is not committed, the import graph cannot see its language, or it is a local folder. |
 | `safe_to_prune` | It is archived or deprecated, nothing uses it, the date has passed and `archive_tag` holds every tracked file unchanged. Also a retirement or crutch past its date that nothing needs. A blocking retirement has to end its decision first, as above. |
 | `archive_to_tag` | The same, but the tag is missing or older than the files. The `git tag` command comes first. |
 
 The report prints commands for a person to run and at most five questions. A name
 with an invisible character gets a sentence instead of a command. Work that is not
-committed, staged or not, holds back every command. The report says whether the
+committed, staged or not, holds back every command. For a skill that covers each file
+`skills retire` would delete, and the command shown is its preview. The report says whether the
 tags are on the remote. It asks once for all of them, waits eight seconds at most
-and uses no stored password. `--offline` leaves that out and reports `unknown`.
+and uses no stored password or program from the Git configuration. `--offline` leaves that out and reports `unknown`.
 Paths must be relative and stay inside the repository, links are
 never followed, and a folder that was not read whole is reported as "at least" its counted size and
 never as something to delete.

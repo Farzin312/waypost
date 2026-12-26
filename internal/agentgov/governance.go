@@ -57,17 +57,18 @@ type metadata struct {
 
 func key(category, id string) string { return category + ":" + id }
 
-// RetireCommand names the command that removes a definition such as skill:id. It
-// is empty for any other subject, including an id that is unsafe to repeat.
+// RetireCommand names the command that previews the removal of a definition such
+// as skill:id. Adding --apply is left to whoever has read the preview. It is
+// empty for any other subject, including an id that is unsafe to repeat.
 func RetireCommand(subject string) string {
 	category, id, _ := strings.Cut(subject, ":")
 	if !config.ValidDefinitionID(id) || category != "skill" && category != "agent" {
 		return ""
 	}
 	if category == "agent" {
-		return "waypost skills retire " + id + " --agent --apply"
+		return "waypost skills retire " + id + " --agent"
 	}
-	return "waypost skills retire " + id + " --apply"
+	return "waypost skills retire " + id
 }
 
 func retireHint(subject string) string {

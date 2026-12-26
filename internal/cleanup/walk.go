@@ -159,9 +159,9 @@ func (e *evaluation) localDir(rel string) (*Candidate, error) {
 		return nil, fmt.Errorf("--local-dir %q is not a folder", rel)
 	}
 	c := &Candidate{Kind: "local_dir", ID: rel, Path: rel, Disposition: AskOwner, Files: u.files, Bytes: u.bytes, AtLeast: u.stopped != "" || u.unread > 0, recommended: SafeToPrune}
-	tracked := 0
+	tracked, same := 0, sameFolder(e.p.View.Repo, rel)
 	for name, file := range e.p.View.Files {
-		if file.Tracked && holds(rel, name) {
+		if file.Tracked && (holds(rel, name) || same(name)) {
 			tracked++
 		}
 	}
@@ -210,6 +210,27 @@ func (e *evaluation) localDir(rel string) (*Candidate, error) {
 func holds(dir, name string) bool {
 	parts, depth := strings.Split(name, "/"), strings.Count(dir, "/")+1
 	return len(parts) > depth && strings.EqualFold(strings.Join(parts[:depth], "/"), dir)
+}
+
+// sameFolder asks the disk whether a file lies in a folder. Git can record a name
+// with composed letters that this disk also finds with decomposed ones.
+func sameFolder(repo, dir string) func(name string) bool {
+	want, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(dir)))
+	depth, known := strings.Count(dir, "/")+1, make(map[string]bool)
+	return func(name string) bool {
+		parts := strings.Split(name, "/")
+		if err != nil || len(parts) <= depth {
+			return false
+		}
+		parent := strings.Join(parts[:depth], "/")
+		same, seen := known[parent]
+		if !seen {
+			info, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(parent)))
+			same = err == nil && os.SameFile(want, info)
+			known[parent] = same
+		}
+		return same
+	}
 }
 
 func ignoredByGit(repo, rel string) bool {

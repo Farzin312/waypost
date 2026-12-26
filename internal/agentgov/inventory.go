@@ -109,6 +109,9 @@ func Scan(view *repoview.View) *Inventory {
 		}
 		if _, exists := view.Files[parent]; exists {
 			i.add("invalid_mirror", parent, "", "governance directories must be real directories")
+			if parent == ".agents" {
+				i.scanError(parent, "nothing behind this link was read")
+			}
 		}
 	}
 	for _, root := range roots {
@@ -133,6 +136,7 @@ func (i *Inventory) scanRoot(root definitionRoot, folded map[string]string) {
 	}
 	if _, exists := i.view.Files[root.canonical]; exists {
 		i.add("invalid_mirror", root.canonical, "", "canonical definition root must be a real directory")
+		i.scanError(root.canonical, "nothing behind this link was read")
 	}
 	if _, exists := i.view.Files[root.mirror]; exists {
 		i.validateMirror(root.mirror, root.canonical, i.dirs[root.canonical] && !hasFile(i.view, root.canonical))
@@ -191,7 +195,7 @@ func (i *Inventory) rootEntries(root definitionRoot, dir string) map[string]root
 		}
 		id := first
 		if root.category == "agent" {
-			if !strings.EqualFold(path.Ext(first), ".md") {
+			if !strings.EqualFold(path.Ext(first), ".md") && (dir == root.mirror || !markdownFile(first)) {
 				if dir == root.mirror {
 					reason := "agent mirror entries must be .md symlinks"
 					if !nested {
@@ -246,7 +250,16 @@ func (i *Inventory) inspectDefinition(category, id, rel, entry, dir string) {
 			i.add("invalid_mirror", entry, "", "symlinks may only mirror canonical definitions from .claude")
 		}
 	}
-	if d.err == "" {
+	if dir == config.CanonicalSkillsDir || dir == config.CanonicalAgentsDir {
+		for _, at := range []string{entry, rel} {
+			if file, exists := i.view.Files[at]; exists && !file.Regular() {
+				i.scanError(at, "a definition behind a link was not read")
+				break
+			}
+		}
+	}
+	// A misnamed file is read too. Its name can be old debt, its text cannot.
+	if i.view.Files[rel].Regular() {
 		limit := min(maxDefinitionBytes, i.remaining)
 		if len(i.definitions) >= maxDefinitions || limit <= 0 || i.view.Files[rel].Size > int64(limit) {
 			i.scanError(rel, "definition or inventory exceeds the scan limit")
@@ -256,7 +269,11 @@ func (i *Inventory) inspectDefinition(category, id, rel, entry, dir string) {
 				i.scanError(rel, err.Error())
 			} else {
 				i.remaining -= len(raw)
-				d.parse(raw, i.view)
+				if d.err == "" {
+					d.parse(raw, i.view)
+				} else {
+					d.hidden = appendHidden(d.hidden, rel, string(raw))
+				}
 				p := page{path: rel, owner: name, text: string(raw)}
 				if category == "skill" {
 					p.skillDir = path.Dir(rel)
@@ -284,7 +301,7 @@ func (i *Inventory) scanReferences(d *definition) {
 			continue
 		}
 		if i.skillPages++; i.skillPages > maxSkillPages {
-			i.markUnread(rel)
+			i.scanError(rel, tooManyPages)
 			return
 		}
 		if file.Size > maxDefinitionBytes || file.Size > int64(i.remaining) {
@@ -303,9 +320,10 @@ func (i *Inventory) scanReferences(d *definition) {
 }
 
 // scanSkillPages reads every other Markdown page in the skill folders, whatever
-// its folder or the state of its SKILL.md. A symlink there can lead to any text,
-// so it counts as unread. It runs after everything that can block: an unread
-// page here fails a word limit and nothing else.
+// its folder or the state of its SKILL.md. A link can lead to any text, and past
+// a limit any page can hide, so both leave the scan incomplete. Only a page that
+// is too large by itself is let off: earlier releases never read it, so it fails
+// a word limit and nothing else.
 func (i *Inventory) scanSkillPages() {
 	have := make(map[string]bool, len(i.pages))
 	for _, p := range i.pages {
@@ -319,25 +337,29 @@ func (i *Inventory) scanSkillPages() {
 			return
 		}
 		file := i.view.Files[rel]
-		if file.Mode == "120000" {
-			i.markUnread(rel)
+		if !file.Regular() {
+			i.scanError(rel, "what is behind this link was not read")
 			continue
 		}
 		id, _, nested := strings.Cut(inside, "/")
-		if !nested || have[rel] || !markdownFile(rel) || !file.Regular() {
+		if !nested || have[rel] || !markdownFile(rel) {
 			continue
 		}
 		if i.skillPages++; i.skillPages > maxSkillPages {
-			i.markUnread(rel)
+			i.scanError(rel, tooManyPages)
 			return
 		}
-		if file.Size > maxDefinitionBytes || file.Size > int64(i.remaining) {
+		if file.Size > maxDefinitionBytes {
 			i.markUnread(rel)
 			continue
 		}
+		if file.Size > int64(i.remaining) {
+			i.scanError(rel, "the guidance exceeds the inventory scan limit")
+			return
+		}
 		raw, err := i.view.Read(rel, maxDefinitionBytes)
 		if err != nil {
-			i.markUnread(rel)
+			i.scanError(rel, err.Error())
 			continue
 		}
 		i.remaining -= len(raw)
@@ -350,7 +372,12 @@ func (i *Inventory) scanSkillPages() {
 	}
 }
 
-func markdownFile(rel string) bool { return strings.EqualFold(path.Ext(rel), ".md") }
+const tooManyPages = "the skills hold more pages than the scan limit"
+
+func markdownFile(rel string) bool {
+	ext := path.Ext(rel)
+	return strings.EqualFold(ext, ".md") || strings.EqualFold(ext, ".markdown")
+}
 
 func (i *Inventory) validateMirror(rel, expected string, exists bool) {
 	if e := i.view.Files[rel]; e.Mode == "120000" && (i.remaining <= 0 || e.Size > int64(i.remaining)) {

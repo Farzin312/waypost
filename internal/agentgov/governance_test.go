@@ -260,11 +260,11 @@ boundaries:
 	r = inv.Evaluate(cfg, cm, day.Add(2*time.Minute), nil)
 	requireFindings(t, r, [2]string{"expired_crutch", "skill:old"})
 	for _, f := range r.Findings {
-		if f.Subject == "skill:old" && (f.Code == "expired_crutch" || f.Code == "superseded_definition") && !strings.Contains(f.Message, "waypost skills retire old --apply") {
+		if f.Subject == "skill:old" && (f.Code == "expired_crutch" || f.Code == "superseded_definition") && !strings.Contains(f.Message, "waypost skills retire old") {
 			t.Errorf("no retirement command: %+v", f)
 		}
 	}
-	for subject, want := range map[string]string{"agent:critic": "waypost skills retire critic --agent --apply", "skill:a; rm x": "", "rule:old": "", "skills": ""} {
+	for subject, want := range map[string]string{"agent:critic": "waypost skills retire critic --agent", "skill:a; rm x": "", "rule:old": "", "skills": ""} {
 		if got := RetireCommand(subject); got != want {
 			t.Errorf("RetireCommand(%q) = %q", subject, got)
 		}

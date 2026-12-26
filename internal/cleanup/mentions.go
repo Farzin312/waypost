@@ -91,7 +91,9 @@ func uncommittedPaths(repo string) (map[string]bool, error) {
 	return changed, nil
 }
 
-const pathStart = `(\$[A-Za-z_][A-Za-z0-9_]*/)?(\.{0,2}/)*`
+// pathStart is what a script writes before a path: $ROOT/, ${ROOT}/, "$ROOT"/,
+// ./ or ../.
+const pathStart = `(\$([A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})["']?/)?(\.{0,2}/)*`
 
 // folderPattern finds a folder used as a path. A bare word such as web is
 // everywhere, so it counts only before a slash or between quotes.
@@ -104,9 +106,10 @@ func folderPattern(root string) string {
 }
 
 // wordPattern finds a folder that stands alone as a word of a command. It is
-// for files that run commands, never for prose.
+// for files that run commands, never for prose. ${old} is a variable, {old,new}
+// is not.
 func wordPattern(root string) string {
-	return `(^|[[:space:]=:;&|(,"'])` + pathStart + regexp.QuoteMeta(root) + `([[:space:];&|),:"']|$)`
+	return "(^|[^$][{]|[[:space:]=:;&|()}<>,\"'`])" + pathStart + regexp.QuoteMeta(root) + "([[:space:];&|(){}<>,:\"'`]|$)"
 }
 
 // executable reports files whose words are commands or paths.
@@ -125,8 +128,10 @@ func (e *evaluation) executable(rel string) bool {
 	return e.p.View.Files[rel].Mode == "100755" || slices.Contains([]string{".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".cmd", ".mk", ".cmake", ".gradle"}, ext)
 }
 
+// grep searches the tracked files and the new ones that Git does not ignore. A
+// script is in use from the moment it is written.
 func (e *evaluation) grep(pattern string) ([]string, error) {
-	raw, err := gitdiff.Git(e.p.View.Repo, "grep", "-l", "-z", "-I", "-E", "--no-color", "--no-textconv", "-e", pattern, "--", ".")
+	raw, err := gitdiff.Git(e.p.View.Repo, "grep", "--untracked", "-l", "-z", "-I", "-E", "--no-color", "--no-textconv", "-e", pattern, "--", ".")
 	if err != nil {
 		if err.Error() == "exit status 1" { // nothing matched
 			return nil, nil

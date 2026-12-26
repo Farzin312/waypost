@@ -174,7 +174,7 @@ func (r *ContextChanged) bound() {
 		limit, width int
 	}{
 		{"paths", &r.AffectedPaths, 24, 160}, {"unmapped_paths", &r.Impact.UnmappedPaths, 12, 160},
-		{"components", &r.Impact.DirectComponents, 16, 96}, {"dependents", &r.Impact.TransitiveDependents, 16, 96},
+		{"components", &r.Impact.DirectComponents, 16, 0}, {"dependents", &r.Impact.TransitiveDependents, 16, 0},
 		{"checks", &r.SelectedChecks, 16, 96}, {"coverage_gaps", &r.CoverageGaps, 8, 200},
 		{"pins", &r.Impact.TriggeredPins, 8, 96}, {"sync_drift", &r.SyncDrift, 4, 160},
 	}
@@ -184,7 +184,7 @@ func (r *ContextChanged) bound() {
 			list         *[]string
 			limit, width int
 		}{
-			{"untested_components", &r.WorkState.UntestedComponents, 12, 96},
+			{"untested_components", &r.WorkState.UntestedComponents, 12, 0},
 			{"failing_checks", &r.WorkState.Failing, 12, 96}, {"unrun_required_checks", &r.WorkState.Unrun, 12, 96},
 		} {
 			groups = append(groups, item)
@@ -195,10 +195,9 @@ func (r *ContextChanged) bound() {
 			r.Omitted[group.name] = n
 			*group.list = (*group.list)[:group.limit]
 		}
-		for i, value := range *group.list {
-			(*group.list)[i] = clip(value, group.width)
-		}
+		shorten(*group.list, group.width)
 	}
+	r.LegacyComponents = shownTags(r.LegacyComponents)
 	trim := func(name string, size int, reduce func()) bool {
 		if size == 0 {
 			return false
@@ -211,7 +210,7 @@ func (r *ContextChanged) bound() {
 		trim("invariants", len(r.Invariants), func() { r.Invariants = r.Invariants[:len(r.Invariants)-1] })
 	}
 	for i := range r.RecentCommits {
-		r.RecentCommits[i].Component = clip(r.RecentCommits[i].Component, 96)
+		r.RecentCommits[i].Component = componentName(r.RecentCommits[i].Component)
 		r.RecentCommits[i].Subject = clip(r.RecentCommits[i].Subject, 160)
 	}
 	if r.Policy != nil {

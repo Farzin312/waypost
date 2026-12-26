@@ -32,7 +32,12 @@ Fixed:
 
 - `skills` reads every Markdown file inside a skill. It missed all folders except
   `references/`. Totals can rise, and hidden text in a page that was never read can
-  now block. The same goes for `AGENTS.md` and `CLAUDE.md`.
+  now block. The same goes for `AGENTS.md` and `CLAUDE.md`, and for `.markdown` pages.
+- A link in place of guidance, or guidance past the scan limits, could hide text. It
+  now gives `scan_incomplete`, which blocks in `enforce` and `ratchet` and fails CI.
+  Replace such a link with the file before upgrading.
+- `skills`, `sync` and `outdated` name the preview of `waypost skills retire`, no
+  longer the command that deletes.
 - In CI a change could raise `max_skill_words`, `max_skills` and the other numbers of a
   blocking `agents_policy`. It fails now, as it does for the new word limits.
 - `untested_fixes` recognizes C++, Python and shell checks by their names.

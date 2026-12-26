@@ -3,6 +3,7 @@ package cleanup
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -69,10 +70,25 @@ func (e *evaluation) bindings(t *target) (proofs, others []string) {
 	}
 	bind := func(format string, args ...any) { others = append(others, fmt.Sprintf(format, args...)) }
 	root := path.Clean(t.Path)
-	names := func(string) bool { return false }
-	if root != "." {
-		mention := regexp.MustCompile(folderPattern(root) + "|" + wordPattern(root))
-		names = mention.MatchString
+	mentions := make(map[string]*regexp.Regexp)
+	// names looks for the target as a command would write it, from the root of the
+	// repository and from the folder that the command runs in.
+	names := func(workdir string, texts ...string) bool {
+		if root == "." {
+			return false
+		}
+		words := []string{root}
+		if workdir = path.Clean(workdir); workdir != "." && !within(root, workdir) {
+			if rel, err := filepath.Rel(filepath.FromSlash(workdir), filepath.FromSlash(root)); err == nil {
+				words = append(words, filepath.ToSlash(rel))
+			}
+		}
+		return slices.ContainsFunc(words, func(word string) bool {
+			if mentions[word] == nil {
+				mentions[word] = regexp.MustCompile(folderPattern(word) + "|" + wordPattern(word))
+			}
+			return slices.ContainsFunc(texts, mentions[word].MatchString)
+		})
 	}
 	for _, check := range cfg.Checks {
 		for _, id := range check.Components {
@@ -85,10 +101,10 @@ func (e *evaluation) bindings(t *target) (proofs, others []string) {
 				bind("check %s has path %q", check.ID, pattern)
 			}
 		}
-		if dir := path.Clean(check.Workdir); check.Workdir != "" && root != "." && (dir == root || strings.HasPrefix(dir, root+"/")) {
+		if dir := path.Clean(check.Workdir); check.Workdir != "" && root != "." && within(root, dir) {
 			bind("check %s runs in %s", check.ID, dir)
 		}
-		if names(check.Command) || names(check.LocalCommand) {
+		if names(check.Workdir, check.Command, check.LocalCommand) {
 			bind("check %s runs a command that names %s", check.ID, root)
 		}
 	}
@@ -104,7 +120,7 @@ func (e *evaluation) bindings(t *target) (proofs, others []string) {
 		if pin.Source != nil && t.inside(path.Clean(pin.Source.Manifest)) {
 			bind("pin %s reads %s", pin.ID, pin.Source.Manifest)
 		}
-		if names(pin.Artifact) {
+		if names("", pin.Artifact) {
 			bind("pin %s has artifact %q", pin.ID, pin.Artifact)
 		}
 	}
@@ -129,6 +145,60 @@ func (e *evaluation) bindings(t *target) (proofs, others []string) {
 		}
 	}
 	return proofs, others
+}
+
+// keepLastProofs looks at everything the report would remove as one change. Each
+// candidate alone can leave a rule another test, and all of them together none.
+func (e *evaluation) keepLastProofs(candidates []Candidate) {
+	cfg := e.p.Config()
+	if cfg == nil {
+		return
+	}
+	var proposed []*Candidate
+	for i := range candidates {
+		c := &candidates[i]
+		if c.removes != nil && (c.Disposition == SafeToPrune || c.Disposition == AskOwner && c.recommended == SafeToPrune) {
+			proposed = append(proposed, c)
+		}
+	}
+	// All patterns are read against the same set, so the order of the rules says
+	// nothing about which candidates stay.
+	lost := make(map[*Candidate][]string)
+	for _, rule := range cfg.Rules {
+		if rule.VerifiedBy == nil {
+			continue
+		}
+		for _, pattern := range rule.VerifiedBy.Tests {
+			var holders []*Candidate
+			survives := false
+			for _, rel := range e.matches(pattern) {
+				if !e.p.View.Files[rel].Regular() {
+					continue
+				}
+				gone := false
+				for _, c := range proposed {
+					if c.removes(rel) {
+						gone = true
+						if !slices.Contains(holders, c) {
+							holders = append(holders, c)
+						}
+					}
+				}
+				survives = survives || !gone
+			}
+			for _, c := range holders {
+				if !survives {
+					lost[c] = append(lost[c], fmt.Sprintf("rule %s has verified_by.tests %q", rule.ID, pattern))
+				}
+			}
+		}
+	}
+	for _, c := range proposed {
+		if rules := lost[c]; len(rules) > 0 {
+			c.Disposition, c.recommended, c.Suggested = AskOwner, KeepAsEvidence, nil
+			c.because("last_proof", "removing everything this report proposes would drop the last proof: %s", strings.Join(rules[:min(len(rules), maxListed)], "; "))
+		}
+	}
 }
 
 // matches lists the tracked files of one policy pattern, once for all targets.

@@ -14,13 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/archgraph"
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/decisions"
 	"github.com/Farzin312/waypost/internal/project"
-	"github.com/Farzin312/waypost/internal/repopath"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/staleness"
 )
@@ -81,6 +79,7 @@ type Candidate struct {
 	CoverageGaps []string   `json:"coverage_gaps,omitempty"`
 	Suggested    []string   `json:"suggested,omitempty"` // for a person to run
 	recommended  string
+	removes      func(rel string) bool // the tracked files it would take away
 }
 
 // Question groups the candidates that one answer settles.
@@ -183,6 +182,7 @@ func Evaluate(p *project.Snapshot, opts Options) (*Report, error) {
 		out.Candidates = append(out.Candidates, e.retirements()...)
 		out.Candidates = append(out.Candidates, e.crutches()...)
 	}
+	e.keepLastProofs(out.Candidates)
 	out.Questions, out.QuestionsOmitted = questions(out.Candidates)
 	return out, nil
 }
@@ -258,6 +258,7 @@ func (e *evaluation) path(rel string) (*target, error) {
 }
 
 func (e *evaluation) collect(t *target) {
+	t.removes = t.inside
 	root := path.Clean(t.Path)
 	t.whole = root != "." && root != ""
 	for _, rel := range e.p.View.Paths() {
@@ -478,71 +479,6 @@ func (e *evaluation) retirements() []Candidate {
 	return out
 }
 
-func (e *evaluation) crutches() []Candidate {
-	today := e.now.Format(time.DateOnly)
-	var out []Candidate
-	add := func(id, rel, due, exit, how string, tracked bool) {
-		c := Candidate{Kind: "crutch", ID: id, Path: rel, Disposition: SafeToPrune, Suggested: []string{how}}
-		c.because("review_passed", "it was due for review on %s", due)
-		if exit != "" {
-			c.because("drop_when", "confirm first: %s", exit)
-		}
-		if !tracked {
-			c.Disposition, c.recommended = AskOwner, KeepAsEvidence
-			c.because("uncommitted", "%s holds work that no commit has", rel)
-		}
-		out = append(out, c)
-	}
-	committed := func(rel string) bool {
-		if e.changed == nil && e.git {
-			e.changed, _ = uncommittedPaths(e.p.View.Repo)
-		}
-		file := e.p.View.Files[rel]
-		return e.changed != nil && file.Tracked && file.Clean && !e.changed[rel]
-	}
-	for _, c := range agentgov.Scan(e.p.View).InlineCrutches() {
-		if c.Expired(today) {
-			add(c.ID, fmt.Sprintf("%s:%d", c.Path, c.Line), c.ReviewAfter, c.DropWhen, "remove the marker and the lines it covers in "+c.Path, committed(c.Path))
-		}
-	}
-	// Only what this repository declares can be removed here.
-	raw, ok, err := e.p.View.Lookup(config.ConfigFileName, repopath.MaxPolicyBytes)
-	if !ok || err != nil {
-		return out
-	}
-	cfg, err := config.ParseBytes(raw, config.ConfigFileName)
-	if err != nil {
-		return out
-	}
-	due := func(kind, date string) bool { return kind == "crutch" && date != "" && today > date }
-	policy := committed(config.ConfigFileName)
-	for _, r := range cfg.Rules {
-		if due(r.Kind, r.ReviewAfter) {
-			add("rule:"+r.ID, config.ConfigFileName, r.ReviewAfter, r.DropWhen, "remove rule "+r.ID+" from "+config.ConfigFileName, policy)
-		}
-	}
-	retire := func(subject string) string {
-		return cmp.Or(agentgov.RetireCommand(subject), fmt.Sprintf("remove %q from %s by hand", subject, config.ConfigFileName))
-	}
-	for _, s := range cfg.Skills {
-		switch rel := config.CanonicalSkillsDir + "/" + s.ID + "/SKILL.md"; {
-		case !due(s.Kind, s.ReviewAfter):
-		case s.Source == "repo":
-			add("skill:"+s.ID, rel, s.ReviewAfter, s.DropWhen, retire("skill:"+s.ID), committed(rel))
-		default:
-			// Only the registration is in this repository.
-			add("skill:"+s.ID, config.ConfigFileName, s.ReviewAfter, s.DropWhen, fmt.Sprintf("remove skill %q from %s", s.ID, config.ConfigFileName), policy)
-		}
-	}
-	for _, a := range cfg.Agents {
-		if due(a.Kind, a.ReviewAfter) {
-			rel := config.CanonicalAgentsDir + "/" + a.ID + ".md"
-			add("agent:"+a.ID, rel, a.ReviewAfter, a.DropWhen, retire("agent:"+a.ID), committed(rel))
-		}
-	}
-	return out
-}
-
 // asks says what the owner knows and the repository does not, most telling first.
 var asks = []struct{ code, question string }{
 	{"tracked_files", "The folder holds files that Git tracks. Is it a cache at all?"},
@@ -552,6 +488,7 @@ var asks = []struct{ code, question string }{
 	{"local_cache", "Can this folder be rebuilt, and is nobody using it now?"},
 	{"uncommitted", "Should the uncommitted work in it be committed or dropped?"},
 	{"no_git", "Is there a copy of this anywhere else?"},
+	{"last_proof", "Which of these keeps the test that a rule relies on?"},
 	{"delete_when", "Has the condition in delete_when been met?"},
 	{"still_active", "Is this finished? If so, give it a lifecycle stage and a review date."},
 	{"migration_over", "Is the migration that this documents over?"},

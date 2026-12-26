@@ -58,7 +58,7 @@ func TestOutdatedTextShowsLifecycleFindings(t *testing.T) {
 		t.Fatal(out)
 	}
 	out := run("agents: [{id: critic, kind: invariant, purpose: context-isolation, superseded_by: ['check:guard']}]\nchecks: [{id: guard, command: 'echo ok'}]\n")
-	if !strings.Contains(out, "agent critic superseded by check:guard") || !strings.Contains(out, "waypost skills retire critic --agent --apply") || strings.Contains(out, "No findings.") {
+	if !strings.Contains(out, "agent critic superseded by check:guard") || !strings.Contains(out, "waypost skills retire critic --agent") || strings.Contains(out, "--apply") || strings.Contains(out, "No findings.") {
 		t.Fatal(out)
 	}
 }

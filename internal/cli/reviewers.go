@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/Farzin312/waypost/internal/changeplan"
 	"github.com/Farzin312/waypost/internal/compmap"
+	"github.com/Farzin312/waypost/internal/history"
 )
 
 // reviewClass says what a finding of one kind can do. Without the split, taste
@@ -153,6 +156,40 @@ func dropUnlisted(stages map[string]string, lists ...[]string) {
 			delete(stages, id)
 		}
 	}
+}
+
+const componentWidth = 96
+
+// componentName is how a list shows a component. A long id is cut and ends in a
+// digest of the whole, so two of them never share a name or a tag.
+func componentName(id string) string {
+	if len(history.EscapeControls(id)) <= componentWidth {
+		return clip(id, componentWidth)
+	}
+	return clip(id, componentWidth-8) + fmt.Sprintf("%x", sha256.Sum256([]byte(id)))[:8]
+}
+
+// shorten clips the entries of one list. Without a width they are components.
+func shorten(list []string, width int) {
+	for i, value := range list {
+		if width == 0 {
+			list[i] = componentName(value)
+		} else {
+			list[i] = clip(value, width)
+		}
+	}
+}
+
+// shownTags gives the stages the names that the lists show.
+func shownTags(stages map[string]string) map[string]string {
+	if stages == nil {
+		return nil
+	}
+	out := make(map[string]string, len(stages))
+	for id, stage := range stages {
+		out[componentName(id)] = stage
+	}
+	return out
 }
 
 func tagLegacy(ids []string, stages map[string]string) []string {

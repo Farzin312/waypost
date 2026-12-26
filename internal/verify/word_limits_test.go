@@ -120,8 +120,8 @@ func TestAdoptedWordLimitCannotBeInflated(t *testing.T) {
 		"one word more":       {"agents_policy: {mode: ratchet}\n", []agentgov.BaselineEntry{entry("agent:critic", "words", critic), entry("always_words", "", always+1)}, "expands the trusted"},
 		"invented agent":      {"agents_policy: {mode: ratchet}\n", []agentgov.BaselineEntry{entry("agent:critic", "words", critic), entry("agent:ghost", "words", 5), entry("always_words", "", always)}, "expands the trusted"},
 		"first ratchet":       {"agents_policy: {mode: warn}\n", []agentgov.BaselineEntry{entry("agent:critic", "words", critic), entry("always_words", "", always)}, ""},
-		"inflated at first":   {"agents_policy: {mode: warn}\n", []agentgov.BaselineEntry{entry("agent:critic", "words", 999999999), entry("always_words", "", always)}, "more words than the guidance holds"},
-		"inflated, no policy": {"", []agentgov.BaselineEntry{entry("agent:critic", "words", critic), entry("always_words", "", 999999999)}, "more words than the guidance holds"},
+		"inflated at first":   {"agents_policy: {mode: warn}\n", []agentgov.BaselineEntry{entry("agent:critic", "words", 999999999), entry("always_words", "", always)}, "records 1 finding(s) or sizes that are not there"},
+		"inflated, no policy": {"", []agentgov.BaselineEntry{entry("agent:critic", "words", critic), entry("always_words", "", 999999999)}, "records 1 finding(s) or sizes that are not there"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

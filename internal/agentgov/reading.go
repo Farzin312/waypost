@@ -97,8 +97,7 @@ func (i *Inventory) markUnread(rel string) {
 
 // countWords counts what a model reads as separate words. An invisible character
 // or a broken byte between two words separates them, or a whole page could count
-// as one. Joiners also belong inside emoji and several scripts, so they separate
-// only plain letters and digits.
+// as one.
 func countWords(text string) int {
 	n, inside := 0, false
 	var before rune
@@ -109,7 +108,7 @@ func countWords(text string) int {
 			gap = c <= ' ' || c == 0x7F
 		case c == 0x200C || c == 0x200D:
 			next, _ := utf8.DecodeRuneInString(text[at+utf8.RuneLen(c):])
-			gap = asciiWord(before) && asciiWord(next)
+			gap = !joins(before) || !joins(next)
 		default:
 			gap = unicode.IsSpace(c) || unicode.IsControl(c) || unicode.Is(unicode.Cf, c) || c == utf8.RuneError || blankRune(c)
 		}
@@ -121,46 +120,74 @@ func countWords(text string) int {
 	return n
 }
 
-// blankRune reports letters and symbols that are drawn as nothing.
+// blankRune reports letters, symbols and marks that are drawn as nothing.
 func blankRune(c rune) bool {
-	return c == 0x115F || c == 0x1160 || c == 0x2800 || c == 0x3164 || c == 0xFFA0
+	switch {
+	case c == 0x034F, c == 0x115F, c == 0x1160, c == 0x17B4, c == 0x17B5, c >= 0x180B && c <= 0x180F, c == 0x2800, c == 0x3164, c == 0xFFA0:
+		return true
+	}
+	return c >= 0xFE00 && c <= 0xFE0F || c >= 0xE0100 && c <= 0xE01EF
 }
 
-func asciiWord(c rune) bool {
-	return c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+// joinedScripts are written with zero-width joiners inside a word. In any other
+// script one can only hide where a word ends.
+var joinedScripts = []*unicode.RangeTable{
+	unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian, unicode.Devanagari, unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati,
+	unicode.Oriya, unicode.Tamil, unicode.Telugu, unicode.Kannada, unicode.Malayalam, unicode.Sinhala, unicode.Khmer, unicode.Myanmar,
+	unicode.Tibetan, unicode.Balinese, unicode.Javanese,
 }
 
-// scanInstructions reads the root files that every session loads. Only a link to
-// the other file is skipped, because its words are already counted. Its findings
-// stay apart from the others, which decide whether a repository has an inventory.
+// joins reports whether a joiner beside c can be part of one word or one emoji.
+func joins(c rune) bool {
+	switch {
+	case c < utf8.RuneSelf || blankRune(c):
+		return false
+	case c >= 0x2190 && unicode.In(c, unicode.So, unicode.Sk, unicode.Sm):
+		return true // emoji, with their skin tones and arrows
+	case c >= 0x064B && c <= 0x0655:
+		return true // vowel marks, which Unicode gives to no single script
+	}
+	return unicode.In(c, unicode.L, unicode.M) && unicode.In(c, joinedScripts...)
+}
+
+// scanInstructions reads the root files that every session loads, however their
+// names are written: many disks open agents.md as AGENTS.md. Only a link to the
+// other file is skipped, because its words are already counted.
 func (i *Inventory) scanInstructions() {
 	names := []string{"AGENTS.md", "CLAUDE.md"}
-	for n, rel := range names {
-		file, exists := i.view.Files[rel]
-		if !exists {
+	for _, rel := range i.paths {
+		n := slices.IndexFunc(names, func(name string) bool { return strings.EqualFold(name, rel) })
+		if n < 0 {
 			continue
 		}
+		if name := names[n]; name != rel {
+			if hasFile(i.view, name) {
+				i.add("case_collision", rel, name, fmt.Sprintf("path collides with %q on case-insensitive filesystems", name))
+			} else {
+				i.add("invalid_mirror", rel, "", "instructions must use canonical casing, rename it to "+name)
+			}
+		}
+		file := i.view.Files[rel]
 		if !file.Regular() {
 			sibling := names[1-n]
 			target, link, err := i.view.ReadLink(rel)
-			if err != nil || !link || !i.view.Files[sibling].Regular() || !i.matchesLink(rel, target, sibling) {
-				i.markUnread(rel)
+			if err != nil || !link || rel != names[n] || !i.view.Files[sibling].Regular() || !i.matchesLink(rel, target, sibling) {
+				i.scanError(rel, "this link was not followed; only AGENTS.md and CLAUDE.md may link to each other")
 			}
 			continue
 		}
 		if file.Size > maxDefinitionBytes || file.Size > int64(i.remaining) {
-			i.markUnread(rel)
+			i.scanError(rel, "instructions or inventory exceed the scan limit")
 			continue
 		}
 		raw, err := i.view.Read(rel, maxDefinitionBytes)
 		if err != nil {
-			i.markUnread(rel)
+			i.scanError(rel, err.Error())
 			continue
 		}
 		i.remaining -= len(raw)
 		if !utf8.Valid(raw) {
-			i.instructions = append(i.instructions, newFinding("scan_incomplete", rel, "text", rel+" must be UTF-8 text", 1, false))
-			i.markUnread(rel)
+			i.scanError(rel, "must be UTF-8 text")
 		}
 		for _, h := range appendHidden(nil, rel, string(raw)) {
 			i.instructions = append(i.instructions, h.finding(rel))
@@ -264,7 +291,8 @@ func (i *Inventory) budgetFindings(r *Report, limits config.AgentsPolicyConfig) 
 		}
 	}
 	// A page that was not read could hold any number of words.
-	if i.unread != "" && (limits.MaxAlwaysWords != nil || limits.MaxGuidanceWords != nil) {
+	agent := limits.MaxAgentWords != nil && strings.HasPrefix(i.unread, config.CanonicalAgentsDir)
+	if i.unread != "" && (agent || limits.MaxAlwaysWords != nil || limits.MaxGuidanceWords != nil) {
 		if !i.incomplete {
 			r.add("scan_incomplete", i.unread, "words", "this page could not be read whole, so the word limits are unproven", 1, false)
 		}
@@ -302,7 +330,7 @@ const (
 var (
 	labelledLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 	codeSpan     = regexp.MustCompile("`([^`\n]+)`")
-	pageMention  = regexp.MustCompile("([^\\s()<>\\[\\]\"'`|,;:=*]+\\.(?i:md))(?:[^A-Za-z0-9]|$)")
+	pageMention  = regexp.MustCompile("([^\\s()<>\\[\\]\"'`|,;:=*]+\\.(?i:md|markdown))(?:[^A-Za-z0-9]|$)")
 	sentenceEnd  = regexp.MustCompile(`[.!?:]\s+|\n`)
 )
 
