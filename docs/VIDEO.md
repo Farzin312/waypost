@@ -144,8 +144,9 @@ one flip, the nearest within 0.75 s. The JSON report adds `audio_transitions`,
   trip it too. Listen, then declare it.
 - **The cut check fails on brightness only**, which it samples twice a second, so the
   time of a flip is within half a second. Declare the time in the report. Slow changes
-  count as flips. Mid tones, fades through black and flashes under a second do not. It
-  cannot see a jump in place, weather or meaning.
+  count as flips. Mid tones and fades through black do not. A flash counts only if two
+  samples in a row catch it: one shorter than about half a second does not, and a longer
+  one can. It cannot see a jump in place, weather or meaning.
 - **It also lists `hard_cuts_seconds` and `likely_dissolves_seconds`** for you to
   watch. A shot under a quarter of a second, or a cut hidden by a flash or a whip pan,
   is missed. Lightning that stays lit can read as a cut, and a fade through a dark
@@ -168,7 +169,7 @@ waypost video check prologue.mp4 --contact-sheet fight.png --sheet-fps 4 --sheet
 ```
 
 The sheet shows one frame a second, six in a row, each the one on screen at the time
-in seconds above it. `--sheet-fps` takes 0.0001 to 1000. A sheet holds 96 frames, so a
+in seconds above it, to the millisecond above 100 fps. `--sheet-fps` takes 0.0001 to 1000. A sheet holds 96 frames, so a
 longer stretch is spaced out and the report says so. The path must end in `.jpg`,
 `.jpeg` or `.png`, in a folder that exists. A file already there is replaced. A link is
 refused, and so is a folder reached through one, except a system link such as `/tmp`.

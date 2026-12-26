@@ -28,6 +28,29 @@ func readSheet(t *testing.T, path, format string) image.Image {
 	return sheet
 }
 
+// readTime reads the drawn digits back from the pixels.
+func readTime(sheet image.Image, at image.Point) (text string) {
+	for ; ; at.X += sheetDigit {
+		dots := 0
+		for dot := range 15 {
+			dots <<= 1
+			if r, _, _, _ := sheet.At(at.X+dot%3*sheetDot+1, at.Y+dot/3*sheetDot+1).RGBA(); r>>8 > 128 {
+				dots |= 1
+			}
+		}
+		if dots == 0 {
+			return text
+		}
+		found := "?"
+		for digit, shape := range sheetDigits {
+			if shape == dots {
+				found = string(digit)
+			}
+		}
+		text += found
+	}
+}
+
 func TestVideoContactSheet(t *testing.T) {
 	media := motionMedia(t)
 	// Red, green and blue for a second each, so a frame shows its own time.
@@ -112,6 +135,22 @@ func TestVideoContactSheet(t *testing.T) {
 			}
 			if r, _, _, _ := sheet.At(i*cell+(cell-sheetGap)/2, sheetLabel+160).RGBA(); r>>8 < 200 {
 				t.Errorf("film %d is not in the middle", i)
+			}
+		}
+	})
+	t.Run("each frame has its own time", func(t *testing.T) {
+		for _, test := range []struct{ fps, span, times string }{
+			{"1000", "0.999-1.001", "0.999 1.000"}, {"150", "1-1.02", "1.000 1.007 1.013"}, {"100", "0.5-0.53", "0.50 0.51 0.52"}, {"2", "0.5-2", "0.50 1.00 1.50"},
+		} {
+			path := filepath.Join(dir, "times"+test.fps+".png")
+			r := storyCheck(t, "", film, "--contact-sheet", path, "--sheet-range", test.span, "--sheet-fps", test.fps).Sheet
+			sheet := readSheet(t, path, "png")
+			var times []string
+			for i := range r.Frames {
+				times = append(times, readTime(sheet, image.Pt(i*wide+sheetGap, sheetGap)))
+			}
+			if got := strings.Join(times, " "); got != test.times {
+				t.Errorf("%s at %s fps reads %q, want %q", test.span, test.fps, got, test.times)
 			}
 		}
 	})
@@ -218,6 +257,35 @@ func TestContactSheetNeverFollowsALink(t *testing.T) {
 		storyCheck(t, "is a link or a file", film, "--contact-sheet", "linked/verified.png")
 		untouched(t, dir)
 		for _, path := range []string{"here.png", "real/deep/one.png", "../source/real/two.png", "real/../three.png"} {
+			storyCheck(t, "", film, "--contact-sheet", path)
+			readSheet(t, path, "png")
+		}
+	})
+	t.Run("a link before ..", func(t *testing.T) {
+		dir := t.TempDir()
+		for _, folder := range []string{"screen/real", "record/day"} {
+			if err := os.MkdirAll(filepath.Join(dir, folder), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink("../record/day", filepath.Join(dir, "screen/latest")); err != nil {
+			t.Fatal(err)
+		}
+		mustWriteFile(t, filepath.Join(dir, "screen/check.png"), "kept")
+		mustWriteFile(t, filepath.Join(dir, "record/check.png"), "kept")
+		t.Chdir(dir)
+		for _, path := range []string{"screen/latest/../check.png", "./screen//latest/./../check.png", "screen/real/../latest/../check.png", "screen/latest/../../record/check.png", dir + "/screen/latest/../check.png"} {
+			storyCheck(t, "is a link or a file", film, "--contact-sheet", path)
+		}
+		storyCheck(t, "contact sheet:", film, "--contact-sheet", "screen/missing/../check.png")
+		for _, path := range []string{"screen/check.png", "record/check.png"} {
+			if got, err := os.ReadFile(path); err != nil || string(got) != "kept" {
+				t.Errorf("%s holds %.20q, %v", path, got, err)
+			}
+		}
+		// Going back through real folders still works, also above the start.
+		t.Chdir("screen/real")
+		for _, path := range []string{"../real/../one.png", "../../record/day/../two.png", dir + "/screen/real/../three.png", "/.." + dir + "/four.png"} {
 			storyCheck(t, "", film, "--contact-sheet", path)
 			readSheet(t, path, "png")
 		}

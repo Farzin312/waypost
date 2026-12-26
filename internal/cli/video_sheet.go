@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -126,40 +127,70 @@ type sheetTarget struct {
 	folder     *os.Root
 }
 
-// openSheetTarget walks to the folder one step at a time and refuses links. Only
-// an administrator can put a link in the root of a Unix disk, and /tmp is one on
-// macOS, so those are followed.
+// openSheetTarget walks to the folder one step at a time and refuses links. It
+// takes the path as written: cleaning it first would hide a link before "..".
+// Only an administrator can put a link in the root of a Unix disk, and /tmp is
+// one on macOS, so those are followed.
 func openSheetTarget(path string) (*sheetTarget, error) {
-	dir, name := filepath.Split(filepath.Clean(path))
+	dir, name := filepath.Split(path)
 	at := "."
 	if filepath.IsAbs(path) {
-		at = filepath.VolumeName(dir) + string(filepath.Separator)
+		at = filepath.VolumeName(path) + string(filepath.Separator)
 		dir = dir[len(at):]
-		if first, rest, _ := strings.Cut(dir, "/"); at == "/" && first != "" {
-			real, err := filepath.EvalSymlinks("/" + first)
-			if err != nil {
-				return nil, err
-			}
-			dir = filepath.Join(real, rest)[1:]
-		}
 	}
-	steps := strings.FieldsFunc(dir, func(c rune) bool { return c < 128 && os.IsPathSeparator(uint8(c)) })
-	for len(steps) > 0 && steps[0] == ".." {
-		at, steps = filepath.Join(at, ".."), steps[1:]
+	split := func(dir string) []string {
+		return strings.FieldsFunc(dir, func(c rune) bool { return c < 128 && os.IsPathSeparator(uint8(c)) })
 	}
-	folder, err := os.OpenRoot(at)
-	for _, step := range steps {
-		if err != nil {
-			return nil, err
-		}
-		var next *os.Root
-		next, err = openFolder(folder, step)
-		folder.Close()
-		folder = next
-	}
+	base, err := os.OpenRoot(at)
 	if err != nil {
 		return nil, err
 	}
+	// Every folder on the way stays open, so ".." goes back to the real one.
+	way := []*os.Root{base}
+	defer func() {
+		for _, folder := range way {
+			folder.Close()
+		}
+	}()
+	for steps := split(dir); len(steps) > 0; {
+		step, here := steps[0], way[len(way)-1]
+		steps = steps[1:]
+		var next *os.Root
+		switch {
+		case step == ".":
+			continue
+		case step == ".." && len(way) > 1:
+			here.Close()
+			way = way[:len(way)-1]
+			continue
+		case step == "..":
+			at = filepath.Join(at, "..") // the root of a disk is its own parent
+			next, err = os.OpenRoot(at)
+			if err == nil {
+				here.Close()
+				way[0] = next
+				continue
+			}
+		default:
+			if at == "/" && len(way) == 1 {
+				if info, err := here.Lstat(step); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+					real, err := filepath.EvalSymlinks("/" + step)
+					if err != nil {
+						return nil, err
+					}
+					steps = append(split(real), steps...)
+					continue
+				}
+			}
+			next, err = openFolder(here, step)
+		}
+		if err != nil {
+			return nil, err
+		}
+		way = append(way, next)
+	}
+	folder := way[len(way)-1]
+	way = way[:len(way)-1]
 	return &sheetTarget{path, name, folder}, nil
 }
 
@@ -257,7 +288,7 @@ func drawSheet(tiles []*image.RGBA, start, fps float64) *image.RGBA {
 	columns := min(sheetColumns, len(tiles))
 	rows := (len(tiles) + columns - 1) / columns
 	// The last time is the longest. A narrow film gets room for it.
-	last := sheetTime(start + float64(len(tiles)-1)/fps)
+	last := sheetTime(start+float64(len(tiles)-1)/fps, fps)
 	cell := image.Pt(len(last)*sheetDigit+2*sheetGap, 0)
 	for _, tile := range tiles {
 		cell.X, cell.Y = max(cell.X, tile.Rect.Dx()+sheetGap), max(cell.Y, tile.Rect.Dy()+sheetLabel)
@@ -266,15 +297,22 @@ func drawSheet(tiles []*image.RGBA, start, fps float64) *image.RGBA {
 	draw.Draw(sheet, sheet.Rect, image.NewUniform(color.Gray{24}), image.Point{}, draw.Src)
 	for i, tile := range tiles {
 		at := image.Pt(i%columns*cell.X, i/columns*cell.Y)
-		drawTime(sheet, at.Add(image.Pt(sheetGap, sheetGap)), sheetTime(start+float64(i)/fps))
+		drawTime(sheet, at.Add(image.Pt(sheetGap, sheetGap)), sheetTime(start+float64(i)/fps, fps))
 		centre := (cell.X - sheetGap - tile.Rect.Dx()) / 2
 		draw.Draw(sheet, tile.Rect.Add(at.Add(image.Pt(centre, sheetLabel))), tile, image.Point{}, draw.Src)
 	}
 	return sheet
 }
 
-// sheetTime gives seconds, the unit every video option takes.
-func sheetTime(seconds float64) string { return fmt.Sprintf("%.2f", seconds) }
+// sheetTime gives seconds, the unit every video option takes, fine enough to
+// tell neighbouring frames apart.
+func sheetTime(seconds, fps float64) string {
+	places := 2
+	if fps > 100 {
+		places = 3
+	}
+	return strconv.FormatFloat(seconds, 'f', places, 64)
+}
 
 // sheetDigits are 3 dots wide and 5 high, one octal digit for each row.
 var sheetDigits = map[rune]int{
