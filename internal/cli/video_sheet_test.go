@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	_ "image/jpeg"
 	_ "image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -74,6 +76,53 @@ func TestVideoContactSheet(t *testing.T) {
 		})
 	}
 
+	t.Run("a range starts with the frame on screen", func(t *testing.T) {
+		for _, kind := range []string{"mp4", "mkv", "avi"} {
+			film := media("half."+kind, "-filter_complex", "color=red:size=320x180:rate=24:duration=1[a];color=blue:size=320x180:rate=24:duration=1[b];[a][b]concat")
+			for _, test := range []struct{ span, fps, colours string }{
+				{"0.99-1.03", "1", "r"}, {"0.99-1.03", "50", "rb"}, {"0.96-0.97", "1", "r"}, {"1.99-2.0", "1", "b"}, {"1-2", "24", strings.Repeat("b", 24)}, {"0.5-1.5", "24", strings.Repeat("r", 12) + strings.Repeat("b", 12)},
+			} {
+				path := filepath.Join(dir, kind+test.span+"-"+test.fps+".png")
+				r := storyCheck(t, "", film, "--contact-sheet", path, "--sheet-range", test.span, "--sheet-fps", test.fps).Sheet
+				sheet, got := readSheet(t, path, "png"), ""
+				for i := range r.Frames {
+					c := color.RGBAModel.Convert(sheet.At(i%sheetColumns*wide+160, i/sheetColumns*high+sheetLabel+90)).(color.RGBA)
+					got += map[bool]string{true: "r", false: "b"}[c.R > c.B]
+				}
+				if got != test.colours {
+					t.Errorf("%s %s at %s fps shows %s, want %s", kind, test.span, test.fps, got, test.colours)
+				}
+			}
+		}
+	})
+	t.Run("a narrow film leaves room for its times", func(t *testing.T) {
+		narrow := media("narrow.mkv", "-f", "lavfi", "-i", "color=red:size=16x320:rate=24:duration=3", "-c:v", "ffv1")
+		path := filepath.Join(dir, "narrow.png")
+		storyCheck(t, "", narrow, "--contact-sheet", path)
+		sheet := readSheet(t, path, "png")
+		cell := sheet.Bounds().Dx() / 3
+		if digits := 4 * 4 * sheetDot; cell < digits+2*sheetGap || sheet.Bounds().Dy() != 320+sheetLabel {
+			t.Fatalf("a cell is %d wide in %v", cell, sheet.Bounds())
+		}
+		for i := range 3 { // nothing crosses into the next cell, and the film is centred
+			for y := range sheetLabel {
+				if c := color.GrayModel.Convert(sheet.At((i+1)*cell-1, y)).(color.Gray); c.Y > 60 {
+					t.Fatalf("time %d reaches the edge of its cell", i)
+				}
+			}
+			if r, _, _, _ := sheet.At(i*cell+(cell-sheetGap)/2, sheetLabel+160).RGBA(); r>>8 < 200 {
+				t.Errorf("film %d is not in the middle", i)
+			}
+		}
+	})
+	t.Run("a very wide film", func(t *testing.T) {
+		strip := media("strip.mkv", "-f", "lavfi", "-i", "color=red:size=4096x4:rate=24:duration=1", "-c:v", "ffv1", "-pix_fmt", "yuv444p")
+		path := filepath.Join(dir, "strip.png")
+		storyCheck(t, "", strip, "--contact-sheet", path)
+		if got := readSheet(t, path, "png").Bounds().Size(); got != image.Pt(wide, 1+sheetLabel) {
+			t.Fatalf("size %v", got)
+		}
+	})
 	t.Run("a turned phone film stays upright", func(t *testing.T) {
 		turned := media("turned.mov", "-display_rotation", "90", "-i", film, "-c", "copy")
 		path := filepath.Join(dir, "turned.png")
@@ -126,6 +175,86 @@ func TestVideoContactSheet(t *testing.T) {
 			t.Fatalf("the video changed: %v", err)
 		}
 	})
+}
+
+// A sheet lands in the folder that was named and nowhere else.
+func TestContactSheetNeverFollowsALink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX links and shims")
+	}
+	film := motionMedia(t)("film.mp4", "-f", "lavfi", "-i", "color=red:size=64x48:rate=24:duration=1")
+	setup := func(t *testing.T) (dir, kept string) {
+		dir = t.TempDir()
+		for _, folder := range []string{"source/real/deep", "dest/deep"} {
+			if err := os.MkdirAll(filepath.Join(dir, folder), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		kept = filepath.Join(dir, "dest/verified.png")
+		mustWriteFile(t, kept, "kept")
+		mustWriteFile(t, filepath.Join(dir, "dest/deep/verified.png"), "kept")
+		if err := os.Symlink("../dest", filepath.Join(dir, "source/linked")); err != nil {
+			t.Fatal(err)
+		}
+		return dir, kept
+	}
+	untouched := func(t *testing.T, dir string) {
+		t.Helper()
+		for _, rel := range []string{"dest/verified.png", "dest/deep/verified.png"} {
+			if got, err := os.ReadFile(filepath.Join(dir, rel)); err != nil || string(got) != "kept" {
+				t.Errorf("%s holds %.20q, %v", rel, got, err)
+			}
+		}
+		if left, _ := filepath.Glob(filepath.Join(dir, "*", ".waypost-output-*")); len(left) != 0 {
+			t.Errorf("left %v", left)
+		}
+	}
+	t.Run("in the folder", func(t *testing.T) {
+		dir, _ := setup(t)
+		for _, rel := range []string{"source/linked/verified.png", "source/linked/deep/verified.png", "source/linked/new.png"} {
+			storyCheck(t, "is a link or a file", film, "--contact-sheet", filepath.Join(dir, rel))
+		}
+		t.Chdir(filepath.Join(dir, "source"))
+		storyCheck(t, "is a link or a file", film, "--contact-sheet", "linked/verified.png")
+		untouched(t, dir)
+		for _, path := range []string{"here.png", "real/deep/one.png", "../source/real/two.png", "real/../three.png"} {
+			storyCheck(t, "", film, "--contact-sheet", path)
+			readSheet(t, path, "png")
+		}
+	})
+	// ffmpeg is wrapped, so the path changes while the video is read.
+	real, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, swap := range map[string]string{
+		"the folder becomes a link": "mv source/real source/moved && ln -s ../dest source/real",
+		"the folder is replaced":    "mv source/real source/moved && mkdir source/real",
+		"the file becomes a link":   "ln -s ../../dest/verified.png source/real/verified.png",
+		"the file becomes a folder": "mkdir source/real/verified.png",
+		"the file becomes the film": "ln film.mp4 source/real/verified.png",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, _ := setup(t)
+			raw, err := os.ReadFile(film)
+			if err != nil {
+				t.Fatal(err)
+			}
+			copied := filepath.Join(dir, "film.mp4")
+			mustWriteFile(t, copied, string(raw))
+			shim := filepath.Join(dir, "bin/ffmpeg")
+			mustWriteFile(t, shim, "#!/bin/sh\n(cd '"+dir+"' && "+swap+") || exit 2\nexec '"+real+"' \"$@\"\n")
+			if err := os.Chmod(shim, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", filepath.Dir(shim)+string(os.PathListSeparator)+os.Getenv("PATH"))
+			storyCheck(t, "contact sheet:", copied, "--contact-sheet", filepath.Join(dir, "source/real/verified.png"))
+			untouched(t, dir)
+			if got, err := os.ReadFile(copied); err != nil || !bytes.Equal(got, raw) {
+				t.Errorf("the film changed: %v", err)
+			}
+		})
+	}
 }
 
 // The digits are drawn by hand, so check that each one is there and its own.

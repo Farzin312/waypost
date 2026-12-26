@@ -44,7 +44,8 @@ func (c *changeInspection) pictureSurface() []string {
 	}
 	off := make(map[string]bool)
 	for _, rel := range c.snap.AffectedPaths {
-		if !c.project.View.Files[rel].Regular() || c.mediaSurface(rel) || slices.ContainsFunc(strings.Split(path.Dir(rel), "/"), func(dir string) bool { return slices.Contains(pictureRecords, dir) }) {
+		// A film that ships is a picture on a page. The source of one is not.
+		if !c.project.View.Files[rel].Regular() || c.mediaSurface(rel) != movieFile(rel) || slices.ContainsFunc(strings.Split(path.Dir(rel), "/"), func(dir string) bool { return slices.Contains(pictureRecords, dir) }) {
 			continue
 		}
 		dir, ok := contractDir(c.project.View, rel)

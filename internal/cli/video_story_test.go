@@ -23,6 +23,7 @@ func TestVideoStoryInputs(t *testing.T) {
 		{"--max-wpm", "140"}, {"--min-gap-sec", "0.5"}, {"--max-pitch-jump-hz", "20"}, {"--voice-manifest", ""}, {"--voice-manifest", "v.json", "--max-wpm", "Inf"},
 		{"--sheet-fps", "2"}, {"--sheet-range", "1-2"}, {"--contact-sheet", ""}, {"--contact-sheet", "sheet"}, {"--contact-sheet", "sheet.gif"}, {"--contact-sheet", "sheet.mp4"},
 		{"--contact-sheet", "s.jpg", "--sheet-fps", "0"}, {"--contact-sheet", "s.jpg", "--sheet-fps", "-1"}, {"--contact-sheet", "s.jpg", "--sheet-fps", "NaN"},
+		{"--contact-sheet", "s.jpg", "--sheet-fps", "0.0000000001"}, {"--contact-sheet", "s.jpg", "--sheet-fps", "0.00009"}, {"--contact-sheet", "s.jpg", "--sheet-fps", "1000.1"},
 		{"--contact-sheet", "s.jpg", "--sheet-range", "5"}, {"--contact-sheet", "s.jpg", "--sheet-range", "5-5"}, {"--contact-sheet", "s.jpg", "--sheet-range", "6-5"}, {"--contact-sheet", "s.jpg", "--sheet-range", "-1-5"},
 	} {
 		if err := runVideo(append([]string{"check", "missing.mp4"}, flags...), io.Discard); err == nil || strings.Contains(err.Error(), "missing.mp4") {
@@ -136,13 +137,45 @@ func TestVideoCutsRealMedia(t *testing.T) {
 			}
 		})
 	}
-	// Day to night in two cuts is one flip, and a declaration can name either.
-	for _, at := range []string{"3", "6"} {
-		storyCheck(t, "", filepath.Join(filepath.Dir(pingPong), "dusk.mp4"), "--check-cuts", "--max-polarity-flips", "0", "--allow-cut-jump", at+":night falls")
-	}
 	c := storyCheck(t, "cuts: 2 problems", pingPong, "--check-cuts", "--max-polarity-flips", "0").Cuts
 	if len(c.HardCuts) != 2 || len(c.Shots) != 3 || c.Shots[1].Band != "dark" || c.Flips[1].At != 6 || c.Flips[1].Kind != "cut" || c.Shots[0].Warmth <= c.Shots[1].Warmth {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// Which films pass, and which declarations explain a flip, depend on the exact
+// half second that a frame falls in. Finding more cuts must not move that.
+func TestVideoFlipsKeepTheirHalfSeconds(t *testing.T) {
+	media := motionMedia(t)
+	day := func(name, rate, seconds, filter string) string {
+		return media(name, "-f", "lavfi", "-i", "color=0xe0d0a0:size=320x180:rate="+rate+":duration="+seconds, "-vf", filter)
+	}
+	night := func(name, frames string) string {
+		return day(name, "30", "4", "drawbox=c=0x101830:t=fill:enable=between(n\\,"+frames+")")
+	}
+	fades := day("fades.mp4", "24", "9", "fade=out:s=68:n=4:c=0x905840,fade=out:s=122:n=22:c=0x101830")
+	dusk := day("dusk.mp4", "24", "9", "drawbox=c=0x905840:t=fill:enable=gte(n\\,72),drawbox=c=0x101830:t=fill:enable=gte(n\\,144)")
+	for _, test := range []struct {
+		name, path, failure string
+		flags               []string
+		flips               []float64
+	}{
+		{"30 fps, night on frames 37 to 53", night("late.mp4", "37\\,53"), "cuts: 2 problems", nil, []float64{1, 2}},
+		{"30 fps, night on frames 36 to 51", night("early.mp4", "36\\,51"), "", nil, nil},
+		{"declared where the light first jumps", fades, "", []string{"--max-polarity-flips", "0", "--allow-cut-jump", "3:planned"}, []float64{3}},
+		{"dusk flips when night comes", dusk, "", []string{"--max-polarity-flips", "0", "--allow-cut-jump", "6.75:night falls"}, []float64{6}},
+		{"a declaration out of reach", dusk, "cuts: 6.0s", []string{"--max-polarity-flips", "0", "--allow-cut-jump", "3:night falls"}, []float64{6}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var flips []float64
+			for _, flip := range storyCheck(t, test.failure, append([]string{test.path, "--check-cuts"}, test.flags...)...).Cuts.Flips {
+				flips = append(flips, flip.At)
+			}
+			if !slices.Equal(flips, test.flips) {
+				t.Fatalf("flips at %v, want %v", flips, test.flips)
+			}
+		})
 	}
 }
 
@@ -192,7 +225,7 @@ func TestCutFades(t *testing.T) {
 	} {
 		var samples []cutSample
 		for _, luma := range lumas {
-			samples = append(samples, slices.Repeat([]cutSample{{luma: luma}}, cutStride)...)
+			samples = append(samples, cutSample{luma: luma})
 		}
 		if r := judgeCuts(samples, cutOptions{}); len(r.Flips) != 0 {
 			t.Errorf("%v flipped: %+v", lumas, r.Flips)
@@ -203,7 +236,7 @@ func TestCutFades(t *testing.T) {
 func TestDeclaredJumpExplainsOneFlip(t *testing.T) {
 	var samples []cutSample
 	for _, luma := range []float64{40, 40, 180, 180, 40, 40, 40} { // flips at 1.0 and 2.0 s
-		samples = append(samples, slices.Repeat([]cutSample{{luma: luma}}, cutStride)...)
+		samples = append(samples, cutSample{luma: luma})
 	}
 	for name, tc := range map[string]struct {
 		jumps   []cutJump

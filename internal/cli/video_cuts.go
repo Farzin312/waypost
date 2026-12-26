@@ -15,9 +15,9 @@ const (
 	cutPixels           = cutWidth * cutHeight
 
 	// Cuts are found at film speed, because two shots half a second apart look
-	// like one whip pan at a slower rate. Brightness is judged at the motion rate.
-	cutFPS    = 24
-	cutStride = cutFPS / motionFPS
+	// like one whip pan at a slower rate. Brightness has its own decode at the
+	// motion rate: which half second a frame falls in decides whether a film passes.
+	cutFPS = 24
 
 	// A hard cut changes the picture between two samples and stands out from the
 	// samples around it. Fast motion and whip pans change several in a row.
@@ -62,8 +62,6 @@ type cutFlip struct {
 	To     string  `json:"to"`
 	Kind   string  `json:"kind"` // cut or gradual
 	Reason string  `json:"declared_reason,omitempty"`
-
-	times []float64 // every cut on the way, and when the new brightness holds
 }
 
 type cutReport struct {
@@ -100,17 +98,25 @@ func (s cutSample) band() string {
 }
 
 func checkCuts(file *os.File, stream int, options cutOptions) (*cutReport, error) {
-	var samples []cutSample
-	err := decodeMedia(file, "cuts", videoDemuxers, stream, []string{
-		"-vf", fmt.Sprintf("fps=%d:round=up,scale=%d:%d:flags=area,format=rgb24", cutFPS, cutWidth, cutHeight),
-		"-f", "rawvideo"}, func(r io.Reader) (err error) {
-		samples, err = sampleCuts(r)
-		return err
-	})
+	decode := func(fps int) (samples []cutSample, err error) {
+		err = decodeMedia(file, "cuts", videoDemuxers, stream, []string{
+			"-vf", fmt.Sprintf("fps=%d,scale=%d:%d:flags=area,format=rgb24", fps, cutWidth, cutHeight),
+			"-f", "rawvideo"}, func(r io.Reader) (err error) {
+			samples, err = sampleCuts(r, decodeSeconds*fps)
+			return err
+		})
+		return samples, err
+	}
+	light, err := decode(motionFPS)
 	if err != nil {
 		return nil, err
 	}
-	r := judgeCuts(samples, options)
+	film, err := decode(cutFPS)
+	if err != nil {
+		return nil, err
+	}
+	r := judgeCuts(light, options)
+	r.findShots(film)
 	return r, storyFailure("cuts", r.Problems)
 }
 
@@ -182,7 +188,7 @@ func (f *cutFrame) blends(from, to *cutFrame) bool {
 	return off/float64(len(f.rgb)) < cutBlendError*apart
 }
 
-func sampleCuts(r io.Reader) ([]cutSample, error) {
+func sampleCuts(r io.Reader, most int) ([]cutSample, error) {
 	var recent [2*cutFPS + 1]cutFrame
 	var samples []cutSample
 	for {
@@ -199,7 +205,7 @@ func sampleCuts(r io.Reader) ([]cutSample, error) {
 		if err != nil {
 			return nil, fmt.Errorf("incomplete decoded frame: %w", err)
 		}
-		if n == decodeSeconds*cutFPS {
+		if n == most {
 			return nil, errors.New("video is longer than the four-hour limit; check it in parts")
 		}
 		s := cur.measure()
@@ -233,11 +239,16 @@ func sampleCuts(r io.Reader) ([]cutSample, error) {
 	}
 }
 
-func (s cutSample) jumps() bool {
-	return s.picture > cutPictureChange && s.structure > cutStructure || s.picture > cutLoudChange && s.palette > cutPaletteChange
+func (s cutSample) loud() bool {
+	return s.picture > cutLoudChange && s.palette > cutPaletteChange
 }
 
-func isCut(samples []cutSample, i int) bool {
+func (s cutSample) jumps() bool {
+	return s.loud() || s.picture > cutPictureChange && s.structure > cutStructure
+}
+
+// isHardCut judges samples at film speed.
+func isHardCut(samples []cutSample, i int) bool {
 	s := samples[i]
 	if s.flash || !s.jumps() || i < cutNear || len(samples)-i < cutNear {
 		return false // a stray frame at either end is no shot
@@ -269,54 +280,35 @@ func dissolves(samples []cutSample) []int {
 	return middles
 }
 
+// isLoudCut judges samples at the motion rate, for the time and kind of a flip.
+func isLoudCut(samples []cutSample, i int) bool {
+	s := samples[i]
+	return s.loud() && s.picture > cutIsolation*samples[i-1].picture && (i+1 == len(samples) || s.picture > cutIsolation*samples[i+1].picture)
+}
+
+// judgeCuts finds the brightness flips in samples at the motion rate. They alone
+// decide whether a film passes.
 func judgeCuts(samples []cutSample, options cutOptions) *cutReport {
 	r := &cutReport{MaxFlips: options.maxFlips, HardCuts: []float64{}, Dissolves: []float64{}, Flips: []cutFlip{}, Problems: []string{}}
-	at := func(i int) float64 { return math.Round(float64(i)/cutFPS*1000) / 1000 }
-
-	starts, cuts := map[int]bool{0: true}, []int{}
-	for i := range samples {
-		if isCut(samples, i) {
-			cuts, starts[i] = append(cuts, i), true
-			r.HardCuts = append(r.HardCuts, at(i))
-		}
-	}
-	for _, i := range dissolves(samples) {
-		r.Dissolves = append(r.Dissolves, at(i))
-	}
-
-	// Brightness is judged twice a second, on the last sample that rounds to each
-	// half second.
-	const phase = (cutStride - 1) / 2
-	slow := []cutSample{samples[min(phase, len(samples)-1)]}
-	for i := cutStride + phase; i < len(samples); i += cutStride {
-		slow = append(slow, samples[i])
-	}
+	at := func(i int) float64 { return float64(i) * motionStep }
 
 	// Walk the brightness that holds. Mid tones and black neither start nor end a
 	// flip, so day, dusk, night is one and a fade through black is none.
 	held, heldEnd := "", 0
-	for i := 0; i < len(slow); {
+	for i := 0; i < len(samples); {
 		// One sample is a flash, and a fade passes through dark without staying.
-		band, end, settled := slow[i].band(), i+1, false
-		for end < len(slow) && slow[end].band() == band {
-			settled = settled || math.Abs(slow[end].luma-slow[end-1].luma) < cutSettle
+		band, end, settled := samples[i].band(), i+1, false
+		for end < len(samples) && samples[end].band() == band {
+			settled = settled || math.Abs(samples[end].luma-samples[end-1].luma) < cutSettle
 			end++
 		}
 		if (band == "dark" || band == "bright") && settled {
 			if held != "" && held != band {
-				flip := cutFlip{At: at(i * cutStride), From: held, To: band, Kind: "gradual", times: []float64{at(i * cutStride)}}
-				most := 0.0 // the cut that changes the light most is the flip
-				for _, cut := range cuts {
-					if cut <= (heldEnd-1)*cutStride+phase || cut > i*cutStride+phase {
-						continue
+				flip := cutFlip{At: at(i), From: held, To: band, Kind: "gradual"}
+				for j := heldEnd; j <= i; j++ {
+					if isLoudCut(samples, j) {
+						flip.At, flip.Kind = at(j), "cut"
 					}
-					flip.times = append(flip.times, at(cut))
-					if step := math.Abs(samples[cut].luma - samples[cut-1].luma); step >= most {
-						flip.At, flip.Kind, most = at(cut), "cut", step
-					}
-				}
-				if flip.Kind == "gradual" {
-					starts[i*cutStride] = true
 				}
 				r.Flips = append(r.Flips, flip)
 			}
@@ -327,6 +319,35 @@ func judgeCuts(samples []cutSample, options cutOptions) *cutReport {
 
 	r.declare(options.jumps)
 
+	if r.Undeclared > r.MaxFlips {
+		for _, f := range r.Flips {
+			if f.Reason == "" {
+				r.Problems = append(r.Problems, fmt.Sprintf("%.1fs: %s to %s (%s), %d undeclared flips where %d is accepted; bridge the light across shots, reorder them, or declare --allow-cut-jump %.1f:REASON", f.At, f.From, f.To, f.Kind, r.Undeclared, r.MaxFlips, f.At))
+			}
+		}
+	}
+	r.Status = storyStatus(r.Problems)
+	return r
+}
+
+// findShots adds what samples at film speed show. A flip without a hard cut
+// starts a shot too.
+func (r *cutReport) findShots(samples []cutSample) {
+	at := func(i int) float64 { return math.Round(float64(i)/cutFPS*1000) / 1000 }
+	starts := map[int]bool{0: true}
+	for i := range samples {
+		if isHardCut(samples, i) {
+			r.HardCuts, starts[i] = append(r.HardCuts, at(i)), true
+		}
+	}
+	for _, i := range dissolves(samples) {
+		r.Dissolves = append(r.Dissolves, at(i))
+	}
+	for _, flip := range r.Flips {
+		if !slices.ContainsFunc(r.HardCuts, func(cut float64) bool { return math.Abs(cut-flip.At) <= cutReach }) {
+			starts[int(flip.At*cutFPS)] = true
+		}
+	}
 	for i := 0; i < len(samples); {
 		end := i + 1
 		for end < len(samples) && !starts[end] {
@@ -341,16 +362,6 @@ func judgeCuts(samples []cutSample, options cutOptions) *cutReport {
 		r.Shots = append(r.Shots, cutShot{at(i), at(end), mean.band(), mean.luma, mean.warmth})
 		i = end
 	}
-
-	if r.Undeclared > r.MaxFlips {
-		for _, f := range r.Flips {
-			if f.Reason == "" {
-				r.Problems = append(r.Problems, fmt.Sprintf("%.1fs: %s to %s (%s), %d undeclared flips where %d is accepted; bridge the light across shots, reorder them, or declare --allow-cut-jump %.1f:REASON", f.At, f.From, f.To, f.Kind, r.Undeclared, r.MaxFlips, f.At))
-			}
-		}
-	}
-	r.Status = storyStatus(r.Problems)
-	return r
 }
 
 // declare gives each declared jump to the nearest flip that has none, closest
@@ -363,11 +374,7 @@ func (r *cutReport) declare(jumps []cutJump) {
 	var pairs []pair
 	for j, jump := range jumps {
 		for f, flip := range r.Flips {
-			apart := math.Abs(jump.At - flip.At)
-			for _, at := range flip.times {
-				apart = min(apart, math.Abs(jump.At-at))
-			}
-			if apart <= cutReach {
+			if apart := math.Abs(jump.At - flip.At); apart <= cutReach {
 				pairs = append(pairs, pair{apart, j, f})
 			}
 		}

@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"image"
@@ -17,8 +18,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/Farzin312/waypost/internal/verify"
 )
 
 // A contact sheet puts the whole film, or a few seconds of it, in one picture.
@@ -29,7 +28,11 @@ const (
 	sheetMost    = 96 // frames on one sheet
 	sheetGap     = 4
 	sheetDot     = 3 // pixels for each dot of a digit
+	sheetDigit   = 4 * sheetDot
 	sheetLabel   = 5*sheetDot + 2*sheetGap
+
+	sheetSlowest = 0.0001 // frames a second; ffmpeg rounds far less to none
+	sheetFastest = 1000.0
 )
 
 type sheetOptions struct {
@@ -60,7 +63,12 @@ func sheetPath(path string) bool {
 }
 
 func writeSheet(file *os.File, stream int, duration float64, options sheetOptions) (*sheetReport, error) {
-	if err := sheetTarget(file, options.path); err != nil {
+	target, err := openSheetTarget(options.path)
+	if err == nil {
+		defer target.folder.Close()
+		err = target.check(file)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("contact sheet: %w", err)
 	}
 	r := &sheetReport{Path: options.path, FPS: options.fps, Start: options.start, End: duration}
@@ -78,12 +86,14 @@ func writeSheet(file *os.File, stream int, duration float64, options sheetOption
 	// The small margin keeps 2.0000001 frames from becoming three.
 	count := max(1, int(math.Ceil(length*r.FPS-1e-6)))
 
-	// Frame k is the one on screen at start + k/fps. ffmpeg turns the picture
-	// upright, so only its own output knows the shape of a frame.
-	filter := fmt.Sprintf("trim=start=%.6f:end=%.6f,setpts=PTS-%.6f/TB,fps=%.9f:start_time=0:round=up,scale=iw*sar:ih,scale=%d:%d:force_original_aspect_ratio=decrease,setsar=1,format=rgb24",
-		r.Start, r.End, r.Start, r.FPS, sheetTile, sheetTile)
+	// Frame k is the one on screen at start + k/fps, so the frame before the start
+	// has to reach the fps filter. Times are compared in microseconds, with one to
+	// spare for rounding. Only ffmpeg knows the shape of an upright frame.
+	filter := fmt.Sprintf("settb=AVTB,setpts=PTS-%d,fps=%.15g:start_time=0:round=up,"+
+		"scale=w='if(gte(dar,1),%[3]d,max(1,round(%[3]d*dar)))':h='if(gte(dar,1),max(1,round(%[3]d/dar)),%[3]d)',setsar=1,format=rgb24",
+		int64(math.Round(r.Start*1e6))+1, r.FPS, sheetTile)
 	var tiles []*image.RGBA
-	err := decodeMedia(file, "contact sheet", videoDemuxers, stream, []string{
+	err = decodeMedia(file, "contact sheet", videoDemuxers, stream, []string{
 		"-vf", filter, "-frames:v", fmt.Sprint(count), "-c:v", "ppm", "-f", "image2pipe"}, func(out io.Reader) (err error) {
 		tiles, err = readTiles(out, count)
 		return err
@@ -101,7 +111,7 @@ func writeSheet(file *os.File, stream int, duration float64, options sheetOption
 		err = jpeg.Encode(&encoded, sheet, &jpeg.Options{Quality: 90})
 	}
 	if err == nil {
-		err = verify.WriteArtifact(r.Path, encoded.Bytes())
+		err = target.publish(file, encoded.Bytes())
 	}
 	if err != nil {
 		return nil, fmt.Errorf("contact sheet: %w", err)
@@ -109,14 +119,72 @@ func writeSheet(file *os.File, stream int, duration float64, options sheetOption
 	return r, nil
 }
 
-// sheetTarget accepts a new file or an earlier picture in a folder that exists.
-func sheetTarget(video *os.File, path string) error {
-	if info, err := os.Stat(filepath.Dir(path)); err != nil {
-		return err
-	} else if !info.IsDir() {
-		return fmt.Errorf("%q is not a folder", filepath.Dir(path))
+// sheetTarget is a file name in a folder that stays open, so the sheet lands in
+// the folder that was checked even if its path is changed meanwhile.
+type sheetTarget struct {
+	path, name string
+	folder     *os.Root
+}
+
+// openSheetTarget walks to the folder one step at a time and refuses links. Only
+// an administrator can put a link in the root of a Unix disk, and /tmp is one on
+// macOS, so those are followed.
+func openSheetTarget(path string) (*sheetTarget, error) {
+	dir, name := filepath.Split(filepath.Clean(path))
+	at := "."
+	if filepath.IsAbs(path) {
+		at = filepath.VolumeName(dir) + string(filepath.Separator)
+		dir = dir[len(at):]
+		if first, rest, _ := strings.Cut(dir, "/"); at == "/" && first != "" {
+			real, err := filepath.EvalSymlinks("/" + first)
+			if err != nil {
+				return nil, err
+			}
+			dir = filepath.Join(real, rest)[1:]
+		}
 	}
-	info, err := os.Lstat(path)
+	steps := strings.FieldsFunc(dir, func(c rune) bool { return c < 128 && os.IsPathSeparator(uint8(c)) })
+	for len(steps) > 0 && steps[0] == ".." {
+		at, steps = filepath.Join(at, ".."), steps[1:]
+	}
+	folder, err := os.OpenRoot(at)
+	for _, step := range steps {
+		if err != nil {
+			return nil, err
+		}
+		var next *os.Root
+		next, err = openFolder(folder, step)
+		folder.Close()
+		folder = next
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sheetTarget{path, name, folder}, nil
+}
+
+func openFolder(parent *os.Root, name string) (*os.Root, error) {
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%q is a link or a file, not a folder", filepath.Join(parent.Name(), name))
+	}
+	folder, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	if opened, err := folder.Stat("."); err != nil || !os.SameFile(info, opened) {
+		folder.Close()
+		return nil, fmt.Errorf("%q changed while opening", filepath.Join(parent.Name(), name))
+	}
+	return folder, nil
+}
+
+// check accepts a new file or an earlier picture.
+func (t *sheetTarget) check(video *os.File) error {
+	info, err := t.folder.Lstat(t.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -124,12 +192,37 @@ func sheetTarget(video *os.File, path string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%q is a link, a folder or a device, not a picture to replace", path)
+		return fmt.Errorf("%q is a link, a folder or a device, not a picture to replace", t.path)
 	}
 	if input, err := video.Stat(); err != nil || os.SameFile(info, input) {
 		return errors.New("the sheet would replace the video")
 	}
 	return nil
+}
+
+// publish checks everything again, because decoding can take minutes.
+func (t *sheetTarget) publish(video *os.File, data []byte) error {
+	now, err := openSheetTarget(t.path)
+	if err != nil {
+		return err
+	}
+	defer now.folder.Close()
+	before, beforeErr := t.folder.Stat(".")
+	after, afterErr := now.folder.Stat(".")
+	if beforeErr != nil || afterErr != nil || !os.SameFile(before, after) {
+		return fmt.Errorf("the folder of %q changed while the video was read", t.path)
+	}
+	temporary := ".waypost-output-" + rand.Text()
+	file, err := t.folder.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer t.folder.Remove(temporary)
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close(), t.check(video)); err != nil {
+		return err
+	}
+	return t.folder.Rename(temporary, t.name)
 }
 
 func readTiles(r io.Reader, most int) ([]*image.RGBA, error) {
@@ -163,7 +256,9 @@ func readTiles(r io.Reader, most int) ([]*image.RGBA, error) {
 func drawSheet(tiles []*image.RGBA, start, fps float64) *image.RGBA {
 	columns := min(sheetColumns, len(tiles))
 	rows := (len(tiles) + columns - 1) / columns
-	var cell image.Point
+	// The last time is the longest. A narrow film gets room for it.
+	last := sheetTime(start + float64(len(tiles)-1)/fps)
+	cell := image.Pt(len(last)*sheetDigit+2*sheetGap, 0)
 	for _, tile := range tiles {
 		cell.X, cell.Y = max(cell.X, tile.Rect.Dx()+sheetGap), max(cell.Y, tile.Rect.Dy()+sheetLabel)
 	}
@@ -171,11 +266,15 @@ func drawSheet(tiles []*image.RGBA, start, fps float64) *image.RGBA {
 	draw.Draw(sheet, sheet.Rect, image.NewUniform(color.Gray{24}), image.Point{}, draw.Src)
 	for i, tile := range tiles {
 		at := image.Pt(i%columns*cell.X, i/columns*cell.Y)
-		drawTime(sheet, at.Add(image.Pt(sheetGap, sheetGap)), start+float64(i)/fps)
-		draw.Draw(sheet, tile.Rect.Add(at.Add(image.Pt(0, sheetLabel))), tile, image.Point{}, draw.Src)
+		drawTime(sheet, at.Add(image.Pt(sheetGap, sheetGap)), sheetTime(start+float64(i)/fps))
+		centre := (cell.X - sheetGap - tile.Rect.Dx()) / 2
+		draw.Draw(sheet, tile.Rect.Add(at.Add(image.Pt(centre, sheetLabel))), tile, image.Point{}, draw.Src)
 	}
 	return sheet
 }
+
+// sheetTime gives seconds, the unit every video option takes.
+func sheetTime(seconds float64) string { return fmt.Sprintf("%.2f", seconds) }
 
 // sheetDigits are 3 dots wide and 5 high, one octal digit for each row.
 var sheetDigits = map[rune]int{
@@ -183,15 +282,14 @@ var sheetDigits = map[rune]int{
 	'5': 0o74717, '6': 0o74757, '7': 0o71111, '8': 0o75757, '9': 0o75717, '.': 0o00002,
 }
 
-// drawTime writes seconds, the unit every video option takes.
-func drawTime(sheet *image.RGBA, at image.Point, seconds float64) {
-	for _, digit := range fmt.Sprintf("%.2f", seconds) {
+func drawTime(sheet *image.RGBA, at image.Point, text string) {
+	for _, digit := range text {
 		for dot := range 15 {
 			if sheetDigits[digit]>>(14-dot)&1 == 1 {
 				corner := at.Add(image.Pt(dot%3, dot/3).Mul(sheetDot))
 				draw.Draw(sheet, image.Rectangle{corner, corner.Add(image.Pt(sheetDot, sheetDot))}, image.White, image.Point{}, draw.Src)
 			}
 		}
-		at.X += 4 * sheetDot
+		at.X += sheetDigit
 	}
 }

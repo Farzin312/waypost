@@ -85,8 +85,8 @@ func videoStoryFlags(f *flag.FlagSet) *videoStoryInput {
 	number("max-pitch-jump-hz", "largest accepted distance from the speaker's median pitch (default 28)", &in.voice.maxJump)
 	f.StringVar(&in.sheet.path, "contact-sheet", "", "write timestamped frames to this .jpg, .jpeg or .png file")
 	f.Func("sheet-fps", "frames for each second on the contact sheet (default 1)", func(value string) (err error) {
-		if in.sheet.fps, err = motionNumber(value); err == nil && in.sheet.fps <= 0 {
-			err = errors.New("expected a positive decimal")
+		if in.sheet.fps, err = motionNumber(value); err == nil && (in.sheet.fps < sheetSlowest || in.sheet.fps > sheetFastest) {
+			err = fmt.Errorf("expected %g to %g", sheetSlowest, sheetFastest)
 		}
 		return err
 	})
