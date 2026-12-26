@@ -86,3 +86,37 @@ func TestSkillTransactionRollsBackReferencesAndMirror(t *testing.T) {
 		}
 	}
 }
+
+// A folder that links into .git must stop the write before the journal exists,
+// because recovery cannot read through it afterwards.
+func TestLinkedFolderStopsTheWriteBeforeTheJournal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires symlink privilege")
+	}
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, "target"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target", filepath.Join(repo, "docs")); err != nil {
+		t.Fatal(err)
+	}
+	tx, close, err := Acquire(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = tx.Commit(Mutation{Path: "docs/decisions/outcomes.yaml", New: []byte("outcomes: []\n")})
+	close()
+	if err == nil {
+		t.Fatal("the write followed a linked folder")
+	}
+	if _, err := os.Lstat(filepath.Join(tx.meta, journalName)); !os.IsNotExist(err) {
+		t.Fatalf("a journal was left behind: %v", err)
+	}
+	if left, err := os.ReadDir(filepath.Join(repo, "target")); err != nil || len(left) != 0 {
+		t.Fatalf("written through the link: %v %v", left, err)
+	}
+	if _, close, err = Acquire(repo); err != nil {
+		t.Fatalf("the next write is blocked: %v", err)
+	}
+	close()
+}

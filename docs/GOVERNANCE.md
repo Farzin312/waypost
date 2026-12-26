@@ -67,10 +67,14 @@ agents_policy:
   max_agent_words: 1000     # each agent file
 ```
 
-They follow `mode`, and a ratchet records today's size so it can only shrink. In
-CI a change that raises or removes a limit of a blocking base policy fails. So does
-a scan that could not read every page. Cut first, then set the limit just above
-the result.
+They follow `mode`, and a ratchet records today's size so it can only shrink. The
+first entry under a new limit can hold at most the words that the target branch
+has. In CI a change that raises or removes a limit of a blocking base policy fails.
+That covers every number in `agents_policy`, and removing one that has a default
+counts as going back to it. A page that cannot be counted, such as `AGENTS.md`
+linked to another file or a symlink under `.agents/skills/`, fails too. Only a link
+between `AGENTS.md` and `CLAUDE.md` is fine. Cut first, then set the limit just
+above the result.
 
 ### Date a workaround where it stands
 
@@ -115,8 +119,9 @@ relative links and `--apply` creates them. Existing files stay in place.
 ## Hidden text and shared permissions
 
 `hidden_text` reports bidirectional embeddings, overrides and isolates,
-zero-width spaces and Unicode tag characters in a skill, its `references/` pages or an agent. An agent reads them
-and a reviewer cannot see them. Emoji, joiners and the direction marks of Arabic
+zero-width spaces, NUL bytes and Unicode tag characters in `AGENTS.md`, `CLAUDE.md`,
+an agent or any Markdown page inside a skill. An agent reads them and a reviewer
+cannot see them. Emoji, joiners and the direction marks of Arabic
 and Hebrew text are allowed. The finding cannot enter a baseline.
 
 `waypost doctor` warns when a tracked `.claude/settings.json` lets an agent run
@@ -211,7 +216,9 @@ guard: [api-contract, tests/contract_test.go]
 
 `amends` leaves the older decision in force. `context`, `review` and `history` show
 it as `0001 (amended by 0023)`. `guard` takes the ID of a check, rule or retirement,
-or the path of a test.
+or the path of a test, from the root or as a link from the record. An ID counts only
+while the policy has that check turned on. The first 32 guards of a record are
+looked up.
 
 ## Let the repository teach the policy
 
@@ -245,6 +252,9 @@ waypost outcomes across ../shop ../admin
 - `across` reads the named repositories and changes none. A pattern in two of them
   suggests a personal skill. One in three that a check already holds somewhere
   suggests a check for Waypost.
+- Closing as `mechanized` with a `--remedy-ref` also sets `remedy_kind: check`,
+  unless it already names a machine or you give `--remedy-kind`. `add` and `close`
+  refuse a file with YAML aliases or merge keys.
 
 `sync` gives advice: `recurring_outcome` when two failures share a pattern and no
 machine holds the remedy, `outcome_review_due`, `outcome_bloat` above 30 open
@@ -306,15 +316,19 @@ one. After the date `sync` and `outdated` give `legacy_review_due`.
 
 | Answer | When |
 | --- | --- |
-| `keep_as_evidence` | It holds decision records or policy, active code imports it, its review date is still ahead, or it is migration evidence with a reason. |
-| `ask_owner` | Anything speaks against another: only tests or old components use it, `delete_when` or `keep_reason` is set, work is not committed, the import graph cannot see its language, or it is a local folder. |
-| `safe_to_prune` | It is archived or deprecated, nothing uses it, the date has passed and `archive_tag` holds every tracked file unchanged. Also a retirement or crutch past its date that nothing needs. |
+| `keep_as_evidence` | It holds decision records or policy, active code imports it, a rule has no other `verified_by` test, its review date is still ahead, or it is migration evidence with a reason. |
+| `ask_owner` | Anything speaks against another: only tests or old components use it, a component, check, pin or boundary names it, a script or workflow runs on it, `delete_when` or `keep_reason` is set, work is not committed, the import graph cannot see its language, or it is a local folder. |
+| `safe_to_prune` | It is archived or deprecated, nothing uses it, the date has passed and `archive_tag` holds every tracked file unchanged. Also a retirement or crutch past its date that nothing needs. A blocking retirement has to end its decision first, as above. |
 | `archive_to_tag` | The same, but the tag is missing or older than the files. The `git tag` command comes first. |
 
-The report prints commands for a person to run and at most five questions. It says
-whether the tag is on the remote. That is the one network call, and it waits eight
-seconds at most. Paths must be relative and stay inside the repository, links are
-never followed, and a very large folder is reported as "at least" its counted size.
+The report prints commands for a person to run and at most five questions. A name
+with an invisible character gets a sentence instead of a command. Work that is not
+committed, staged or not, holds back every command. The report says whether the
+tags are on the remote. It asks once for all of them, waits eight seconds at most
+and uses no stored password. `--offline` leaves that out and reports `unknown`.
+Paths must be relative and stay inside the repository, links are
+never followed, and a folder that was not read whole is reported as "at least" its counted size and
+never as something to delete.
 Imports are read for TypeScript, JavaScript, Go, Python and Rust. C++, engine
 assets, dynamic loading and users outside the repository are listed as gaps.
 

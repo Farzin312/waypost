@@ -161,7 +161,7 @@ func (e *evaluation) localDir(rel string) (*Candidate, error) {
 	c := &Candidate{Kind: "local_dir", ID: rel, Path: rel, Disposition: AskOwner, Files: u.files, Bytes: u.bytes, AtLeast: u.stopped != "" || u.unread > 0, recommended: SafeToPrune}
 	tracked := 0
 	for name, file := range e.p.View.Files {
-		if file.Tracked && strings.HasPrefix(name, rel+"/") {
+		if file.Tracked && holds(rel, name) {
 			tracked++
 		}
 	}
@@ -183,6 +183,10 @@ func (e *evaluation) localDir(rel string) (*Candidate, error) {
 	if u.links > 0 {
 		c.because("links", "%d link(s) in it were not followed", u.links)
 	}
+	incomplete := u.stopped != "" || u.unread > 0
+	if incomplete {
+		c.because("walk_incomplete", "part of it was not looked at, so what it holds is not known")
+	}
 	if u.stopped != "" {
 		c.CoverageGaps = append(c.CoverageGaps, u.stopped)
 	}
@@ -190,12 +194,22 @@ func (e *evaluation) localDir(rel string) (*Candidate, error) {
 		c.CoverageGaps = append(c.CoverageGaps, fmt.Sprintf("%d folder(s) could not be read or were too deep", u.unread))
 	}
 	c.CoverageGaps = append(c.CoverageGaps, "whether a running program uses it is not checked")
-	if tracked > 0 || !ignored || u.nested != "" {
+	switch {
+	case tracked > 0 || !ignored || u.nested != "" || incomplete:
 		c.recommended = KeepAsEvidence
-	} else {
+	case !printable(rel):
+		c.Suggested = []string{fmt.Sprintf("remove %q by hand: its name holds a character that a terminal does not show, so no command is printed", rel)}
+	default:
 		c.Suggested = []string{"rm -r -- " + quote(rel)}
 	}
 	return c, nil
+}
+
+// holds reports whether a file lies in a folder. It ignores case, because most
+// macOS and Windows disks do: there .Cache and .cache are the same folder.
+func holds(dir, name string) bool {
+	parts, depth := strings.Split(name, "/"), strings.Count(dir, "/")+1
+	return len(parts) > depth && strings.EqualFold(strings.Join(parts[:depth], "/"), dir)
 }
 
 func ignoredByGit(repo, rel string) bool {

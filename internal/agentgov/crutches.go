@@ -70,9 +70,9 @@ func inlineCrutches(text string) []InlineCrutch {
 		if block.code {
 			continue
 		}
-		unmatched := make(map[int]bool)
 		at := block.line // the line of offset n
 		body := block.text
+		code := spans{text: body}
 		advance := func(from, to int) { at += strings.Count(body[from:to], "\n") }
 		for n := 0; n < len(body); {
 			if inside {
@@ -91,7 +91,7 @@ func inlineCrutches(text string) []InlineCrutch {
 			switch {
 			case size > 0:
 				next := n + size
-				if end := spanEnd(body, next, size, unmatched); end >= 0 {
+				if end := code.end(next, size); end >= 0 {
 					next = end + size
 				}
 				advance(n, next)

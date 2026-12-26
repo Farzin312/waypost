@@ -241,6 +241,7 @@ func writeAgentsBaseline(view *repoview.View, cfg *config.Config, report agentgo
 	// Without a commit, no word limit counts as new.
 	trusted, limits := cfg.GovernanceLimits(), cfg.GovernanceLimits()
 	var committed *repoview.View
+	var tree *agentgov.Inventory
 	paths := []string{rel}
 	if view.SHA != "" {
 		store := repoview.NewStore(view.Repo)
@@ -253,7 +254,7 @@ func writeAgentsBaseline(view *repoview.View, cfg *config.Config, report agentgo
 		if err != nil {
 			return nil, fmt.Errorf("load committed agent policy: %w", err)
 		}
-		trusted = prior.Config().GovernanceLimits()
+		trusted, tree = prior.Config().GovernanceLimits(), agentgov.Scan(committed)
 		if cfg := prior.Config(); cfg != nil && cfg.AgentsPolicy != nil && cfg.AgentsPolicy.Mode == "ratchet" && cfg.AgentsPolicy.Baseline != rel {
 			paths = append(paths, cfg.AgentsPolicy.Baseline)
 		}
@@ -263,8 +264,8 @@ func writeAgentsBaseline(view *repoview.View, cfg *config.Config, report agentgo
 		if err != nil {
 			return nil, err
 		}
-		if n := previous.NewDebt(next, trusted, limits); n > 0 {
-			return nil, fmt.Errorf("agent baseline would expand by %d entries", n)
+		if n := previous.NewDebt(next, trusted, limits, tree); n > 0 {
+			return nil, fmt.Errorf("agent baseline would expand by %d entries; a new word limit can record at most the words in the last commit", n)
 		}
 	}
 	if committed != nil {
@@ -273,7 +274,7 @@ func writeAgentsBaseline(view *repoview.View, cfg *config.Config, report agentgo
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
-			if allowance != nil && allowance.NewDebt(next, trusted, limits) > 0 {
+			if allowance != nil && allowance.NewDebt(next, trusted, limits, tree) > 0 {
 				return nil, errors.New("agent baseline would expand the committed allowance")
 			}
 		}

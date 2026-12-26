@@ -19,6 +19,7 @@ func runCleanup(args []string, w io.Writer) error {
 	f.StringVar(&opts.ID, "id", "", "look at one component")
 	f.StringVar(&opts.Path, "path", "", "look at one tracked file or folder, relative to the repository")
 	f.StringVar(&opts.LocalDir, "local-dir", "", "measure one folder that Git does not track, relative to the repository")
+	f.BoolVar(&opts.Offline, "offline", false, "do not ask the remote about archive tags")
 	format := f.String("format", "text", "text or json")
 	if err := parseCommandFlags(f, args, w); err != nil {
 		return err
@@ -70,7 +71,8 @@ func renderCleanup(w io.Writer, r *cleanup.Report) {
 			fmt.Fprintf(w, "  Gap: %s\n", safe(gap))
 		}
 		for _, command := range c.Suggested {
-			fmt.Fprintf(w, "  You could: %s\n", safe(command))
+			// Never shortened: half a command names another path.
+			fmt.Fprintf(w, "  You could: %s\n", safeText(command, false))
 		}
 	}
 	if len(r.Questions) > 0 {

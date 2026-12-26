@@ -242,11 +242,12 @@ func (p *AgentsPolicyConfig) withDefaults() *AgentsPolicyConfig {
 	return &out
 }
 
-// LoosenedWordLimits names each word limit of a blocking policy that next raises
-// or removes. A page over the limit fails on its own; this stops a change that
+// LoosenedLimits names each numeric limit of a blocking policy that next raises
+// or removes. Guidance over the limit fails on its own; this stops a change that
 // moves the limit first and grows the guidance later. A branch is not blamed for
-// a limit that is no looser than the one it started from.
-func (p *AgentsPolicyConfig) LoosenedWordLimits(started, next *AgentsPolicyConfig) []string {
+// a limit that is no looser than the one it started from. Callers pass effective
+// limits, so removing a limit that has a default is judged by that default.
+func (p *AgentsPolicyConfig) LoosenedLimits(started, next *AgentsPolicyConfig) []string {
 	if p == nil || started == nil || p.Mode != "ratchet" && p.Mode != "enforce" {
 		return nil
 	}
@@ -261,6 +262,12 @@ func (p *AgentsPolicyConfig) LoosenedWordLimits(started, next *AgentsPolicyConfi
 		{"max_always_words", p.MaxAlwaysWords, started.MaxAlwaysWords, next.MaxAlwaysWords},
 		{"max_guidance_words", p.MaxGuidanceWords, started.MaxGuidanceWords, next.MaxGuidanceWords},
 		{"max_agent_words", p.MaxAgentWords, started.MaxAgentWords, next.MaxAgentWords},
+		{"max_skill_words", p.MaxSkillWords, started.MaxSkillWords, next.MaxSkillWords},
+		{"max_skills", p.MaxSkills, started.MaxSkills, next.MaxSkills},
+		{"max_agents", p.MaxAgents, started.MaxAgents, next.MaxAgents},
+		{"max_skill_lines", p.MaxSkillLines, started.MaxSkillLines, next.MaxSkillLines},
+		{"max_description_chars", p.MaxDescriptionChars, started.MaxDescriptionChars, next.MaxDescriptionChars},
+		{"max_auto_entries", p.MaxAutoEntries, started.MaxAutoEntries, next.MaxAutoEntries},
 	} {
 		switch {
 		case limit.old == nil || limit.start == nil || limit.new != nil && *limit.new <= *limit.start:

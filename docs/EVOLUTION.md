@@ -25,14 +25,16 @@ has the measurements and the options we rejected.
 - `review` sorts findings into `BLOCKER`, `INCOMPLETE` and `DIRECTION_OR_TASTE`. It
   names only the agents whose subject the change touches and what to give them.
 - Components take a `lifecycle`. `waypost cleanup` reads and answers. It cannot
-  delete, tag or write.
+  delete, tag or write, and `--offline` keeps it off the network.
 - The video guide is shorter and names no supplier.
 
 Fixed:
 
 - `skills` reads every Markdown file inside a skill. It missed all folders except
   `references/`. Totals can rise, and hidden text in a page that was never read can
-  now block.
+  now block. The same goes for `AGENTS.md` and `CLAUDE.md`.
+- In CI a change could raise `max_skill_words`, `max_skills` and the other numbers of a
+  blocking `agents_policy`. It fails now, as it does for the new word limits.
 - `untested_fixes` recognizes C++, Python and shell checks by their names.
 
 After the upgrade `doctor` and the `agent-governance` check can report `WARN` where

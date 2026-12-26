@@ -49,20 +49,34 @@ func ReadRoot(root *os.Root, rel string, limit int) ([]byte, error) {
 	return data, err
 }
 
+// CheckParents requires every folder above rel to be a real directory. It walks
+// down from the root, so a symlink is reported even when what it should lead to
+// does not exist. fs.ErrNotExist means that the folders above the first missing
+// one are real.
+func CheckParents(root *os.Root, rel string) error {
+	for n := range len(rel) {
+		if rel[n] != '/' {
+			continue
+		}
+		info, err := root.Lstat(filepath.FromSlash(rel[:n]))
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%q has an unsafe parent %q", rel, rel[:n])
+		}
+	}
+	return nil
+}
+
 // OpenRegular opens a regular file below root. A symlink in any component is an
 // error, even one that stays inside.
 func OpenRegular(root *os.Root, rel string) (*os.File, error) {
 	if !Valid(rel) {
 		return nil, fmt.Errorf("invalid repository path %q", rel)
 	}
-	for parent := path.Dir(rel); parent != "."; parent = path.Dir(parent) {
-		info, err := root.Lstat(filepath.FromSlash(parent))
-		if err != nil {
-			return nil, err
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%q has an unsafe parent %q", rel, parent)
-		}
+	if err := CheckParents(root, rel); err != nil {
+		return nil, err
 	}
 	name := filepath.FromSlash(rel)
 	info, err := root.Lstat(name)
@@ -110,14 +124,12 @@ func CheckRegular(repo, rel string) error {
 		return err
 	}
 	defer root.Close()
-	for prefix := rel; prefix != "."; prefix = path.Dir(prefix) {
-		info, err := root.Lstat(filepath.FromSlash(prefix))
-		if err != nil {
-			return err
-		}
-		if (prefix == rel && !info.Mode().IsRegular()) || (prefix != rel && !info.IsDir()) {
-			return fmt.Errorf("%q is not a regular repository file", rel)
-		}
+	if err := CheckParents(root, rel); err != nil {
+		return err
 	}
-	return nil
+	info, err := root.Lstat(filepath.FromSlash(rel))
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%q is not a regular repository file", rel)
+	}
+	return err
 }

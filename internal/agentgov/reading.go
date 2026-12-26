@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Farzin312/waypost/internal/config"
 )
@@ -83,7 +85,7 @@ type page struct {
 }
 
 func (i *Inventory) addPage(p page) {
-	p.words = len(strings.Fields(p.text))
+	p.words = countWords(p.text)
 	i.pages = append(i.pages, p)
 }
 
@@ -93,12 +95,57 @@ func (i *Inventory) markUnread(rel string) {
 	}
 }
 
-// scanInstructions reads the root files that every session loads. A link or an
-// import of the other file is not counted twice.
+// countWords counts what a model reads as separate words. An invisible character
+// or a broken byte between two words separates them, or a whole page could count
+// as one. Joiners also belong inside emoji and several scripts, so they separate
+// only plain letters and digits.
+func countWords(text string) int {
+	n, inside := 0, false
+	var before rune
+	for at, c := range text {
+		var gap bool
+		switch {
+		case c < utf8.RuneSelf:
+			gap = c <= ' ' || c == 0x7F
+		case c == 0x200C || c == 0x200D:
+			next, _ := utf8.DecodeRuneInString(text[at+utf8.RuneLen(c):])
+			gap = asciiWord(before) && asciiWord(next)
+		default:
+			gap = unicode.IsSpace(c) || unicode.IsControl(c) || unicode.Is(unicode.Cf, c) || c == utf8.RuneError || blankRune(c)
+		}
+		if !gap && !inside {
+			n++
+		}
+		inside, before = !gap, c
+	}
+	return n
+}
+
+// blankRune reports letters and symbols that are drawn as nothing.
+func blankRune(c rune) bool {
+	return c == 0x115F || c == 0x1160 || c == 0x2800 || c == 0x3164 || c == 0xFFA0
+}
+
+func asciiWord(c rune) bool {
+	return c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+}
+
+// scanInstructions reads the root files that every session loads. Only a link to
+// the other file is skipped, because its words are already counted. Its findings
+// stay apart from the others, which decide whether a repository has an inventory.
 func (i *Inventory) scanInstructions() {
-	for _, rel := range []string{"AGENTS.md", "CLAUDE.md"} {
-		file := i.view.Files[rel]
+	names := []string{"AGENTS.md", "CLAUDE.md"}
+	for n, rel := range names {
+		file, exists := i.view.Files[rel]
+		if !exists {
+			continue
+		}
 		if !file.Regular() {
+			sibling := names[1-n]
+			target, link, err := i.view.ReadLink(rel)
+			if err != nil || !link || !i.view.Files[sibling].Regular() || !i.matchesLink(rel, target, sibling) {
+				i.markUnread(rel)
+			}
 			continue
 		}
 		if file.Size > maxDefinitionBytes || file.Size > int64(i.remaining) {
@@ -111,6 +158,13 @@ func (i *Inventory) scanInstructions() {
 			continue
 		}
 		i.remaining -= len(raw)
+		if !utf8.Valid(raw) {
+			i.instructions = append(i.instructions, newFinding("scan_incomplete", rel, "text", rel+" must be UTF-8 text", 1, false))
+			i.markUnread(rel)
+		}
+		for _, h := range appendHidden(nil, rel, string(raw)) {
+			i.instructions = append(i.instructions, h.finding(rel))
+		}
 		i.addPage(page{path: rel, owner: rel, text: string(raw)})
 	}
 }
@@ -131,7 +185,7 @@ func (i *Inventory) Reading() Reading {
 		}
 	}
 	for _, d := range i.definitions {
-		r.Descriptions += len(strings.Fields(d.Description))
+		r.Descriptions += countWords(d.Description)
 	}
 	return r
 }
@@ -210,9 +264,33 @@ func (i *Inventory) budgetFindings(r *Report, limits config.AgentsPolicyConfig) 
 		}
 	}
 	// A page that was not read could hold any number of words.
-	if i.unread != "" && !i.incomplete && (limits.MaxAlwaysWords != nil || limits.MaxGuidanceWords != nil) {
-		r.add("scan_incomplete", i.unread, "words", "this page could not be read whole, so the word limits are unproven", 1, false)
+	if i.unread != "" && (limits.MaxAlwaysWords != nil || limits.MaxGuidanceWords != nil) {
+		if !i.incomplete {
+			r.add("scan_incomplete", i.unread, "words", "this page could not be read whole, so the word limits are unproven", 1, false)
+		}
+		r.Incomplete = true
 	}
+}
+
+// budgetWords measures every subject a word limit can name, by the fingerprint
+// of its finding. It is nil when a page was not read, because then no count is
+// proven.
+func (i *Inventory) budgetWords() map[string]int {
+	if i == nil || i.unread != "" {
+		return nil
+	}
+	reading, words := i.Reading(), make(map[string]int)
+	record := func(subject, detail string, n int) {
+		words[newFinding(budgetCode, subject, detail, "", n, false).Fingerprint] = n
+	}
+	record(alwaysSubject, "", reading.Always())
+	record(guidanceSubject, "", reading.Total())
+	for _, p := range i.pages {
+		if strings.HasPrefix(p.owner, "agent:") {
+			record(p.owner, "words", p.words)
+		}
+	}
+	return words
 }
 
 const (
@@ -224,7 +302,7 @@ const (
 var (
 	labelledLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 	codeSpan     = regexp.MustCompile("`([^`\n]+)`")
-	pageMention  = regexp.MustCompile("([^\\s()<>\\[\\]\"'`|,;:=*]+\\.md)(?:[^A-Za-z0-9]|$)")
+	pageMention  = regexp.MustCompile("([^\\s()<>\\[\\]\"'`|,;:=*]+\\.(?i:md))(?:[^A-Za-z0-9]|$)")
 	sentenceEnd  = regexp.MustCompile(`[.!?:]\s+|\n`)
 )
 
@@ -356,7 +434,7 @@ func pageMentions(text string) []string {
 			if target = strings.TrimSpace(target); target == "" || strings.Contains(target, "://") || strings.HasPrefix(strings.ToLower(target), "mailto:") || strings.HasPrefix(target, "/") {
 				continue
 			}
-			if path.Ext(target) == ".md" {
+			if markdownFile(target) {
 				out = append(out, target)
 			}
 		}

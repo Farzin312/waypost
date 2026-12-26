@@ -46,6 +46,7 @@ type Options struct {
 	ID       string // a component
 	Path     string // a tracked file or folder
 	LocalDir string // an untracked folder on this disk
+	Offline  bool   // do not ask the remote about archive tags
 	Now      time.Time
 }
 
@@ -114,11 +115,12 @@ type evaluation struct {
 	changed map[string]bool
 	git     bool
 	tags    map[string]*archive
+	globs   map[string][]string // a policy pattern to its tracked files
 }
 
 // Evaluate reads the working tree in p and answers for the selected things.
 func Evaluate(p *project.Snapshot, opts Options) (*Report, error) {
-	e := &evaluation{p: p, now: opts.Now.UTC(), index: make(map[string]bool), stages: make(map[string]string), git: p.View.GitDir != "", tags: make(map[string]*archive)}
+	e := &evaluation{p: p, now: opts.Now.UTC(), index: make(map[string]bool), stages: make(map[string]string), git: p.View.GitDir != "", tags: make(map[string]*archive), globs: make(map[string][]string)}
 	out := &Report{SchemaVersion: "1", Snapshot: p.View.Identity, Candidates: []Candidate{}, Questions: []Question{}, CoverageGaps: []string{}}
 	narrowed := opts.ID != "" || opts.Path != "" || opts.LocalDir != ""
 
@@ -156,15 +158,26 @@ func Evaluate(p *project.Snapshot, opts Options) (*Report, error) {
 			out.CoverageGaps = append(out.CoverageGaps, fmt.Sprintf("%d files could not be scanned for imports, the first is %s", n, e.graph.ScanErrors[0]))
 		}
 	}
+	var targets []*target
 	for _, c := range components {
-		out.Candidates = append(out.Candidates, e.component(c))
+		targets = append(targets, e.component(c))
 	}
 	if opts.Path != "" {
-		c, err := e.path(opts.Path)
+		t, err := e.path(opts.Path)
 		if err != nil {
 			return nil, err
 		}
-		out.Candidates = append(out.Candidates, *c)
+		targets = append(targets, t)
+	}
+	// Everything local comes first, so that one question to the remote can cover
+	// every tag that turned out to matter.
+	for _, t := range targets {
+		e.weigh(t)
+	}
+	e.askRemote(targets, opts.Offline)
+	for _, t := range targets {
+		e.conclude(t)
+		out.Candidates = append(out.Candidates, t.Candidate)
 	}
 	if !narrowed {
 		out.Candidates = append(out.Candidates, e.retirements()...)
@@ -191,7 +204,7 @@ func (e *evaluation) load() error {
 	}
 	e.graph = graph
 	if e.git {
-		if e.changed, err = worktreeChanges(e.p.View.Repo); err != nil {
+		if e.changed, err = uncommittedPaths(e.p.View.Repo); err != nil {
 			return err
 		}
 	}
@@ -208,42 +221,20 @@ type target struct {
 	dependents []string // active components that declare a dependency on it
 	shared     int      // files that another active component owns too
 	whole      bool     // Path holds these files and no others
+	owned      map[string]bool
+	kept       bool // decided before recovery mattered
+	doubts     int
 }
 
-func (e *evaluation) component(c compmap.Component) Candidate {
+func (e *evaluation) component(c compmap.Component) *target {
 	t := &target{Candidate: Candidate{Kind: "component", ID: c.ID, Path: c.Root, Stage: c.Lifecycle.EffectiveStage()}, lifecycle: c.Lifecycle}
 	t.inside = func(rel string) bool { return e.p.Map.PrimaryOwner(rel) == c.ID }
-	for _, other := range e.p.Map.Components {
-		if other.ID != c.ID && e.stages[other.ID] == "" && slices.Contains(other.DependsOn, c.ID) {
-			t.dependents = append(t.dependents, other.ID)
-		}
-	}
 	e.collect(t)
-	for _, rel := range t.files {
-		if slices.ContainsFunc(e.p.Map.OwnersOf(rel), func(id string) bool { return id != c.ID && e.stages[id] == "" && !e.contains(id, c.ID) }) {
-			t.shared++
-		}
-	}
-	e.decide(t)
-	return t.Candidate
+	e.owners(t, map[string]bool{c.ID: true})
+	return t
 }
 
-// contains reports that one component is a folder around the other, which owns
-// everything below it without using it.
-func (e *evaluation) contains(outer, inner string) bool {
-	root := func(id string) string {
-		for _, c := range e.p.Map.Components {
-			if c.ID == id {
-				return path.Clean(c.Root)
-			}
-		}
-		return ""
-	}
-	a, b := root(outer), root(inner)
-	return a != b && (a == "." || strings.HasPrefix(b, a+"/"))
-}
-
-func (e *evaluation) path(rel string) (*Candidate, error) {
+func (e *evaluation) path(rel string) (*target, error) {
 	t := &target{Candidate: Candidate{Kind: "path", ID: rel, Path: rel, Stage: config.StageActive}}
 	t.inside = func(name string) bool { return name == rel || strings.HasPrefix(name, rel+"/") }
 	e.collect(t)
@@ -253,17 +244,17 @@ func (e *evaluation) path(rel string) (*Candidate, error) {
 		}
 		return nil, fmt.Errorf("--path %q holds no tracked file", rel)
 	}
-	owner := e.p.Map.PrimaryOwner(t.files[0])
-	if slices.ContainsFunc(t.files, func(name string) bool { return e.p.Map.PrimaryOwner(name) != owner }) {
-		owner = ""
+	ids := make(map[string]bool)
+	for _, name := range t.files {
+		ids[e.p.Map.PrimaryOwner(name)] = true
 	}
 	for _, c := range e.p.Map.Components {
-		if owner != "" && c.ID == owner {
+		if len(ids) == 1 && ids[c.ID] {
 			t.lifecycle, t.Stage = c.Lifecycle, c.Lifecycle.EffectiveStage()
 		}
 	}
-	e.decide(t)
-	return &t.Candidate, nil
+	e.owners(t, ids)
+	return t, nil
 }
 
 func (e *evaluation) collect(t *target) {
@@ -294,13 +285,13 @@ func (c *Candidate) because(code, format string, args ...any) {
 	c.Reasons = append(c.Reasons, Reason{code, fmt.Sprintf(format, args...)})
 }
 
-// decide walks the table from the strongest veto down. A row that keeps
+// weigh walks the table from the strongest veto down. A row that keeps
 // something ends the walk. Doubts are collected, because the owner needs all of
 // them to answer.
-func (e *evaluation) decide(t *target) {
+func (e *evaluation) weigh(t *target) {
 	keep := func(code, format string, args ...any) {
 		t.because(code, format, args...)
-		t.Disposition = KeepAsEvidence
+		t.Disposition, t.kept = KeepAsEvidence, true
 	}
 	for _, rel := range t.files {
 		switch {
@@ -315,6 +306,11 @@ func (e *evaluation) decide(t *target) {
 	e.consumers(t)
 	if n := t.Consumers.Active; n > 0 {
 		keep("active_consumers", "%d active file(s) import it: %s", n, strings.Join(t.Consumers.ActiveFiles, ", "))
+		return
+	}
+	proofs, bindings := e.bindings(t)
+	if len(proofs) > 0 {
+		keep("policy_proof", "an active rule has no other proof: %s", strings.Join(proofs, "; "))
 		return
 	}
 	l := t.lifecycle
@@ -348,6 +344,9 @@ func (e *evaluation) decide(t *target) {
 	if len(t.dependents) > 0 {
 		t.because("declared_dependents", "active components still declare it in depends_on: %s", strings.Join(t.dependents, ", "))
 	}
+	if n := len(bindings); n > 0 {
+		t.because("policy_binding", "the policy names it %d time(s): %s", n, strings.Join(bindings[:min(n, maxListed)], "; "))
+	}
 	if t.shared > 0 {
 		t.because("shared_files", "%d of its files also belong to an active component", t.shared)
 	}
@@ -363,21 +362,30 @@ func (e *evaluation) decide(t *target) {
 	}
 	e.uncommitted(t)
 	e.coverage(t)
-	doubts := len(t.Reasons)
+	t.doubts = len(t.Reasons)
 	if l.Legacy() || t.Kind == "path" {
 		e.recovery(t)
 	}
+}
+
+// conclude picks the disposition once the remote has answered.
+func (e *evaluation) conclude(t *target) {
+	if t.kept {
+		return
+	}
+	l := t.lifecycle
 	if r := t.Recovery; r != nil && r.State == "moved" {
-		doubts++
+		t.because("tag_moved", "%s", r)
+		t.doubts++
 	}
 	switch held := t.Recovery != nil && t.Recovery.held(); {
-	case doubts > 0:
+	case t.doubts > 0:
 		t.Disposition, t.recommended = AskOwner, KeepAsEvidence
 		if l.Disposable() && len(t.files) > 0 && !t.has("uncommitted") {
 			t.recommended = ArchiveToTag
 			if held {
 				t.recommended = SafeToPrune
-				if t.has("graph_blind", "scan_errors", "named_by", "shared_files", "declared_dependents", "test_consumers", "legacy_consumers") {
+				if t.has("graph_blind", "scan_errors", "named_by", "shared_files", "declared_dependents", "policy_binding", "test_consumers", "legacy_consumers") {
 					t.recommended = KeepAsEvidence
 				}
 			}
@@ -428,49 +436,6 @@ func (e *evaluation) consumers(t *target) {
 	}
 }
 
-// coverage doubts silence from a graph that could not have heard anything.
-func (e *evaluation) coverage(t *target) {
-	blind, first := 0, ""
-	for _, rel := range t.files {
-		if unseenCode(rel) && !e.graph.Scanned(rel) {
-			if blind++; first == "" {
-				first = rel
-			}
-		}
-	}
-	if blind > 0 {
-		gap := fmt.Sprintf("%d of its files are in a language or format whose users the import graph cannot see, the first is %s", blind, first)
-		t.CoverageGaps = append(t.CoverageGaps, gap)
-		t.because("graph_blind", "%s", gap)
-	}
-	if n := len(e.graph.ScanErrors); n > 0 {
-		t.because("scan_errors", "%d files of this repository could not be scanned for imports", n)
-	}
-}
-
-// Unreal assets and build files load each other by name.
-var assetExtensions = []string{".uasset", ".umap", ".uproject", ".uplugin", ".ush", ".usf", ".m", ".mm", ".cc", ".cxx", ".hh", ".inl", ".scala", ".dart", ".ex", ".exs", ".lua", ".zig", ".sql", ".proto", ".graphql"}
-
-func unseenCode(rel string) bool {
-	return project.ProductionFile(rel) && !archgraph.IsSupportedSource(rel) || slices.Contains(assetExtensions, strings.ToLower(path.Ext(rel)))
-}
-
-func (e *evaluation) uncommitted(t *target) {
-	if !e.git {
-		t.because("no_git", "this folder is not a Git repository, so nothing could bring it back")
-		return
-	}
-	dirty := t.untracked
-	for _, rel := range t.files {
-		if e.changed[rel] || !e.p.View.Files[rel].Clean {
-			dirty++
-		}
-	}
-	if dirty > 0 {
-		t.because("uncommitted", "%d file(s) hold work that no commit has", dirty)
-	}
-}
-
 func (e *evaluation) retirements() []Candidate {
 	cfg := e.p.Config()
 	if cfg == nil {
@@ -500,6 +465,10 @@ func (e *evaluation) retirements() []Candidate {
 		case skipped:
 			c.Disposition, c.recommended = AskOwner, KeepAsEvidence
 			c.because("not_searched", "it was due for review on %s, and some files could not be searched", r.ReviewAfter)
+		case r.Blocks() && !e.ended(r.Decision):
+			c.Disposition, c.recommended = AskOwner, KeepAsEvidence
+			c.because("nothing_found", "it was due for review on %s and nothing uses the old name", r.ReviewAfter)
+			c.because("decision_stands", "it blocks in CI, which fails a change that removes it unless %s", retirementExit(r))
 		default:
 			c.because("nothing_found", "it was due for review on %s and nothing uses the old name", r.ReviewAfter)
 			c.Suggested = []string{"remove " + r.ID + " from retirements in " + config.ConfigFileName, "waypost sync --apply"}
@@ -526,7 +495,7 @@ func (e *evaluation) crutches() []Candidate {
 	}
 	committed := func(rel string) bool {
 		if e.changed == nil && e.git {
-			e.changed, _ = worktreeChanges(e.p.View.Repo)
+			e.changed, _ = uncommittedPaths(e.p.View.Repo)
 		}
 		file := e.p.View.Files[rel]
 		return e.changed != nil && file.Tracked && file.Clean && !e.changed[rel]
@@ -552,16 +521,23 @@ func (e *evaluation) crutches() []Candidate {
 			add("rule:"+r.ID, config.ConfigFileName, r.ReviewAfter, r.DropWhen, "remove rule "+r.ID+" from "+config.ConfigFileName, policy)
 		}
 	}
+	retire := func(subject string) string {
+		return cmp.Or(agentgov.RetireCommand(subject), fmt.Sprintf("remove %q from %s by hand", subject, config.ConfigFileName))
+	}
 	for _, s := range cfg.Skills {
-		if due(s.Kind, s.ReviewAfter) {
-			rel := config.CanonicalSkillsDir + "/" + s.ID + "/SKILL.md"
-			add("skill:"+s.ID, rel, s.ReviewAfter, s.DropWhen, "waypost skills retire "+s.ID, committed(rel))
+		switch rel := config.CanonicalSkillsDir + "/" + s.ID + "/SKILL.md"; {
+		case !due(s.Kind, s.ReviewAfter):
+		case s.Source == "repo":
+			add("skill:"+s.ID, rel, s.ReviewAfter, s.DropWhen, retire("skill:"+s.ID), committed(rel))
+		default:
+			// Only the registration is in this repository.
+			add("skill:"+s.ID, config.ConfigFileName, s.ReviewAfter, s.DropWhen, fmt.Sprintf("remove skill %q from %s", s.ID, config.ConfigFileName), policy)
 		}
 	}
 	for _, a := range cfg.Agents {
 		if due(a.Kind, a.ReviewAfter) {
 			rel := config.CanonicalAgentsDir + "/" + a.ID + ".md"
-			add("agent:"+a.ID, rel, a.ReviewAfter, a.DropWhen, "waypost skills retire "+a.ID+" --agent", committed(rel))
+			add("agent:"+a.ID, rel, a.ReviewAfter, a.DropWhen, retire("agent:"+a.ID), committed(rel))
 		}
 	}
 	return out
@@ -572,6 +548,7 @@ var asks = []struct{ code, question string }{
 	{"tracked_files", "The folder holds files that Git tracks. Is it a cache at all?"},
 	{"nested_repository", "The folder holds another Git repository. Does its history exist anywhere else?"},
 	{"not_ignored", "Is anything in this folder work that was never committed?"},
+	{"walk_incomplete", "What is in the part of this folder that could not be read?"},
 	{"local_cache", "Can this folder be rebuilt, and is nobody using it now?"},
 	{"uncommitted", "Should the uncommitted work in it be committed or dropped?"},
 	{"no_git", "Is there a copy of this anywhere else?"},
@@ -582,6 +559,8 @@ var asks = []struct{ code, question string }{
 	{"test_consumers", "Do its remaining tests protect anything that still ships?"},
 	{"legacy_consumers", "Can it go together with the old components that use it?"},
 	{"declared_dependents", "Do the components that declare it still need it?"},
+	{"policy_binding", "Should the policy entries that name it go too, or cover something else?"},
+	{"decision_stands", "Is the decision behind this block over? If so, supersede it in the change that removes the block."},
 	{"shared_files", "Which component should own the shared files?"},
 	{"named_by", "Do the files that name it still run?"},
 	{"graph_blind", "Does anything outside the import graph still load it?"},

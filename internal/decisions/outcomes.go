@@ -62,7 +62,11 @@ func (o Outcome) Live() bool { return o.Status == "open" || o.Status == "active"
 
 // Mechanical reports a remedy that a machine enforces.
 func (o Outcome) Mechanical() bool {
-	return o.RemedyKind == "check" || o.RemedyKind == "boundary" || o.RemedyKind == "retirement"
+	return o.Status == "mechanized" || mechanicalKind(o.RemedyKind)
+}
+
+func mechanicalKind(kind string) bool {
+	return kind == "check" || kind == "boundary" || kind == "retirement"
 }
 
 // Shared reports an outcome that may help other repositories.
@@ -83,22 +87,32 @@ type OutcomeLog struct {
 
 // ReadOutcomes never fails: the file is evidence, so a broken one is a note.
 func ReadOutcomes(view *repoview.View) OutcomeLog {
+	return ReadOutcomesWith(func(rel string, limit int) ([]byte, error) {
+		file, ok := view.Files[rel]
+		if !ok {
+			return nil, fs.ErrNotExist
+		}
+		if !file.Regular() {
+			return nil, errors.New(rel + " is not a regular file")
+		}
+		return view.Read(rel, limit)
+	})
+}
+
+// ReadOutcomesWith reads the two fixed paths and nothing else, so it needs no
+// list of the files around them.
+func ReadOutcomesWith(read func(rel string, limit int) ([]byte, error)) OutcomeLog {
 	log := OutcomeLog{Path: OutcomesFile}
-	_, first := view.Files[OutcomesFile]
-	_, second := view.Files[OtherOutcomesFile]
-	switch {
-	case first && second:
+	raw, err := read(OutcomesFile, MaxFileBytes)
+	other, otherErr := read(OtherOutcomesFile, MaxFileBytes)
+	switch missing := errors.Is(err, fs.ErrNotExist); {
+	case missing && errors.Is(otherErr, fs.ErrNotExist):
+		return log
+	case missing:
+		log.Path, raw, err = OtherOutcomesFile, other, otherErr
+	case !errors.Is(otherErr, fs.ErrNotExist):
 		log.Diagnostics = append(log.Diagnostics, OtherOutcomesFile+" is ignored, because "+OutcomesFile+" exists")
-	case second:
-		log.Path = OtherOutcomesFile
-	case !first:
-		return log
 	}
-	if !view.Files[log.Path].Regular() {
-		log.Diagnostics = append(log.Diagnostics, log.Path+" is not a regular file")
-		return log
-	}
-	raw, err := view.Read(log.Path, MaxFileBytes)
 	if err != nil {
 		log.Diagnostics = append(log.Diagnostics, brief(err.Error()))
 		return log
@@ -305,8 +319,13 @@ func AddOutcome(raw []byte, o Outcome) ([]byte, error) {
 	return encodeOutcomes(doc)
 }
 
-// CloseOutcome returns raw with the new status of one outcome.
-func CloseOutcome(raw []byte, id, status, remedyRef string) ([]byte, error) {
+// CloseOutcome returns raw with the new status of one outcome. An empty remedy
+// keeps what is there, except that a mechanized outcome with a new reference and
+// no mechanical kind becomes a check: the reference names what prevents it.
+func CloseOutcome(raw []byte, id, status, remedyKind, remedyRef string) ([]byte, error) {
+	if status == "mechanized" && remedyKind != "" && !mechanicalKind(remedyKind) {
+		return nil, fmt.Errorf("a mechanized outcome needs the remedy kind check, boundary or retirement, not %q", brief(remedyKind))
+	}
 	doc, list, err := outcomeNodes(raw)
 	if err != nil {
 		return nil, err
@@ -316,6 +335,12 @@ func CloseOutcome(raw []byte, id, status, remedyRef string) ([]byte, error) {
 			continue
 		}
 		set(item, "status", status)
+		if kind := field(item, "remedy_kind"); remedyKind == "" && status == "mechanized" && remedyRef != "" && (kind == nil || !mechanicalKind(kind.Value)) {
+			remedyKind = "check"
+		}
+		if remedyKind != "" {
+			set(item, "remedy_kind", remedyKind)
+		}
 		if remedyRef != "" {
 			set(item, "remedy_ref", remedyRef)
 		}
@@ -337,6 +362,9 @@ func outcomeNodes(raw []byte) (doc, list *yaml.Node, err error) {
 	if err := yaml.Unmarshal(raw, doc); err != nil {
 		return nil, nil, err
 	}
+	if indirect(doc) {
+		return nil, nil, errors.New("repair the file first: write each outcome in full, without YAML aliases or merge keys")
+	}
 	root := doc.Content[0]
 	list = field(root, "outcomes")
 	if list == nil || list.Kind != yaml.SequenceNode {
@@ -346,10 +374,13 @@ func outcomeNodes(raw []byte) (doc, list *yaml.Node, err error) {
 		}
 		*list = yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	}
-	if slices.ContainsFunc(list.Content, func(item *yaml.Node) bool { return item.Kind != yaml.MappingNode }) {
-		return nil, nil, errors.New("repair the file first: write each outcome in full, without YAML aliases")
-	}
 	return doc, list, nil
+}
+
+// indirect reports an alias or a merge key anywhere below node. An edit sees
+// only what is written in place, so it could change or lose what they stand for.
+func indirect(node *yaml.Node) bool {
+	return node.Kind == yaml.AliasNode || node.Tag == "!!merge" || slices.ContainsFunc(node.Content, indirect)
 }
 
 func encodeOutcomes(doc *yaml.Node) ([]byte, error) {

@@ -322,7 +322,7 @@ func markdownBlocks(body string) []markdownBlock {
 // and returns the offsets of the text between them.
 func codeSpans(text string) [][2]int {
 	var out [][2]int
-	unmatched := make(map[int]bool)
+	code := spans{text: text}
 	for n := 0; n < len(text); {
 		if text[n] == '\\' {
 			n += 2
@@ -334,7 +334,7 @@ func codeSpans(text string) [][2]int {
 			continue
 		}
 		n += size
-		if end := spanEnd(text, n, size, unmatched); end >= 0 {
+		if end := code.end(n, size); end >= 0 {
 			out = append(out, [2]int{n, end})
 			n = end + size
 		}
@@ -342,24 +342,39 @@ func codeSpans(text string) [][2]int {
 	return out
 }
 
-// spanEnd returns where the run of backticks that closes a span begins, or -1.
-// unmatched remembers the lengths that no later run has, which keeps a pass
-// over a long page linear.
-func spanEnd(text string, from, size int, unmatched map[int]bool) int {
-	for end := from; !unmatched[size]; {
-		next := strings.IndexByte(text[end:], '`')
-		if next < 0 {
-			unmatched[size] = true
-			break
+// spans finds the ends of code spans in one text. It lists every run of
+// backticks once, by length, and each lookup moves a cursor forward, so a pass
+// is linear however many lengths have no partner.
+type spans struct {
+	text string
+	runs map[int][]int
+}
+
+// end returns where the run of size backticks that closes a span begins, or -1.
+// Lookups must not move backwards, and from must follow a whole run.
+func (s *spans) end(from, size int) int {
+	if s.runs == nil {
+		s.runs = make(map[int][]int)
+		for n := 0; ; {
+			next := strings.IndexByte(s.text[n:], '`')
+			if next < 0 {
+				break
+			}
+			n += next
+			run := backticks(s.text[n:])
+			s.runs[run] = append(s.runs[run], n)
+			n += run
 		}
-		end += next
-		closing := backticks(text[end:])
-		if closing == size {
-			return end
-		}
-		end += closing
 	}
-	return -1
+	left := s.runs[size]
+	for len(left) > 0 && left[0] < from {
+		left = left[1:]
+	}
+	s.runs[size] = left
+	if len(left) == 0 {
+		return -1
+	}
+	return left[0]
 }
 
 func backticks(text string) int { return len(text) - len(strings.TrimLeft(text, "`")) }

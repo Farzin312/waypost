@@ -17,16 +17,7 @@ func LinkInside(rel, target string) bool {
 }
 
 func (t *Transaction) realParents(rel string) error {
-	for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
-		info, err := t.root.Lstat(dir)
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("%q has an unsafe parent %q", rel, dir)
-		}
-	}
-	return nil
+	return repopath.CheckParents(t.root, rel)
 }
 
 // RemoveEmptyDirs removes directories left empty by a committed transaction.

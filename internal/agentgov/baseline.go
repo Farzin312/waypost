@@ -124,12 +124,13 @@ func (b *Baseline) Expansion(next *Baseline) int {
 
 // NewDebt counts the entries of next that b does not allow, except those under a
 // word limit that the trusted policy did not have yet. A ratchet starts from
-// where the guidance is on the day the limit is set.
-func (b *Baseline) NewDebt(next *Baseline, trusted, limits config.AgentsPolicyConfig) int {
+// where the guidance is on the day the limit is set, so such an entry may record
+// at most the words that the trusted tree holds.
+func (b *Baseline) NewDebt(next *Baseline, trusted, limits config.AgentsPolicyConfig, tree *Inventory) int {
 	if next == nil {
 		return 0
 	}
-	kept := *next
+	words, kept := tree.budgetWords(), *next
 	kept.Entries = slices.DeleteFunc(slices.Clone(next.Entries), func(e BaselineEntry) bool {
 		if e.Code != budgetCode {
 			return false
@@ -141,9 +142,21 @@ func (b *Baseline) NewDebt(next *Baseline, trusted, limits config.AgentsPolicyCo
 		case guidanceSubject:
 			old, now = trusted.MaxGuidanceWords, limits.MaxGuidanceWords
 		}
-		return old == nil && now != nil
+		return old == nil && now != nil && e.Measure <= words[e.Fingerprint]
 	})
 	return b.Expansion(&kept)
+}
+
+// Inflated counts the word entries that record more than the tree holds, which
+// includes entries for an agent it does not have.
+func (b *Baseline) Inflated(tree *Inventory) int {
+	n, words := 0, tree.budgetWords()
+	for _, e := range b.Entries {
+		if e.Code == budgetCode && e.Measure > words[e.Fingerprint] {
+			n++
+		}
+	}
+	return n
 }
 
 // CurrentBaseline records only ratchetable findings, with actual (not excess) measures.

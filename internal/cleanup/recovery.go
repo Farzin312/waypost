@@ -2,28 +2,26 @@ package cleanup
 
 import (
 	"bytes"
-	"context"
 	"fmt"
-	"os"
-	"os/exec"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Farzin312/waypost/internal/gitdiff"
 	"github.com/Farzin312/waypost/internal/repoview"
 )
 
-const remoteTimeout = 8 * time.Second
-
 // Recovery says whether an archive tag could bring the files back.
 type Recovery struct {
 	Tag    string `json:"tag,omitempty"`
 	Commit string `json:"commit,omitempty"`
-	// State is verified, behind, missing, none, or moved when the remote has the
-	// tag on another commit.
+	// State is verified, behind, missing, none, uncommitted when the files hold
+	// work that no commit has, or moved when the remote has the tag on another
+	// commit.
 	State string `json:"state"`
 	// Remote is pushed, local-only, moved, no-remote or unknown.
 	Remote  string `json:"remote,omitempty"`
@@ -41,6 +39,8 @@ func (r Recovery) String() string {
 		return "the tag " + r.Tag + " does not exist here"
 	case "behind":
 		return fmt.Sprintf("the tag %s is behind (%d changed file(s), %d later commit(s))", r.Tag, r.Changed, r.Commits)
+	case "uncommitted":
+		return "the tag " + r.Tag + " cannot hold the uncommitted work"
 	}
 	text := "the tag " + r.Tag + " holds every file"
 	switch r.Remote {
@@ -61,7 +61,6 @@ type archive struct {
 	commit  string
 	files   map[string]repoview.File
 	touched map[string][]string // file to the commits after the tag
-	remote  string
 	err     error
 }
 
@@ -102,14 +101,11 @@ func (e *evaluation) recovery(t *target) {
 		t.because("not_archived", "%s", r)
 		return
 	}
+	if t.has("uncommitted") {
+		r.State = "uncommitted"
+		return
+	}
 	r.State = "verified"
-	if a.remote == "" {
-		a.remote = remoteTag(e.p.View.Repo, r.Tag, a.commit)
-	}
-	if r.Remote = a.remote; r.Remote == "moved" {
-		r.State = "moved"
-		t.because("tag_moved", "%s", r)
-	}
 }
 
 func (e *evaluation) archive(tag string) *archive {
@@ -148,102 +144,17 @@ func (e *evaluation) archive(tag string) *archive {
 	return a
 }
 
-// remoteTag asks the remote for one tag. It never waits for a password, and an
-// answer that does not come is reported as unknown.
-func remoteTag(repo, tag, commit string) string {
-	raw, err := gitdiff.Git(repo, "remote")
-	remotes := strings.Fields(string(raw))
-	if err != nil {
-		return "unknown"
-	}
-	if len(remotes) == 0 {
-		return "no-remote"
-	}
-	remote := remotes[0]
-	if slices.Contains(remotes, "origin") {
-		remote = "origin"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), remoteTimeout)
-	defer cancel()
-	ref := "refs/tags/" + tag
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-C", repo, "ls-remote", "--tags", "--", remote, ref, ref+"^{}")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "SSH_ASKPASS=true", "GIT_OPTIONAL_LOCKS=0",
-		"GIT_ALLOW_PROTOCOL=file:git:http:https:ssh", "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oConnectTimeout=5")
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
-	if err != nil {
-		return "unknown"
-	}
-	found, peeled := "", ""
-	for line := range strings.SplitSeq(string(out), "\n") {
-		sha, name, _ := strings.Cut(strings.TrimSpace(line), "\t")
-		switch name {
-		case ref:
-			found = sha
-		case ref + "^{}":
-			peeled = sha
-		}
-	}
-	switch {
-	case found == "":
-		return "local-only"
-	case found == commit || peeled == commit:
-		return "pushed"
-	}
-	return "moved"
-}
-
-func worktreeChanges(repo string) (map[string]bool, error) {
-	changed, err := gitdiff.WorktreeChanges(repo)
-	if err != nil {
-		return nil, fmt.Errorf("list changed files: %w", err)
-	}
-	return changed, nil
-}
-
-// named looks for the folder in scripts, workflows and settings, which use it
-// without an import. Prose that mentions it is only reported.
-func (e *evaluation) named(t *target) {
-	root := path.Clean(t.Path)
-	if !e.git || root == "." || root == "" || len(t.files) == 0 {
-		return
-	}
-	// A bare word such as web is everywhere, so it counts as a path only before
-	// a slash or between quotes.
-	end := `(/|[^A-Za-z0-9_-]|$)`
-	pattern := `(^|[^A-Za-z0-9_./-])(\.{0,2}/)*` + regexp.QuoteMeta(root)
-	if !strings.Contains(root, "/") {
-		pattern = `(` + pattern + `/|["'](\./)?` + regexp.QuoteMeta(root) + `["'])`
-	} else {
-		pattern += end
-	}
-	raw, err := gitdiff.Git(e.p.View.Repo, "grep", "-l", "-z", "-I", "-E", "--no-color", "--no-textconv", "-e", pattern, "--", ".")
-	if err != nil {
-		if err.Error() != "exit status 1" { // 1 means that nothing matched
-			t.because("named_by", "the files that may name it could not be searched: %v", err)
-		}
-		return
-	}
-	var users, pages []string
-	for field := range bytes.SplitSeq(raw, []byte{0}) {
-		rel := string(field)
-		switch base := path.Base(rel); {
-		case rel == "" || t.inside(rel) || strings.HasPrefix(rel, ".waypost") || base == ".gitignore" || base == ".gitattributes" || base == "CODEOWNERS":
-		case slices.Contains([]string{".md", ".mdx", ".txt", ".rst"}, strings.ToLower(path.Ext(rel))):
-			pages = append(pages, rel)
-		case e.stages[e.p.Map.PrimaryOwner(rel)] == "":
-			users = append(users, rel)
-		}
-	}
-	if n := len(users); n > 0 {
-		t.because("named_by", "%d active file(s) name it without importing it: %s", n, strings.Join(users[:min(n, maxListed)], ", "))
-	}
-	if n := len(pages); n > 0 {
-		t.CoverageGaps = append(t.CoverageGaps, fmt.Sprintf("%d page(s) mention it and would need an edit: %s", n, strings.Join(pages[:min(n, maxListed)], ", ")))
-	}
-}
-
 var unsafeTag = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
+
+// printable reports whether every word survives being printed and pasted. A
+// command with an invisible character in it would name another path.
+func printable(words ...string) bool {
+	return !slices.ContainsFunc(words, func(word string) bool {
+		return !utf8.ValidString(word) || strings.ContainsFunc(word, func(r rune) bool {
+			return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == 0x2028 || r == 0x2029
+		})
+	})
+}
 
 // suggest prints what a person could run. Nothing is executed.
 func (e *evaluation) suggest(t *target) {
@@ -251,7 +162,14 @@ func (e *evaluation) suggest(t *target) {
 	if next == AskOwner {
 		next = t.recommended
 	}
-	if !e.git || len(t.files) == 0 || t.Recovery == nil {
+	if !e.git || len(t.files) == 0 || t.Recovery == nil || t.has("uncommitted") {
+		return
+	}
+	if next != ArchiveToTag && next != SafeToPrune {
+		return
+	}
+	if !printable(t.ID, t.Path, t.Recovery.Tag) {
+		t.Suggested = append(t.Suggested, fmt.Sprintf("handle %q by hand: its name holds a character that a terminal does not show, so no command is printed", t.ID))
 		return
 	}
 	switch next {

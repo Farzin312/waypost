@@ -46,7 +46,8 @@ func checkGovernance(target, head, prior *project.Snapshot, ci bool, now time.Ti
 				preflight = append(preflight, fmt.Sprintf("PR downgraded agents_policy.mode from %s to %s", old.Mode, next.Mode))
 			}
 			if hasHead {
-				for _, change := range old.LoosenedWordLimits(previous.AgentsPolicy, &next) {
+				started := previous.GovernanceLimits()
+				for _, change := range old.LoosenedLimits(&started, &next) {
 					preflight = append(preflight, "PR "+change)
 				}
 			}
@@ -58,6 +59,7 @@ func checkGovernance(target, head, prior *project.Snapshot, ci bool, now time.Ti
 				preflight = append(preflight, fmt.Sprintf("trusted target agent baseline: %v", err))
 			} else {
 				report.ApplyBaseline(allowance)
+				tree := agentgov.Scan(target.View)
 				paths := []string{old.Baseline}
 				if next.Mode == "ratchet" && !slices.Contains(paths, next.Baseline) {
 					paths = append(paths, next.Baseline)
@@ -68,13 +70,20 @@ func checkGovernance(target, head, prior *project.Snapshot, ci bool, now time.Ti
 					case errors.Is(err, fs.ErrNotExist):
 					case err != nil:
 						preflight = append(preflight, fmt.Sprintf("candidate agent baseline %q: %v", rel, err))
-					case allowance.NewDebt(candidate, old, next) > 0:
+					case allowance.NewDebt(candidate, old, next, tree) > 0:
 						preflight = append(preflight, fmt.Sprintf("candidate agent baseline %q expands the trusted target baseline", rel))
 					}
 				}
 			}
 		}
 		reports = append(reports, report)
+	}
+	// A ratchet that starts here has no trusted baseline to compare with, but its
+	// first one still cannot record more words than there are.
+	if limits := cfg.GovernanceLimits(); ci && prior != nil && prior.Config().GovernanceLimits().Mode != "ratchet" && limits.Mode == "ratchet" {
+		if first, err := agentgov.ReadBaseline(head.View, limits.Baseline); err == nil && first.Inflated(inventory) > 0 {
+			preflight = append(preflight, fmt.Sprintf("candidate agent baseline %q records more words than the guidance holds", limits.Baseline))
+		}
 	}
 	var live []string
 	var findings, grandfathered int

@@ -17,6 +17,7 @@ const (
 	maxDefinitionBytes = 512 << 10
 	maxInventoryBytes  = 16 << 20
 	maxDefinitions     = 4096
+	maxSkillPages      = 4096
 )
 
 type Inventory struct {
@@ -31,11 +32,12 @@ type Inventory struct {
 	unmirrored  []Mirror
 	pages       []page
 	unread      string // the first guidance page left out of pages
+	skillPages  int    // supporting pages read so far
 	// codexSandbox lists the Codex agent files that set sandbox_mode.
 	codexSandbox []string
-	// deadLinks stays apart from findings, which decide whether a repository
-	// has an inventory at all.
-	deadLinks []Finding
+	// deadLinks and instructions stay apart from findings, which decide whether
+	// a repository has an inventory at all.
+	deadLinks, instructions []Finding
 }
 
 // Mirror is a relative link that exposes a canonical definition to Claude Code.
@@ -278,8 +280,12 @@ func (i *Inventory) scanReferences(d *definition) {
 			return
 		}
 		file := i.view.Files[rel]
-		if path.Ext(rel) != ".md" || !file.Regular() {
+		if !markdownFile(rel) || !file.Regular() {
 			continue
+		}
+		if i.skillPages++; i.skillPages > maxSkillPages {
+			i.markUnread(rel)
+			return
 		}
 		if file.Size > maxDefinitionBytes || file.Size > int64(i.remaining) {
 			i.scanError(rel, "reference or inventory exceeds the scan limit")
@@ -296,43 +302,55 @@ func (i *Inventory) scanReferences(d *definition) {
 	}
 }
 
-// scanSkillPages reads the Markdown of a skill that lies outside references/,
-// such as reference/ or examples/. It runs after everything that can block, so a
-// large page here is unread but never stops a check that worked before.
+// scanSkillPages reads every other Markdown page in the skill folders, whatever
+// its folder or the state of its SKILL.md. A symlink there can lead to any text,
+// so it counts as unread. It runs after everything that can block: an unread
+// page here fails a word limit and nothing else.
 func (i *Inventory) scanSkillPages() {
-	for _, name := range sortedKeys(i.definitions) {
-		d := i.definitions[name]
-		if d.Category != "skill" || d.err != "" || !strings.HasPrefix(d.Path, config.CanonicalSkillsDir+"/") {
+	have := make(map[string]bool, len(i.pages))
+	for _, p := range i.pages {
+		have[p.path] = true
+	}
+	const root = config.CanonicalSkillsDir + "/"
+	start, _ := slices.BinarySearch(i.paths, root)
+	for _, rel := range i.paths[start:] {
+		inside, ok := strings.CutPrefix(rel, root)
+		if !ok {
+			return
+		}
+		file := i.view.Files[rel]
+		if file.Mode == "120000" {
+			i.markUnread(rel)
 			continue
 		}
-		dir := path.Dir(d.Path) + "/"
-		start, _ := slices.BinarySearch(i.paths, dir)
-		for _, rel := range i.paths[start:] {
-			inside, ok := strings.CutPrefix(rel, dir)
-			if !ok {
-				break
-			}
-			file := i.view.Files[rel]
-			if rel == d.Path || path.Ext(rel) != ".md" || !file.Regular() || strings.HasPrefix(inside, "references/") ||
-				strings.HasPrefix(inside, ".") || strings.Contains(inside, "/.") {
-				continue
-			}
-			if file.Size > maxDefinitionBytes || file.Size > int64(i.remaining) {
-				i.markUnread(rel)
-				continue
-			}
-			raw, err := i.view.Read(rel, maxDefinitionBytes)
-			if err != nil {
-				i.markUnread(rel)
-				continue
-			}
-			i.remaining -= len(raw)
-			d.hidden = appendHidden(d.hidden, rel, string(raw))
-			i.addPage(page{path: rel, owner: name, text: string(raw), skillDir: path.Dir(d.Path), reference: true, sample: sampleGuidance(rel)})
+		id, _, nested := strings.Cut(inside, "/")
+		if !nested || have[rel] || !markdownFile(rel) || !file.Regular() {
+			continue
 		}
-		i.definitions[name] = d
+		if i.skillPages++; i.skillPages > maxSkillPages {
+			i.markUnread(rel)
+			return
+		}
+		if file.Size > maxDefinitionBytes || file.Size > int64(i.remaining) {
+			i.markUnread(rel)
+			continue
+		}
+		raw, err := i.view.Read(rel, maxDefinitionBytes)
+		if err != nil {
+			i.markUnread(rel)
+			continue
+		}
+		i.remaining -= len(raw)
+		name := key("skill", id)
+		if d, ok := i.definitions[name]; ok {
+			d.hidden = appendHidden(d.hidden, rel, string(raw))
+			i.definitions[name] = d
+		}
+		i.addPage(page{path: rel, owner: name, text: string(raw), skillDir: root + id, reference: true, sample: sampleGuidance(rel)})
 	}
 }
+
+func markdownFile(rel string) bool { return strings.EqualFold(path.Ext(rel), ".md") }
 
 func (i *Inventory) validateMirror(rel, expected string, exists bool) {
 	if e := i.view.Files[rel]; e.Mode == "120000" && (i.remaining <= 0 || e.Size > int64(i.remaining)) {

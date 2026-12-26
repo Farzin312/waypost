@@ -79,17 +79,20 @@ func (m metadata) record(rel, title string) Record {
 	}
 	replaces, changes := folded("supersedes"), folded(amends)
 	var guards []string
+	named := make(map[string]bool)
 	for _, item := range folded(guard) {
 		for part := range strings.SplitSeq(item, ",") {
-			if part = unquote(part); part != "" {
+			if part = unquote(part); part != "" && !named[part] {
+				named[part] = true
 				guards = append(guards, part)
 			}
 		}
 	}
+	extra := max(0, len(guards)-maxGuards)
 	return Record{
 		ID: m.text("id"), Title: title, Status: m.text("status"), Date: m.text("date"), Lens: m.text("lens"),
 		Scope: m["scope"], ReopenWhen: m.text("reopen_when"), Learned: m.text("learned"), Supersedes: strings.Join(replaces, ", "), Path: rel,
-		Amends: strings.Join(changes, ", "), Guard: guards,
+		Amends: strings.Join(changes, ", "), Guard: guards[:len(guards)-extra], extraGuards: extra,
 		replaces: replaces, replacedBy: m[supersededBy], changes: changes,
 	}
 }

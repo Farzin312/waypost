@@ -403,6 +403,7 @@ func (r *ReviewOutput) bound() ([]byte, error) {
 		}
 	}
 	for {
+		dropUnlisted(r.LegacyComponents, r.DirectComponents, r.TransitiveDependents)
 		var raw bytes.Buffer
 		if err := writeJSON(&raw, r); err != nil || raw.Len() <= reviewBytes {
 			return raw.Bytes(), err

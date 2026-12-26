@@ -38,6 +38,10 @@ type hiddenText struct {
 	char rune
 }
 
+func (h hiddenText) finding(subject string) Finding {
+	return newFinding("hidden_text", subject, h.path, fmt.Sprintf("%s:%d hides U+%04X, which an agent reads and a reviewer cannot see", h.path, h.line, h.char), 1, false)
+}
+
 // appendHidden records the first hidden character in a file. Zero-width joiners
 // stay legal because emoji and several scripts need them. Tag characters are
 // legal only inside a complete emoji flag, which names a region in 3 to 6 of them.
@@ -54,7 +58,7 @@ func appendHidden(out []hiddenText, rel, text string) []hiddenText {
 			flagEnd = n + len(emojiFlag.FindString(text[n:]))
 		case c >= 0xE0000 && c <= 0xE007F:
 			return append(out, hiddenText{rel, line, c})
-		case c >= 0x202A && c <= 0x202E, c >= 0x2066 && c <= 0x2069, c == 0x200B, c == 0x2060, c == 0xFEFF && n > 0:
+		case c == 0, c >= 0x202A && c <= 0x202E, c >= 0x2066 && c <= 0x2069, c == 0x200B, c == 0x2060, c == 0xFEFF && n > 0:
 			return append(out, hiddenText{rel, line, c})
 		}
 	}
@@ -81,7 +85,7 @@ var (
 
 func (d *definition) parse(raw []byte, view *repoview.View) {
 	d.digest = fmt.Sprintf("%x", sha256.Sum256(raw))
-	d.words = len(strings.Fields(string(raw)))
+	d.words = countWords(string(raw))
 	d.lines = bytes.Count(raw, []byte{'\n'})
 	if len(raw) != 0 && raw[len(raw)-1] != '\n' {
 		d.lines++

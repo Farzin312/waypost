@@ -106,7 +106,7 @@ func TestOutcomesRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err = CloseOutcome(next, "stale-cache-1", "mechanized", "cache-check")
+	next, err = CloseOutcome(next, "stale-cache-1", "mechanized", "", "cache-check")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestOutcomesRoundTrip(t *testing.T) {
 	if _, err := AddOutcome(next, list[0]); err == nil {
 		t.Error("added an id twice")
 	}
-	if _, err := CloseOutcome(next, "nobody", "retired", ""); err == nil {
+	if _, err := CloseOutcome(next, "nobody", "retired", "", ""); err == nil {
 		t.Error("closed an unknown outcome")
 	}
 }
@@ -162,7 +162,7 @@ func TestMalformedOutcomes(t *testing.T) {
 		if tc.text == "" {
 			continue // a new file starts from nothing
 		}
-		if _, err := CloseOutcome([]byte(tc.text), "slow-build", "retired", ""); err == nil {
+		if _, err := CloseOutcome([]byte(tc.text), "slow-build", "retired", "", ""); err == nil {
 			t.Errorf("%s: edited a file that has to be repaired", name)
 		}
 	}

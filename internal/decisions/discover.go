@@ -46,6 +46,7 @@ type Record struct {
 	// The links as written, one per list item, so that a comma inside an item
 	// is not mistaken for a separator.
 	replaces, replacedBy, changes []string
+	extraGuards                   int // named beyond maxGuards
 }
 
 // Superseded also recognizes the common "superseded by ADR-0002" form.

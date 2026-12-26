@@ -195,7 +195,7 @@ func maskExamples(text string, comment bool) (string, bool) {
 			}
 		}
 	}
-	unmatched := make(map[int]bool)
+	code := spans{text: text}
 	for n := 0; n < len(text); {
 		if comment {
 			end := strings.Index(text[n:], "-->")
@@ -211,7 +211,7 @@ func maskExamples(text string, comment bool) (string, bool) {
 		switch {
 		case size > 0:
 			n += size
-			if end := spanEnd(text, n, size, unmatched); end >= 0 {
+			if end := code.end(n, size); end >= 0 {
 				blank(n, end)
 				n = end + size
 			}

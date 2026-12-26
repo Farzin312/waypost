@@ -361,6 +361,7 @@ package tools. Findings exit successfully and operational errors exit with code 
 waypost cleanup                     # archived parts and rules past their review date
 waypost cleanup --id web-game       # one component
 waypost cleanup --local-dir .next   # a cache outside Git
+waypost cleanup --offline           # do not ask the remote about archive tags
 ```
 
 `cleanup` never deletes anything. It says what to keep, what is safe to remove, what

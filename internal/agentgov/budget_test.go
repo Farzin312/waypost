@@ -22,11 +22,14 @@ func TestSkillFoldersAreReadWhole(t *testing.T) {
 	put(t, root, ".agents/skills/a/reference/x.md", words(10))
 	put(t, root, ".agents/skills/a/references/deep/y.md", words(20))
 	put(t, root, ".agents/skills/a/guides/z.md", words(40))
-	put(t, root, ".agents/skills/a/guides/.draft/hidden.md", words(1000))
+	put(t, root, ".agents/skills/a/.more/review.md", words(80))
+	put(t, root, ".agents/skills/a/guides/UPPER.MD", words(160))
+	put(t, root, ".agents/skills/a/references/ALSO.Md", words(320))
+	put(t, root, ".agents/skills/broken/notes.md", words(640)) // no SKILL.md
 	put(t, root, ".agents/skills/a/guides/data.json", words(1000))
 	put(t, root, ".claude/skills/a/reference/x.md", words(1000))
 	got := Scan(worktree(t, root)).Reading()
-	if got.References-base.References != 70 || got.Skills != base.Skills || got.Total()-base.Total() != 70 {
+	if got.References-base.References != 1270 || got.Skills != base.Skills || got.Total()-base.Total() != 1270 {
 		t.Fatalf("reading %+v, was %+v", got, base)
 	}
 }
@@ -282,6 +285,8 @@ func TestScannersAreLinear(t *testing.T) {
 				inlineCrutches(text)
 				prohibitions(text)
 				(&Report{}).grounded(text)
+				codeSpans(text)
+				maskExamples(text, false)
 			})
 		}
 		small, large := run(8<<10), run(32<<10)

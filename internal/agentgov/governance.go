@@ -198,7 +198,7 @@ func (i *Inventory) Evaluate(cfg *config.Config, cm *compmap.Map, now time.Time,
 	r.compareTriggers(triggers, &work)
 	i.stackFindings(&r, cfg, registered)
 	i.codexFindings(&r, registered)
-	r.Findings = append(r.Findings, i.deadLinks...)
+	r.Findings = append(append(r.Findings, i.instructions...), i.deadLinks...)
 	r.Reading = i.Reading()
 	i.readingFindings(&r, limits.MaxSkillWords)
 	i.budgetFindings(&r, limits)
@@ -359,7 +359,7 @@ func (r *Report) checkDefinition(name string, d definition, m metadata, managed 
 		r.add("scar_tissue", name, "", "move repeated prohibitions or styling literals into a test, contract, or reference", max(d.colorCount, d.prohibitionCount), true)
 	}
 	for _, h := range d.hidden {
-		r.add("hidden_text", name, h.path, fmt.Sprintf("%s:%d hides U+%04X, which an agent reads and a reviewer cannot see", h.path, h.line, h.char), 1, false)
+		r.Findings = append(r.Findings, h.finding(name))
 	}
 	for _, ref := range d.invalidReferences {
 		r.add("invalid_definition", name, ref, fmt.Sprintf("%s reference %q must name a regular file under references/", d.Path, ref), 1, false)

@@ -280,6 +280,11 @@ func (t *Transaction) commit() error {
 			return fmt.Errorf("invalid policy publication %q", item.Path)
 		}
 		seen[item.Path] = true
+		// Recovery refuses a linked folder too, so one must stop the write before
+		// the journal exists.
+		if err := t.realParents(item.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	if err := t.expect(); err != nil {
 		return err

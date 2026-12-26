@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Farzin312/waypost/internal/compmap"
+	"github.com/Farzin312/waypost/internal/repoview"
 )
 
 // amendmentNote starts the explanation after a reference, as in "0008 (adds one
@@ -60,52 +61,95 @@ func (x *Index) Amenders(r Record) []Record {
 	return out
 }
 
+const (
+	maxGuards     = 32  // per record
+	maxGuardGlobs = 256 // different patterns, each compared with every file
+)
+
 var guardName = regexp.MustCompile(`^[A-Za-z0-9_][^\s,;()]*$`)
 
 // MissingGuards lists the guards that name nothing in this repository. known
 // recognizes the IDs of checks and rules. A guard written as a sentence is a
-// note, so it is not looked up.
+// note and a web address is somewhere else, so neither is looked up.
 func (x *Index) MissingGuards(known func(id string) bool) []Finding {
 	var out []Finding
+	files := guardFiles{view: x.view, globs: make(map[string]bool)}
 	for _, r := range x.records {
 		if r.Superseded() {
 			continue
+		}
+		add := func(format string, args ...any) {
+			out = append(out, Finding{Code: "decision_guard_missing", Path: r.Path, Subject: r.Name(), Message: fmt.Sprintf(format, args...)})
 		}
 		for _, name := range r.Guard {
 			ref := unquote(name)
 			if m := recordLink.FindStringSubmatch(ref); m != nil {
 				ref = m[1]
 			}
-			if !guardName.MatchString(strings.TrimPrefix(strings.TrimPrefix(ref, "./"), ".")) || known(ref) || x.exists(ref, path.Dir(r.Path)) {
+			if strings.Contains(ref, "://") || !guardName.MatchString(strings.TrimLeft(ref, "./")) || known(ref) || files.exist(ref, path.Dir(r.Path)) {
 				continue
 			}
-			out = append(out, Finding{Code: "decision_guard_missing", Path: r.Path, Subject: r.Name(),
-				Message: fmt.Sprintf("is guarded by %q, which is not a check, rule or file here; correct it, or say that nothing guards the decision now", ref)})
+			add("is guarded by %q, which is not a check, rule or file here; correct it, or say that nothing guards the decision now", ref)
 		}
+		if r.extraGuards > 0 {
+			add("names %d more guards than the %d that are looked up; keep those that would fail if the decision were broken", r.extraGuards, maxGuards)
+		}
+	}
+	if n := len(files.globs); n > maxGuardGlobs {
+		out = append(out, Finding{Code: "decision_guard_missing", Path: x.records[0].Path, Subject: "guards",
+			Message: fmt.Sprintf("the decisions name more than %d different patterns as guards, and the rest were not looked up; name files instead", maxGuardGlobs)})
 	}
 	return out
 }
 
-// exists accepts a file, a directory or a glob, with an optional test name after
-// "#" or "::".
-func (x *Index) exists(ref, dir string) bool {
+// guardFiles answers what exists in the tree. Folders are listed once, and each
+// pattern is compared with the files once.
+type guardFiles struct {
+	view  *repoview.View
+	dirs  map[string]bool
+	globs map[string]bool
+}
+
+// exist accepts a file, a folder or a glob, from the root or from the folder of
+// the record, with an optional test name after "#" or "::".
+func (g *guardFiles) exist(ref, dir string) bool {
 	ref, _, _ = strings.Cut(ref, "#")
 	ref, _, _ = strings.Cut(ref, "::")
-	ref = strings.TrimSuffix(ref, "/")
-	if ref == "" {
+	if ref = strings.TrimSuffix(ref, "/"); ref == "" {
 		return false
+	}
+	if g.dirs == nil {
+		g.dirs = make(map[string]bool)
+		for rel := range g.view.Files {
+			for parent := path.Dir(rel); parent != "." && !g.dirs[parent]; parent = path.Dir(parent) {
+				g.dirs[parent] = true
+			}
+		}
 	}
 	candidates := []string{path.Clean(ref), path.Join(dir, ref)}
 	for _, rel := range candidates {
-		if _, ok := x.view.Files[rel]; ok {
+		if _, ok := g.view.Files[rel]; ok || g.dirs[rel] {
 			return true
 		}
 	}
-	globs := compmap.CompileGlobs([]string{candidates[0], candidates[0] + "/**"})
-	for rel := range x.view.Files {
-		if strings.HasPrefix(rel, candidates[0]+"/") || strings.HasPrefix(rel, candidates[1]+"/") || compmap.MatchCompiled(globs, rel) {
-			return true
+	return strings.ContainsAny(ref, "*?[") && slices.ContainsFunc(candidates, g.matches)
+}
+
+func (g *guardFiles) matches(pattern string) bool {
+	found, done := g.globs[pattern]
+	if done {
+		return found
+	}
+	if len(g.globs) >= maxGuardGlobs {
+		g.globs["\x00"] = true // over the limit, which one finding reports
+		return true
+	}
+	globs := compmap.CompileGlobs([]string{pattern, pattern + "/**"})
+	for rel := range g.view.Files {
+		if found = compmap.MatchCompiled(globs, rel); found {
+			break
 		}
 	}
-	return false
+	g.globs[pattern] = found
+	return found
 }

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Farzin312/waypost/internal/decisions"
 	"github.com/Farzin312/waypost/internal/gitdiff"
+	"github.com/Farzin312/waypost/internal/repopath"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/repowrite"
 )
@@ -73,11 +75,10 @@ func outcomesList(args []string, w io.Writer) error {
 	if len(rest) > 0 || *format != "text" && *format != "json" {
 		return errors.New("invalid outcomes list arguments")
 	}
-	view, err := workingView(*dir)
+	log, err := readOutcomes(*dir)
 	if err != nil {
 		return err
 	}
-	log := decisions.ReadOutcomes(view)
 	out := OutcomesOutput{SchemaVersion: "1", Path: log.Path, Outcomes: []decisions.Outcome{}, Diagnostics: log.Diagnostics}
 	for _, o := range log.Outcomes {
 		if *open && !o.Live() {
@@ -112,12 +113,15 @@ func outcomesList(args []string, w io.Writer) error {
 	return nil
 }
 
-func workingView(dir string) (*repoview.View, error) {
-	abs, err := filepath.Abs(dir)
+// readOutcomes opens the two fixed files. Listing the folder first could take
+// minutes where there is no Git index to ask, such as a home folder.
+func readOutcomes(dir string) (decisions.OutcomeLog, error) {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, err
+		return decisions.OutcomeLog{}, err
 	}
-	return repoview.Working(abs)
+	defer root.Close()
+	return decisions.ReadOutcomesWith(func(rel string, limit int) ([]byte, error) { return repopath.ReadRoot(root, rel, limit) }), nil
 }
 
 // outcomeLine is one outcome in the words an agent needs before it repeats it.
@@ -188,6 +192,7 @@ func outcomesClose(args []string, w io.Writer) error {
 	f := flag.NewFlagSet("outcomes close", flag.ContinueOnError)
 	dir := f.String("dir", ".", "repository root directory")
 	status := f.String("status", "", "mechanized, graduated or retired")
+	kind := f.String("remedy-kind", "", strings.Join(decisions.OutcomeRemedies, ", ")+" (default: keep it, or check when a mechanized outcome gets a --remedy-ref)")
 	ref := f.String("remedy-ref", "", "the check, page or commit that holds the remedy")
 	rest, err := parseMixed(f, args, w)
 	if err != nil {
@@ -204,7 +209,7 @@ func outcomesClose(args []string, w io.Writer) error {
 		for _, o := range log.Outcomes {
 			bare = bare || o.ID == rest[0] && *status == "mechanized" && *ref == "" && o.RemedyRef == ""
 		}
-		return decisions.CloseOutcome(raw, rest[0], *status, *ref)
+		return decisions.CloseOutcome(raw, rest[0], *status, *kind, *ref)
 	})
 	if err != nil {
 		return err
@@ -227,11 +232,10 @@ func editOutcomes(dir string, edit func([]byte, decisions.OutcomeLog) ([]byte, e
 		return "", err
 	}
 	defer close()
-	view, err := repoview.Working(abs)
+	log, err := readOutcomes(abs)
 	if err != nil {
 		return "", err
 	}
-	log := decisions.ReadOutcomes(view)
 	old, err := repowrite.Read(abs, log.Path)
 	if err != nil {
 		return "", err
@@ -284,20 +288,23 @@ func outcomesAcross(args []string, w io.Writer) error {
 	seen := make(map[string]bool)
 	found := make(map[string]*acrossPattern)
 	for _, dir := range dirs {
-		view, err := workingView(dir)
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		log, err := readOutcomes(abs)
 		if err != nil {
 			return fmt.Errorf("%s: %w", dir, err)
 		}
 		// Two worktrees of one repository are one piece of evidence.
-		if key := repositoryKey(view); seen[key] {
+		if key := repositoryKey(abs); seen[key] {
 			continue
 		} else {
 			seen[key] = true
 		}
-		log := decisions.ReadOutcomes(view)
-		repo := acrossRepository{Name: filepath.Base(view.Repo), Path: view.Repo, Outcomes: len(log.Outcomes), Diagnostics: log.Diagnostics}
+		repo := acrossRepository{Name: filepath.Base(abs), Path: abs, Outcomes: len(log.Outcomes), Diagnostics: log.Diagnostics}
 		if slices.ContainsFunc(out.Repositories, func(r acrossRepository) bool { return r.Name == repo.Name }) {
-			repo.Name = view.Repo
+			repo.Name = abs
 		}
 		out.Repositories = append(out.Repositories, repo)
 		for _, o := range log.Outcomes {
@@ -350,14 +357,14 @@ func outcomesAcross(args []string, w io.Writer) error {
 	return nil
 }
 
-func repositoryKey(view *repoview.View) string {
-	if raw, err := gitdiff.Git(view.Repo, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil {
-		return strings.TrimSpace(string(raw)) + "\x00" + view.Prefix
+func repositoryKey(dir string) string {
+	if raw, err := gitdiff.Git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-prefix"); err == nil {
+		return string(raw)
 	}
-	if real, err := filepath.EvalSymlinks(view.Repo); err == nil {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		return real
 	}
-	return view.Repo
+	return dir
 }
 
 func shownOutcomes(view *repoview.View, paths, components []string) (shown []decisions.Outcome, omitted int, notes []string) {

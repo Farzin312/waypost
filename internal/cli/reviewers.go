@@ -145,6 +145,16 @@ func legacyTags(cm *compmap.Map, lists ...[]string) map[string]string {
 	return tags
 }
 
+// dropUnlisted removes the stages of components that the trimmed lists no longer
+// name, so the map can never outgrow them.
+func dropUnlisted(stages map[string]string, lists ...[]string) {
+	for id := range stages {
+		if !slices.ContainsFunc(lists, func(list []string) bool { return slices.Contains(list, id) }) {
+			delete(stages, id)
+		}
+	}
+}
+
 func tagLegacy(ids []string, stages map[string]string) []string {
 	out := slices.Clone(ids)
 	for i, id := range out {

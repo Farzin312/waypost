@@ -171,14 +171,14 @@ func TestWordLimitsAreInheritedAndCompared(t *testing.T) {
 		"warn is no gate": {limits("warn", 100, 200, 300), nil, 0},
 		"no base":         {nil, limits("enforce", 1, 1, 1), 0},
 	} {
-		if got := tc.base.LoosenedWordLimits(tc.base, tc.head); len(got) != tc.want {
+		if got := tc.base.LoosenedLimits(tc.base, tc.head); len(got) != tc.want {
 			t.Errorf("%s: %v, want %d", name, got, tc.want)
 		}
 	}
 	// The base lowered its limits, or added them, after this branch began.
 	head := limits("enforce", 100, 200, 0)
 	for name, started := range map[string]*AgentsPolicyConfig{"older limits": limits("enforce", 100, 200, 0), "no limits yet": limits("enforce", 0, 0, 0), "no policy yet": nil} {
-		if got := limits("enforce", 90, 190, 290).LoosenedWordLimits(started, head); len(got) != 0 {
+		if got := limits("enforce", 90, 190, 290).LoosenedLimits(started, head); len(got) != 0 {
 			t.Errorf("%s: an old branch is blamed: %v", name, got)
 		}
 	}

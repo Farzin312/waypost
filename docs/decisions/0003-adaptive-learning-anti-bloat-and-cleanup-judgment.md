@@ -121,9 +121,11 @@ that has expired. There is no `--apply`. Doubt becomes a question, five at most.
   `doctor` and the `agent-governance` check can turn from `PASS` to `WARN`
   after the upgrade. Neither fails.
 - Counting every page shows debt that was always there. Pages that v0.15 never read
-  are now scanned for hidden characters too, and `hidden_text` can block. None of
+  and the two instruction files are now scanned for hidden characters too, and
+  `hidden_text` can block. None of
   the 15 repositories has one.
-- `cleanup` asks the remote whether it has the archive tag. It waits eight seconds at
-  most, never prompts, and reports `unknown` when it gets no answer.
+- `cleanup` asks the remote once whether it has the archive tags. It waits eight seconds
+  at most, never prompts or uses a stored password, and reports `unknown` when it gets
+  no answer or runs with `--offline`.
 - In a trial on the 15 repositories the prohibition advice named 23 pages in six
   of them. Twelve are in one repository, mostly in a skill copied from elsewhere.

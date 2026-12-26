@@ -222,11 +222,7 @@ func (r *ContextChanged) bound() {
 		}
 	}
 	for {
-		for id := range r.LegacyComponents {
-			if !slices.Contains(r.Impact.DirectComponents, id) && !slices.Contains(r.Impact.TransitiveDependents, id) {
-				delete(r.LegacyComponents, id)
-			}
-		}
+		dropUnlisted(r.LegacyComponents, r.Impact.DirectComponents, r.Impact.TransitiveDependents)
 		raw, _ := json.Marshal(r)
 		if len(raw)+1 <= changedContextBytes {
 			break
