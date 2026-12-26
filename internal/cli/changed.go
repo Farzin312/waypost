@@ -41,6 +41,8 @@ type ContextChanged struct {
 	Invariants              []contextRule          `json:"invariants,omitempty"`
 	Decisions               []decisions.Record     `json:"decisions,omitempty"`
 	Retirements             []retirementNote       `json:"retirements,omitempty"`
+	Outcomes                []decisions.Outcome    `json:"outcomes,omitempty"`
+	LegacyComponents        map[string]string      `json:"legacy_components,omitempty"`
 	SelectedChecks          []string               `json:"selected_checks,omitempty"`
 	CoverageGaps            []string               `json:"coverage_gaps,omitempty"`
 	WorkState               *workstate.Status      `json:"work_state,omitempty"`
@@ -126,6 +128,8 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	}
 	result.addDecisions(p.View, snap.AffectedPaths, plan.Impact.DirectComponents)
 	result.addRetirements(p.Config(), snap.AffectedPaths)
+	result.addOutcomes(p.View, snap.AffectedPaths, plan.Impact.DirectComponents)
+	result.LegacyComponents = legacyTags(p.Map, plan.Impact.DirectComponents, plan.Impact.TransitiveDependents)
 	if p.Boundaries().EffectiveMode() == "ratchet" {
 		if _, err := p.RecordedBaseline(); err != nil {
 			result.SyncDrift = append(result.SyncDrift, "boundary baseline: "+err.Error())
@@ -218,6 +222,11 @@ func (r *ContextChanged) bound() {
 		}
 	}
 	for {
+		for id := range r.LegacyComponents {
+			if !slices.Contains(r.Impact.DirectComponents, id) && !slices.Contains(r.Impact.TransitiveDependents, id) {
+				delete(r.LegacyComponents, id)
+			}
+		}
 		raw, _ := json.Marshal(r)
 		if len(raw)+1 <= changedContextBytes {
 			break
@@ -227,6 +236,7 @@ func (r *ContextChanged) bound() {
 		case trim("paths", len(r.AffectedPaths), func() { r.AffectedPaths = r.AffectedPaths[:len(r.AffectedPaths)-1] }):
 		case trim("unmapped_paths", len(r.Impact.UnmappedPaths), func() { r.Impact.UnmappedPaths = r.Impact.UnmappedPaths[:len(r.Impact.UnmappedPaths)-1] }):
 		case trim("recent_commits", len(r.RecentCommits), func() { r.RecentCommits = r.RecentCommits[:len(r.RecentCommits)-1] }):
+		case trim("outcomes", len(r.Outcomes), func() { r.Outcomes = r.Outcomes[:len(r.Outcomes)-1] }):
 		case trim("decisions", len(r.Decisions), func() { r.Decisions = r.Decisions[:len(r.Decisions)-1] }):
 		case trim("retirements", len(r.Retirements), func() { r.Retirements = r.Retirements[:len(r.Retirements)-1] }):
 		case trim("invariants", len(r.Invariants), func() { r.Invariants = r.Invariants[:len(r.Invariants)-1] }):
@@ -271,7 +281,8 @@ func renderChanged(w io.Writer, r ContextChanged) {
 		name string
 		list []string
 	}{
-		{"Touched components", r.Impact.DirectComponents}, {"Reverse impact", r.Impact.TransitiveDependents},
+		{"Touched components", tagLegacy(r.Impact.DirectComponents, r.LegacyComponents)},
+		{"Reverse impact", tagLegacy(r.Impact.TransitiveDependents, r.LegacyComponents)},
 		{"Selected checks", r.SelectedChecks}, {"Coverage gaps", r.CoverageGaps},
 	} {
 		if len(group.list) > 0 {
@@ -287,6 +298,9 @@ func renderChanged(w io.Writer, r ContextChanged) {
 	}
 	for _, note := range r.Retirements {
 		fmt.Fprintf(w, "Retired %s\n", safeText(note.String(), true))
+	}
+	for _, o := range r.Outcomes {
+		fmt.Fprintf(w, "Learned %s\n", safeText(outcomeLine(o), true))
 	}
 	if r.WorkState != nil {
 		fmt.Fprintf(w, "Verification %s %s\n", r.WorkState.Verification, r.WorkState.Overall)

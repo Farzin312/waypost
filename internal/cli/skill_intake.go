@@ -53,6 +53,7 @@ func runSkillIntake(args []string, w io.Writer) (int, error) {
 		f.StringVar(&o.skill.ID, "id", "", "canonical slug (defaults to frontmatter name)")
 		f.StringVar(&o.skill.Kind, "kind", "invariant", "invariant or crutch")
 		f.StringVar(&o.skill.ReviewAfter, "review-after", "", "UTC review date YYYY-MM-DD")
+		f.StringVar(&o.skill.DropWhen, "drop-when", "", "what would let a crutch go")
 		f.StringVar(&o.skill.Trigger, "trigger", "on-demand", "on-demand or auto")
 		f.BoolVar(&o.mirror, "claude-mirror", false, "create a relative Claude skill symlink")
 		f.BoolVar(&o.register, "register", false, "register the skill and refresh the frozen lock")

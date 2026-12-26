@@ -50,6 +50,18 @@ func runOutdated(args []string, stdout io.Writer) error {
 	for _, ref := range report.StaleReferences {
 		fmt.Fprintf(&output, "  %s %s %s\n", ref.Code, ref.Path, ref.Message)
 	}
+	for _, c := range report.ExpiredInlineCrutches {
+		fmt.Fprintf(&output, "  inline crutch %s review date passed (%s) at %s:%d, drop it when %s\n", c.ID, c.ReviewAfter, safeText(c.Path, false), c.Line, safeText(c.DropWhen, false))
+	}
+	for _, o := range report.ExpiredOutcomeReviews {
+		fmt.Fprintf(&output, "  outcome %s review date passed (%s), run waypost outcomes list --open\n", o.ID, o.ReviewAfter)
+	}
+	for _, o := range report.PortableOutcomes {
+		fmt.Fprintf(&output, "  outcome %s may help other repositories (%s), compare them with waypost outcomes across\n", o.ID, o.Pattern)
+	}
+	for _, c := range report.LegacyReviews {
+		fmt.Fprintf(&output, "  component %s (%s) review date passed (%s), run waypost cleanup\n", c.Component, c.Stage, c.ReviewAfter)
+	}
 	for _, pin := range report.PinNotes {
 		fmt.Fprintf(&output, "  pin %s %s (declared=%s, observed=%s)", pin.ID, pin.Status,
 			nonEmpty(pin.Declared, "unknown"), nonEmpty(pin.Observed, "unknown"))
@@ -65,6 +77,7 @@ func runOutdated(args []string, stdout io.Writer) error {
 		fmt.Fprintf(&output, "  %s: %s\n", note.Tool, note.Detail)
 	}
 	if err == nil && len(report.StalePresets)+len(report.ExpiredCrutches)+len(report.ExpiringCrutches)+len(report.SupersededDefinitions)+len(report.StaleReferences)+
+		len(report.ExpiredInlineCrutches)+len(report.ExpiredOutcomeReviews)+len(report.PortableOutcomes)+len(report.LegacyReviews)+
 		len(report.OutdatedPackages)+len(report.PinNotes)+len(report.ToolNotes) == 0 {
 		output.WriteString("  No findings.\n")
 	}

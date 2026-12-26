@@ -1,5 +1,44 @@
 # Growing With Newer AI Models & Agents
 
+## v0.16.0
+
+Waypost now helps a project remember results, keep its guidance small and decide
+what can go. All of it is advice until a project sets a limit. A repository that
+declares nothing keeps its lock and its policy digest.
+[Decision 0003](decisions/0003-adaptive-learning-anti-bloat-and-cleanup-judgment.md)
+has the measurements and the options we rejected.
+
+- `waypost outcomes` keeps an optional list of wins and failures. `context` and
+  `review` show up to three that match a change, until a check owns the lesson.
+  `outcomes across` compares repositories without changing them.
+- `sync` adds `recurring_outcome`, `outcome_review_due`, `outcome_bloat` and
+  `guidance_churn`.
+- Decision records take `amends` and `guard`. `amended_decision_cited`,
+  `decision_amends_missing` and `decision_guard_missing` check them.
+- `skills` counts what every session loads apart from the total. `max_always_words`,
+  `max_guidance_words` and `max_agent_words` set limits that CI protects.
+- `<!-- waypost:crutch … -->` dates a workaround in the page. Policy entries take
+  `why_needed` and `drop_when`, and `skills fetch` takes `--drop-when`.
+- `ungrounded_prohibition_cluster` counts prohibitions in prose as well as in lists,
+  in skills, their pages and agents. `scar_tissue` still covers repeated styling
+  literals and short lists, and no longer fires on a page that names its check.
+- `review` sorts findings into `BLOCKER`, `INCOMPLETE` and `DIRECTION_OR_TASTE`. It
+  names only the agents whose subject the change touches and what to give them.
+- Components take a `lifecycle`. `waypost cleanup` reads and answers. It cannot
+  delete, tag or write.
+- The video guide is shorter and names no supplier.
+
+Fixed:
+
+- `skills` reads every Markdown file inside a skill. It missed all folders except
+  `references/`. Totals can rise, and hidden text in a page that was never read can
+  now block.
+- `untested_fixes` recognizes C++, Python and shell checks by their names.
+
+After the upgrade `doctor` and the `agent-governance` check can report `WARN` where
+they said `PASS`. waypost-ui stays at 0.4.0. Presets and resolver version 1 are
+unchanged.
+
 ## v0.15.0
 
 Waypost can now tell agents what a project has replaced, and report text that

@@ -17,15 +17,24 @@ import (
 // between records may hold several.
 type metadata map[string][]string
 
-var knownKeys = []string{"id", "title", "status", "date", "lens", "scope", "reopen_when", "learned", "supersedes", supersededBy}
+var knownKeys = []string{"id", "title", "status", "date", "lens", "scope", "reopen_when", "learned", "supersedes", supersededBy, amends, guard}
 
 // supersededBy is read to name a successor. It is never required, and a value
 // that cannot be read does not make the record unreadable.
 const supersededBy = "superseded_by"
 
+// amends and guard came later. Older records may use these words for prose.
+const (
+	amends = "amends"
+	guard  = "guard"
+)
+
+// optional keys never make a record unreadable.
+func optional(key string) bool { return key == supersededBy || key == amends || key == guard }
+
 func listKey(key string) bool { return key == "scope" || linkKey(key) }
 
-func linkKey(key string) bool { return key == "supersedes" || key == supersededBy }
+func linkKey(key string) bool { return key == "supersedes" || optional(key) }
 
 func knownKey(name string) (string, bool) {
 	key := strings.NewReplacer(" ", "_", "-", "_").Replace(strings.ToLower(strings.TrimSpace(name)))
@@ -60,16 +69,28 @@ func (m metadata) record(rel, title string) Record {
 	if own := m.text("title"); own != "" {
 		title = own
 	}
-	var replaces []string
-	for _, item := range m["supersedes"] {
-		if item = strings.Join(strings.Fields(item), " "); item != "" {
-			replaces = append(replaces, item)
+	folded := func(key string) (out []string) {
+		for _, item := range m[key] {
+			if item = strings.Join(strings.Fields(item), " "); item != "" {
+				out = append(out, item)
+			}
+		}
+		return out
+	}
+	replaces, changes := folded("supersedes"), folded(amends)
+	var guards []string
+	for _, item := range folded(guard) {
+		for part := range strings.SplitSeq(item, ",") {
+			if part = unquote(part); part != "" {
+				guards = append(guards, part)
+			}
 		}
 	}
 	return Record{
 		ID: m.text("id"), Title: title, Status: m.text("status"), Date: m.text("date"), Lens: m.text("lens"),
 		Scope: m["scope"], ReopenWhen: m.text("reopen_when"), Learned: m.text("learned"), Supersedes: strings.Join(replaces, ", "), Path: rel,
-		replaces: replaces, replacedBy: m[supersededBy],
+		Amends: strings.Join(changes, ", "), Guard: guards,
+		replaces: replaces, replacedBy: m[supersededBy], changes: changes,
 	}
 }
 
@@ -85,7 +106,7 @@ func parse(rel string, raw []byte) ([]Record, []error) {
 	lines := proseLines(body)
 	// A title or date alone describes the file, not a single decision.
 	if rel == SharedFile && !slices.ContainsFunc(knownKeys, func(key string) bool {
-		return key != "title" && key != "date" && key != supersededBy && len(meta[key]) > 0
+		return key != "title" && key != "date" && !optional(key) && len(meta[key]) > 0
 	}) {
 		if records, problems := parseSections(rel, lines); len(records)+len(problems) > 0 {
 			return records, problems
@@ -147,7 +168,7 @@ func frontmatter(text string) (metadata, string, error) {
 			continue
 		}
 		values, ok := scalars(root.Content[i+1], listKey(key))
-		if key == supersededBy && (!ok || meta[key] != nil) {
+		if optional(key) && (!ok || meta[key] != nil) {
 			continue
 		}
 		if !ok {
@@ -296,14 +317,20 @@ func inlineMetadata(lines []string) (metadata, error) {
 				return nil, errors.New("scope must be a string or a list of strings")
 			}
 		}
-		if key == supersededBy && meta[key] != nil {
+		if optional(key) && meta[key] != nil {
 			continue
 		}
 		if err := meta.add(key, values); err != nil {
 			return nil, err
 		}
 	}
-	return meta, nil
+	// These two alone do not turn a section into a record.
+	for key := range meta {
+		if key != amends && key != guard {
+			return meta, nil
+		}
+	}
+	return metadata{}, nil
 }
 
 // proseLines blanks HTML comments and replaces fenced code with a line that is

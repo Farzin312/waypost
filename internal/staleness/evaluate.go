@@ -48,8 +48,11 @@ func (f Finding) String() string { return fmt.Sprintf("[%s] %s %s", f.Code, f.Pl
 type Input struct {
 	View, Base  *repoview.View
 	Retirements []config.Retirement
-	Renames     map[string]string
-	Now         time.Time
+	// Config gives the checks and rules that a decision can name as its guard.
+	// Without it no guard is looked up.
+	Config  *config.Config
+	Renames map[string]string
+	Now     time.Time
 }
 
 // Report lists what Inspect found, blocking findings first.
@@ -57,7 +60,8 @@ type Report struct {
 	Findings []Finding
 	Files    int
 	// Relevant is false when the project has nothing that could be stale: no
-	// retirement, no superseded decision and no conflict between decisions.
+	// retirement, no superseded or amended decision, no conflict between
+	// decisions and no guard that is gone.
 	Relevant bool
 }
 
@@ -76,8 +80,8 @@ func Inspect(in Input) Report {
 	s := &scan{Input: in, files: make(map[string]*file), spent: make(map[bool]int)}
 	records := decisions.Discover(in.View).Records
 	index := decisions.NewIndex(in.View, records)
-	conflicts := index.Consistency()
-	s.report.Relevant = len(in.Retirements) > 0 || len(conflicts) > 0 || slices.ContainsFunc(records, decisions.Record.Replaced)
+	conflicts := append(index.Consistency(), MissingGuards(index, in.Config)...)
+	s.report.Relevant = len(in.Retirements) > 0 || len(conflicts) > 0 || slices.ContainsFunc(records, func(r decisions.Record) bool { return r.Replaced() || r.Amended() })
 	if !s.report.Relevant {
 		return s.report
 	}
@@ -100,6 +104,33 @@ func Inspect(in Input) Report {
 		return cmp.Or(cmp.Compare(severity(a), severity(b)), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Code, b.Code))
 	})
 	return s.report
+}
+
+// MissingGuards looks up the guards of each decision in the policy and the tree.
+func MissingGuards(index *decisions.Index, cfg *config.Config) []decisions.Finding {
+	if cfg == nil {
+		return nil
+	}
+	names := make(map[string]bool)
+	add := func(kind, id string) { names[id], names[kind+":"+id] = true, true }
+	for _, id := range []string{config.StalenessCheckID, config.GuardCheckID, "waypost-boundaries", "agent-governance"} {
+		add("check", id)
+	}
+	for _, c := range cfg.Checks {
+		add("check", c.ID)
+	}
+	for _, r := range cfg.Rules {
+		add("rule", r.ID)
+	}
+	if cfg.Boundaries != nil {
+		for _, r := range cfg.Boundaries.Rules {
+			add("boundary", r.ID)
+		}
+	}
+	for _, r := range cfg.Retirements {
+		add("retirement", r.ID)
+	}
+	return index.MissingGuards(func(id string) bool { return names[id] })
 }
 
 func severity(f Finding) int {

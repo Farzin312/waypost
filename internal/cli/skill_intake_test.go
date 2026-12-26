@@ -106,7 +106,7 @@ func TestSkillFetchRegistrationAndSchemaConformance(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".agents")); !os.IsNotExist(err) {
 		t.Fatal("vet created inventory")
 	}
-	out := command(t, 0, "skills", "fetch", skillRef, "--dir", dir, "--register", "--claude-mirror", "--kind", "crutch", "--review-after", "2099-01-02", "--trigger", "auto", "--format", "json")
+	out := command(t, 0, "skills", "fetch", skillRef, "--dir", dir, "--register", "--claude-mirror", "--kind", "crutch", "--review-after", "2099-01-02", "--drop-when", "the framework ships it", "--trigger", "auto", "--format", "json")
 	var got intakeReport
 	if err := json.Unmarshal(out, &got); err != nil || got.Status != "PASS" || got.Installed != ".agents/skills/contracts" || got.SHA256 != digest {
 		t.Fatalf("fetch: %s %v", out, err)

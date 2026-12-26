@@ -45,6 +45,7 @@ type Report struct {
 	Blocking      int       `json:"blocking"`
 	Reading       Reading   `json:"reading"`
 	entries       []Entry
+	proofs        []string // the checks and rules that guidance can name
 }
 
 type metadata struct {
@@ -130,7 +131,7 @@ func (i *Inventory) Evaluate(cfg *config.Config, cm *compmap.Map, now time.Time,
 			}
 		}
 	}
-	r := Report{Mode: limits.Mode, Incomplete: i.incomplete, Findings: append([]Finding{}, i.findings...)}
+	r := Report{Mode: limits.Mode, Incomplete: i.incomplete, Findings: append([]Finding{}, i.findings...), proofs: proofNames(cfg)}
 	componentIDs := make(map[string]bool)
 	if cm != nil {
 		for _, c := range cm.Components {
@@ -200,6 +201,8 @@ func (i *Inventory) Evaluate(cfg *config.Config, cm *compmap.Map, now time.Time,
 	r.Findings = append(r.Findings, i.deadLinks...)
 	r.Reading = i.Reading()
 	i.readingFindings(&r, limits.MaxSkillWords)
+	i.budgetFindings(&r, limits)
+	i.crutchFindings(&r, now.UTC().Format(time.DateOnly))
 	if missing := i.unmirrored; len(missing) > 0 && i.usesClaude() {
 		names := make([]string, len(missing))
 		for n, m := range missing {
@@ -347,7 +350,12 @@ func (r *Report) checkDefinition(name string, d definition, m metadata, managed 
 	if d.descriptionChars > *limits.MaxDescriptionChars {
 		r.add("description_size", name, "", fmt.Sprintf("%s description is %d characters (limit %d)", d.Path, d.descriptionChars, *limits.MaxDescriptionChars), d.descriptionChars, false)
 	}
-	if d.colorCount >= 8 || d.prohibitionCount >= 6 {
+	n := prohibitions(d.body)
+	orders := (n >= adviseProhibitions || d.prohibitionCount >= 6) && !r.grounded(d.body)
+	switch {
+	case orders && n >= adviseProhibitions:
+		r.addProhibitions(name, d.Path, n)
+	case orders || d.colorCount >= 8:
 		r.add("scar_tissue", name, "", "move repeated prohibitions or styling literals into a test, contract, or reference", max(d.colorCount, d.prohibitionCount), true)
 	}
 	for _, h := range d.hidden {

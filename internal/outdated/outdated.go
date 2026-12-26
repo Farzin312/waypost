@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Farzin312/waypost/internal/advice"
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/lockfile"
 	"github.com/Farzin312/waypost/internal/pins"
@@ -27,9 +28,14 @@ type Report struct {
 	ExpiringCrutches      []Crutch               `json:"expiring_crutches,omitempty"`
 	SupersededDefinitions []SupersededDefinition `json:"superseded_definitions,omitempty"`
 	StaleReferences       []StaleReference       `json:"stale_references,omitempty"`
-	PinNotes              []PinNote              `json:"pin_notes,omitempty"`
-	OutdatedPackages      []Package              `json:"outdated_packages"`
-	ToolNotes             []ToolNote             `json:"tool_notes"`
+	// Crutches marked inside a page with <!-- waypost:crutch ... -->.
+	ExpiredInlineCrutches []InlineCrutch `json:"expired_inline_crutches,omitempty"`
+	ExpiredOutcomeReviews []OutcomeNote  `json:"expired_outcome_reviews,omitempty"`
+	PortableOutcomes      []OutcomeNote  `json:"portable_outcomes,omitempty"`
+	LegacyReviews         []LegacyReview `json:"legacy_reviews_due,omitempty"`
+	PinNotes              []PinNote      `json:"pin_notes,omitempty"`
+	OutdatedPackages      []Package      `json:"outdated_packages"`
+	ToolNotes             []ToolNote     `json:"tool_notes"`
 }
 
 type StalePreset struct {
@@ -58,6 +64,29 @@ type StaleReference struct {
 	Path    string `json:"path"`
 	Line    int    `json:"line,omitempty"`
 	Message string `json:"message"`
+}
+
+type InlineCrutch struct {
+	ID          string `json:"id"`
+	Path        string `json:"path"`
+	Line        int    `json:"line"`
+	ReviewAfter string `json:"review_after"`
+	DropWhen    string `json:"drop_when"`
+}
+
+// OutcomeNote is a recorded outcome that needs somebody's attention.
+type OutcomeNote struct {
+	ID          string `json:"id"`
+	Pattern     string `json:"pattern"`
+	Summary     string `json:"summary"`
+	ReviewAfter string `json:"review_after,omitempty"`
+}
+
+// LegacyReview is a component past the review date of its lifecycle.
+type LegacyReview struct {
+	Component   string `json:"component"`
+	Stage       string `json:"stage"`
+	ReviewAfter string `json:"review_after"`
 }
 
 const reviewWindowDays = 14
@@ -106,6 +135,7 @@ func inspect(repo string, offline bool, now time.Time, runner toolRunner) (*Repo
 	if err != nil {
 		return nil, err
 	}
+	var policy *config.Config
 	if configured {
 		lockRaw, locked, err := view.Lookup(lockfile.LockFileName, repopath.MaxPolicyBytes)
 		if err != nil {
@@ -135,8 +165,10 @@ func inspect(repo string, offline bool, now time.Time, runner toolRunner) (*Repo
 		if ref := strings.TrimSpace(resolved.Effective.Extends); locked && presets.IsBuiltin(ref) && presets.Floating(ref) && presets.Anchor(ref, lockfile.PinnedBuiltins(lock)) == ref {
 			return nil, fmt.Errorf("%s does not pin %s; run waypost upgrade --apply", lockfile.LockFileName, ref)
 		}
-		report.inspectPolicy(view, &resolved.Effective, lockfile.PinnedBuiltins(lock), now)
+		policy = &resolved.Effective
+		report.inspectPolicy(view, policy, lockfile.PinnedBuiltins(lock), now)
 	}
+	report.inspectAdvice(view, policy, now)
 	report.ToolNotes = append(report.ToolNotes, shadowedWaypost(abs, runner)...)
 	if offline {
 		return report, nil
@@ -156,6 +188,22 @@ func inspect(repo string, offline bool, now time.Time, runner toolRunner) (*Repo
 		return strings.Compare(a.Ecosystem+" "+a.Name, b.Ecosystem+" "+b.Name)
 	})
 	return report, errors.Join(failures...)
+}
+
+func (r *Report) inspectAdvice(view *repoview.View, cfg *config.Config, now time.Time) {
+	notes := advice.Gather(view, cfg, now)
+	for _, c := range notes.Crutches {
+		r.ExpiredInlineCrutches = append(r.ExpiredInlineCrutches, InlineCrutch{c.ID, c.Path, c.Line, c.ReviewAfter, c.DropWhen})
+	}
+	for _, o := range notes.Due {
+		r.ExpiredOutcomeReviews = append(r.ExpiredOutcomeReviews, OutcomeNote{o.ID, o.Pattern, o.Summary, o.ReviewAfter})
+	}
+	for _, o := range notes.Portable {
+		r.PortableOutcomes = append(r.PortableOutcomes, OutcomeNote{o.ID, o.Pattern, o.Summary, o.ReviewAfter})
+	}
+	for _, c := range notes.Legacy {
+		r.LegacyReviews = append(r.LegacyReviews, LegacyReview{c.ID, c.Lifecycle.EffectiveStage(), c.Lifecycle.ReviewAfter})
+	}
 }
 
 func (r *Report) inspectPolicy(view *repoview.View, cfg *config.Config, pinned map[string]string, now time.Time) {
@@ -203,7 +251,7 @@ func (r *Report) inspectPolicy(view *repoview.View, cfg *config.Config, pinned m
 	for _, r := range cfg.Retirements {
 		addCrutch("retirement", r.ID, "crutch", r.ReviewAfter)
 	}
-	for _, f := range staleness.Inspect(staleness.Input{View: view, Retirements: cfg.Retirements, Now: now}).Findings {
+	for _, f := range staleness.Inspect(staleness.Input{View: view, Retirements: cfg.Retirements, Config: cfg, Now: now}).Findings {
 		if f.Code != "retirement_review_due" { // listed as an expired crutch
 			r.StaleReferences = append(r.StaleReferences, StaleReference{Code: f.Code, Subject: f.Subject, Path: f.Path, Line: f.Line, Message: f.Message})
 		}

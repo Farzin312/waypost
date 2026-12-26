@@ -67,7 +67,7 @@ func baselineCode(code string) bool {
 	case "invalid_definition", "unknown_frontmatter", "missing_metadata", "missing_definition", "invalid_scope",
 		"case_collision", "invalid_mirror", "mirror_copy", "mirror_orphan", "trigger_bounds", "trigger_collision",
 		"inventory_budget", "description_size", "definition_size", "missing_review_date", "superseded_definition",
-		"agent_tools", "agent_preload", "pinned_model":
+		"agent_tools", "agent_preload", "pinned_model", budgetCode:
 		return true
 	default:
 		return false
@@ -120,6 +120,30 @@ func (b *Baseline) Expansion(next *Baseline) int {
 		}
 	}
 	return n
+}
+
+// NewDebt counts the entries of next that b does not allow, except those under a
+// word limit that the trusted policy did not have yet. A ratchet starts from
+// where the guidance is on the day the limit is set.
+func (b *Baseline) NewDebt(next *Baseline, trusted, limits config.AgentsPolicyConfig) int {
+	if next == nil {
+		return 0
+	}
+	kept := *next
+	kept.Entries = slices.DeleteFunc(slices.Clone(next.Entries), func(e BaselineEntry) bool {
+		if e.Code != budgetCode {
+			return false
+		}
+		old, now := trusted.MaxAgentWords, limits.MaxAgentWords
+		switch e.Subject {
+		case alwaysSubject:
+			old, now = trusted.MaxAlwaysWords, limits.MaxAlwaysWords
+		case guidanceSubject:
+			old, now = trusted.MaxGuidanceWords, limits.MaxGuidanceWords
+		}
+		return old == nil && now != nil
+	})
+	return b.Expansion(&kept)
 }
 
 // CurrentBaseline records only ratchetable findings, with actual (not excess) measures.

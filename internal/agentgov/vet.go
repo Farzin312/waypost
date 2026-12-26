@@ -73,7 +73,7 @@ func (i *Inventory) VetSkill(cfg *config.Config, skill config.SkillRef, files ma
 	skill.ID, skill.SHA256 = d.ID, d.digest
 	name := key("skill", d.ID)
 	limits := cfg.GovernanceLimits()
-	r := Report{Mode: "enforce", Findings: []Finding{}}
+	r := Report{Mode: "enforce", Findings: []Finding{}, proofs: proofNames(cfg)}
 	m := metadata{kind: skill.Kind, review: skill.ReviewAfter, trigger: skill.Trigger}
 	r.checkDefinition(name, d, m, true, limits)
 	r.checkMetadata(name, m, nil, nil, now.UTC().Format(time.DateOnly))

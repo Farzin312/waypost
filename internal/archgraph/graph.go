@@ -104,11 +104,13 @@ type Report struct {
 	ScanErrors            []string        `json:"scan_errors,omitempty"`
 	Hubs                  []string        `json:"hubs,omitempty"`
 	Blast                 *BlastRadius    `json:"blast_radius,omitempty"`
+	Advisories            []Advisory      `json:"advisories,omitempty"`
 
 	// internal lookup maps for BlastRadius computation
 	grandfathered []Violation
 	rawImports    []RawImport
 	fileOwner     map[string]string
+	packages      map[string][]string // files of each Go package directory
 	revCompAdj    map[string][]string
 }
 
@@ -482,7 +484,7 @@ func AnalyzeLive(repoDir string, cm *compmap.Map, boundaries *config.BoundariesC
 		return violations[i].Message < violations[j].Message
 	})
 
-	return &Report{
+	report := &Report{
 		FilesScanned:   len(files),
 		ImportsScanned: len(rawImports),
 		BoundariesMode: mode,
@@ -495,7 +497,10 @@ func AnalyzeLive(repoDir string, cm *compmap.Map, boundaries *config.BoundariesC
 		rawImports:     rawImports,
 		fileOwner:      fileOwner,
 		revCompAdj:     revCompAdj,
-	}, nil
+		packages:       scan.goPackages,
+	}
+	report.legacyInbound(cm)
+	return report, nil
 }
 
 func isPublicImport(globs []string, imp RawImport, owner string, packages map[string][]string, owners map[string]string) bool {
@@ -730,40 +735,6 @@ func describeCycle(adj map[string][]string, members []string, witnessFn func(u, 
 	return cycle
 }
 
-// RenderMermaid formats the live observed architecture graph as a clean Mermaid flowchart.
-func RenderMermaid(r *Report) string {
-	var b strings.Builder
-	b.WriteString("flowchart LR\n")
-	ids := make(map[string]bool)
-	for _, n := range r.Nodes {
-		ids[n.ID] = true
-	}
-	for _, e := range r.Edges {
-		ids[e.From], ids[e.To] = true, true
-	}
-	nodeIDs := make(map[string]string, len(ids))
-	used := make(map[string]bool, len(ids))
-	for _, id := range mapKeysSorted(ids) {
-		base := mermaidID(id)
-		safe := base
-		for suffix := 2; used[safe]; suffix++ {
-			safe = fmt.Sprintf("%s_%d", base, suffix)
-		}
-		nodeIDs[id], used[safe] = safe, true
-	}
-	for _, n := range r.Nodes {
-		if n.FanIn == 0 && n.FanOut == 0 && n.FileCount == 0 {
-			continue
-		}
-		safeID := nodeIDs[n.ID]
-		b.WriteString(fmt.Sprintf("  %s[\"%s (%s, %d files)\"]\n", safeID, n.ID, n.Criticality, n.FileCount))
-	}
-	for _, e := range r.Edges {
-		b.WriteString(fmt.Sprintf("  %s -->|%d| %s\n", nodeIDs[e.From], e.ImportCount, nodeIDs[e.To]))
-	}
-	return b.String()
-}
-
 // RenderText formats a concise AI-first report of the live architecture & boundary checks.
 func RenderText(r *Report) string {
 	var b strings.Builder
@@ -821,6 +792,13 @@ func RenderText(r *Report) string {
 		}
 	}
 
+	if len(r.Advisories) > 0 {
+		fmt.Fprintf(&b, "\nAdvice (%d):\n", len(r.Advisories))
+		for _, a := range r.Advisories {
+			fmt.Fprintf(&b, "  - [%s] %s\n", a.Code, a.Message)
+		}
+	}
+
 	if r.Blast != nil {
 		b.WriteString("\nBlast Radius (--changed):\n")
 		b.WriteString(fmt.Sprintf("  changed_files:        %d\n", len(r.Blast.ChangedFiles)))
@@ -848,22 +826,6 @@ func RenderText(r *Report) string {
 	}
 
 	return b.String()
-}
-
-func mermaidID(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	id := b.String()
-	if id == "" || id == "end" {
-		return "component_" + id
-	}
-	return id
 }
 
 func mapKeysSorted(m map[string]bool) []string {

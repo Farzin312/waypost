@@ -50,6 +50,9 @@ type ReviewOutput struct {
 	Retirements          []retirementNote          `json:"retirements,omitempty"`
 	Skills               []reviewDefinition        `json:"skills,omitempty"`
 	Agents               []reviewDefinition        `json:"agents,omitempty"`
+	Outcomes             []decisions.Outcome       `json:"outcomes,omitempty"`
+	LegacyComponents     map[string]string         `json:"legacy_components,omitempty"`
+	Contract             []reviewClass             `json:"review_contract,omitempty"`
 	PictureCheck         string                    `json:"picture_check,omitempty"`
 	Guidance             string                    `json:"guidance,omitempty"`
 	LoopRule             string                    `json:"loop_rule,omitempty"`
@@ -58,9 +61,10 @@ type ReviewOutput struct {
 }
 
 type reviewDecision struct {
-	ID    string `json:"id,omitempty"`
-	Title string `json:"title"`
-	Path  string `json:"path"`
+	ID        string   `json:"id,omitempty"`
+	Title     string   `json:"title"`
+	Path      string   `json:"path"`
+	AmendedBy []string `json:"amended_by,omitempty"`
 }
 
 type reviewDefinition struct {
@@ -68,6 +72,7 @@ type reviewDefinition struct {
 	Category    string `json:"category"`
 	Path        string `json:"path"`
 	Description string `json:"description,omitempty"`
+	Evidence    string `json:"evidence,omitempty"` // what a reviewer needs to be given
 }
 
 func runReview(args []string, w io.Writer) error {
@@ -132,16 +137,19 @@ func (c *changeInspection) review() *ReviewOutput {
 	}
 	if out.Tier != changeplan.ReviewNone {
 		out.LoopRule = reviewLoopRule
+		out.Contract = reviewContract(c.project.Config() != nil && len(c.project.Config().Retirements) > 0)
+		out.LegacyComponents = legacyTags(c.project.Map, out.DirectComponents, out.TransitiveDependents)
 		if out.because("picture_surface") {
 			out.PictureCheck = c.pictureCheck()
 		}
 		out.addInvariants(c)
 		out.addDecisions(c)
 		out.addRetirements(c)
+		out.addOutcomes(c)
 		out.addDefinitions(c)
 		if c.base != nil && slices.ContainsFunc(c.snap.AffectedPaths, isGuidance) {
-			if growth := agentgov.Scan(c.project.View).GrowthSince(agentgov.Scan(c.base)); growth.Incomplete || growth.Words > 0 {
-				out.Guidance = clip(describeGrowth(&growth), 480)
+			if growth := agentgov.Scan(c.project.View).GrowthSince(agentgov.Scan(c.base)); growth.Incomplete || growth.Words > 0 || growth.Always > 0 {
+				out.Guidance = clip(describeGrowth(&growth), 640)
 			}
 		}
 	}
@@ -211,7 +219,7 @@ func (r *ReviewOutput) addDecisions(c *changeInspection) {
 	records := slices.DeleteFunc(decisions.Discover(c.project.View).Records, func(d decisions.Record) bool { return len(d.Scope) == 0 })
 	selected, omitted := decisions.SelectForChanges(records, c.snap.AffectedPaths, r.DirectComponents, maxReviewDecisions)
 	for _, d := range selected {
-		r.Decisions = append(r.Decisions, reviewDecision{clip(d.ID, 96), clip(d.Title, 160), clip(d.Path, 160)})
+		r.Decisions = append(r.Decisions, reviewDecision{clip(d.ID, 96), clip(d.Title, 160), clip(d.Path, 160), clipList(d.AmendedBy, 4)})
 	}
 	if omitted > 0 {
 		r.Omitted["decisions"] = omitted
@@ -219,10 +227,10 @@ func (r *ReviewOutput) addDecisions(c *changeInspection) {
 }
 
 var (
-	reviewWords   = []string{"review", "reviewer", "reviews", "audit", "auditor", "critique"}
+	reviewWords   = []string{"review", "reviewer", "reviews", "audit", "auditor", "critic", "critique"}
 	securityWords = []string{"security", "threat", "pentest"}
 	visualWords   = []string{"visual", "visuals", "ui", "ux", "accessibility", "a11y"}
-	mediaWords    = []string{"cut", "scene", "scenes", "story", "video", "film", "episode"}
+	mediaWords    = []string{"cut", "scene", "scenes", "story", "video", "film", "episode", "audio", "sound"}
 
 	// A definition with one of these findings must not steer a review.
 	unsafeDefinition = []string{"hidden_text", "skill_digest_mismatch", "invalid_definition", "agent_tools", "expired_crutch", "superseded_definition"}
@@ -273,7 +281,10 @@ func (r *ReviewOutput) addDefinitions(c *changeInspection) {
 			continue
 		}
 		description, tags := definitionHeader(view, rel)
-		item := candidate{reviewDefinition{id, category, rel, clip(description, 240)}, 2}
+		item := candidate{reviewDefinition{ID: id, Category: category, Path: rel, Description: clip(description, 240)}, 2}
+		if category == "agent" {
+			item.Evidence = r.evidenceFor(id, description)
+		}
 		s := scopes[name]
 		globs := compmap.CompileGlobs(s.paths)
 		switch {
@@ -283,6 +294,10 @@ func (r *ReviewOutput) addDefinitions(c *changeInspection) {
 			item.rank = 1
 			if !slices.ContainsFunc(c.snap.AffectedPaths, func(p string) bool { return compmap.MatchCompiled(globs, p) }) &&
 				!slices.ContainsFunc(r.DirectComponents, func(id string) bool { return slices.Contains(s.components, id) }) {
+				continue
+			}
+		case category == "agent":
+			if !r.reviews(id, description, c.snap.AffectedPaths) {
 				continue
 			}
 		case !r.wants(append(tags, strings.Split(id, "-")...)):
@@ -394,6 +409,8 @@ func (r *ReviewOutput) bound() ([]byte, error) {
 		}
 		switch {
 		case changeplan.TrimReasons(r.Reasons):
+		case len(r.Outcomes) > 0:
+			r.Outcomes = capped(r, "outcomes", r.Outcomes, len(r.Outcomes)-1)
 		case len(r.Decisions) > 0:
 			r.Decisions = capped(r, "decisions", r.Decisions, len(r.Decisions)-1)
 		case len(r.Retirements) > 0:
@@ -440,7 +457,8 @@ func renderReview(w io.Writer, r *ReviewOutput) {
 		label, name string
 		list        []string
 	}{
-		{"Components", "direct_components", r.DirectComponents}, {"Dependents", "transitive_dependents", r.TransitiveDependents},
+		{"Components", "direct_components", tagLegacy(r.DirectComponents, r.LegacyComponents)},
+		{"Dependents", "transitive_dependents", tagLegacy(r.TransitiveDependents, r.LegacyComponents)},
 		{"Untested", "untested_components", r.UntestedComponents}, {"Coverage gaps", "coverage_gaps", r.CoverageGaps},
 	} {
 		if len(group.list) > 0 {
@@ -456,13 +474,20 @@ func renderReview(w io.Writer, r *ReviewOutput) {
 	if len(r.Decisions) > 0 {
 		fmt.Fprintf(w, "Decisions%s\n", r.more("decisions"))
 		for _, d := range r.Decisions {
-			fmt.Fprintf(w, "- %s (%s)\n", strings.TrimSpace(d.ID+" "+d.Title), d.Path)
+			label := decisions.Record{ID: d.ID, AmendedBy: d.AmendedBy}.Label()
+			fmt.Fprintf(w, "- %s (%s)\n", strings.TrimSpace(label+" "+d.Title), d.Path)
 		}
 	}
 	if len(r.Retirements) > 0 {
 		fmt.Fprintf(w, "Retired%s\n", r.more("retirements"))
 		for _, note := range r.Retirements {
 			fmt.Fprintf(w, "- %s\n", note)
+		}
+	}
+	if len(r.Outcomes) > 0 {
+		fmt.Fprintf(w, "Learned here%s\n", r.more("outcomes"))
+		for _, o := range r.Outcomes {
+			fmt.Fprintf(w, "- %s\n", outcomeLine(o))
 		}
 	}
 	for _, group := range []struct {
@@ -473,6 +498,9 @@ func renderReview(w io.Writer, r *ReviewOutput) {
 			fmt.Fprintf(w, "%s%s\n", group.label, r.more(group.name))
 			for _, d := range group.list {
 				fmt.Fprintf(w, "- %s (%s) %s\n", d.ID, d.Path, d.Description)
+				if d.Evidence != "" {
+					fmt.Fprintf(w, "  Give it %s.\n", d.Evidence)
+				}
 			}
 		}
 	}
@@ -481,6 +509,10 @@ func renderReview(w io.Writer, r *ReviewOutput) {
 	}
 	if r.Guidance != "" {
 		fmt.Fprintln(w, r.Guidance)
+	}
+	fmt.Fprintln(w, "Sort each finding")
+	for _, c := range r.Contract {
+		fmt.Fprintf(w, "- %s: %s %s\n", c.Class, c.Means, c.Then)
 	}
 	fmt.Fprintf(w, "Loop %s\n", r.LoopRule)
 }

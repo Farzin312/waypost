@@ -60,6 +60,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = runContext(rest, stdout)
 	case "decisions":
 		err = runDecisions(rest, stdout)
+	case "outcomes":
+		err = runOutcomes(rest, stdout)
+	case "cleanup":
+		err = runCleanup(rest, stdout)
 	case "review":
 		err = runReview(rest, stdout)
 	case "graph":
@@ -361,7 +365,7 @@ func runInit(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		data, err := writeAgentsBaseline(view, inventory.Evaluate(&resolved.Effective, cm, time.Now().UTC(), nil), old, rel)
+		data, err := writeAgentsBaseline(view, &resolved.Effective, inventory.Evaluate(&resolved.Effective, cm, time.Now().UTC(), nil), old, rel)
 		if err != nil {
 			return err
 		}
@@ -720,7 +724,11 @@ func renderContextText(w io.Writer, o *ContextOutput) {
 		fmt.Fprintln(w, "  (none inferred or declared)")
 	}
 	for _, c := range o.Components {
-		fmt.Fprintf(w, "  - %s [%s, %s, provenance=%s] root=%s\n", safe(c.ID), safe(nonEmpty(c.Kind, "component")), safe(nonEmpty(c.Language, "unknown")), safe(c.Provenance), safe(c.Root))
+		tag := ""
+		if c.Lifecycle.Legacy() {
+			tag = " [LEGACY: " + c.Lifecycle.EffectiveStage() + "]"
+		}
+		fmt.Fprintf(w, "  - %s%s [%s, %s, provenance=%s] root=%s\n", safe(c.ID), tag, safe(nonEmpty(c.Kind, "component")), safe(nonEmpty(c.Language, "unknown")), safe(c.Provenance), safe(c.Root))
 		if len(c.DependsOn) > 0 {
 			fmt.Fprintf(w, "      depends_on:  %s\n", safe(strings.Join(c.DependsOn, ", ")))
 		}
@@ -936,41 +944,6 @@ func runGraph(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
-}
-
-func updateGraphBaseline(view *repoview.View, cm *compmap.Map, boundaries *config.BoundariesConfig, tx *repowrite.Transaction, stderr io.Writer) (*archgraph.Report, error) {
-	repo := view.Repo
-	rel := boundaries.BaselinePath()
-	if err := config.ValidateBaselinePath(repo, rel); err != nil {
-		return nil, err
-	}
-	old, err := repowrite.Read(repo, rel)
-	if err != nil {
-		return nil, err
-	}
-	report, err := archgraph.AnalyzeLive(repo, cm, boundaries, archgraph.AnalyzeOptions{View: view})
-	if err != nil {
-		return nil, err
-	}
-	if len(report.ScanErrors) > 0 {
-		return nil, fmt.Errorf("cannot update baseline after an incomplete scan: %s", report.ScanErrors[0])
-	}
-	raw, err := archgraph.EncodeBaseline(report.Violations)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(repowrite.Mutation{Path: rel, Old: old, New: raw}); err != nil {
-		return nil, err
-	}
-	baseline, err := archgraph.ParseBaseline(raw)
-	if err != nil {
-		return nil, err
-	}
-	fmt.Fprintf(stderr, "waypost graph: wrote %d baseline entries to %s\n", len(baseline.Entries), rel)
-	if report.BoundariesMode == "ratchet" {
-		archgraph.EvaluateBoundariesWithBaseline(report, baseline)
-	}
-	return report, nil
 }
 
 func runVerify(args []string, stdout, stderr io.Writer) int {

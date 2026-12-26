@@ -114,6 +114,7 @@ func Scan(view *repoview.View) *Inventory {
 	}
 	i.scanInstructions()
 	i.scanHarness()
+	i.scanSkillPages()
 	i.scanLinks()
 	return i
 }
@@ -292,6 +293,44 @@ func (i *Inventory) scanReferences(d *definition) {
 		i.remaining -= len(raw)
 		d.hidden = appendHidden(d.hidden, rel, string(raw))
 		i.addPage(page{path: rel, owner: key(d.Category, d.ID), text: string(raw), skillDir: path.Dir(d.Path), reference: true})
+	}
+}
+
+// scanSkillPages reads the Markdown of a skill that lies outside references/,
+// such as reference/ or examples/. It runs after everything that can block, so a
+// large page here is unread but never stops a check that worked before.
+func (i *Inventory) scanSkillPages() {
+	for _, name := range sortedKeys(i.definitions) {
+		d := i.definitions[name]
+		if d.Category != "skill" || d.err != "" || !strings.HasPrefix(d.Path, config.CanonicalSkillsDir+"/") {
+			continue
+		}
+		dir := path.Dir(d.Path) + "/"
+		start, _ := slices.BinarySearch(i.paths, dir)
+		for _, rel := range i.paths[start:] {
+			inside, ok := strings.CutPrefix(rel, dir)
+			if !ok {
+				break
+			}
+			file := i.view.Files[rel]
+			if rel == d.Path || path.Ext(rel) != ".md" || !file.Regular() || strings.HasPrefix(inside, "references/") ||
+				strings.HasPrefix(inside, ".") || strings.Contains(inside, "/.") {
+				continue
+			}
+			if file.Size > maxDefinitionBytes || file.Size > int64(i.remaining) {
+				i.markUnread(rel)
+				continue
+			}
+			raw, err := i.view.Read(rel, maxDefinitionBytes)
+			if err != nil {
+				i.markUnread(rel)
+				continue
+			}
+			i.remaining -= len(raw)
+			d.hidden = appendHidden(d.hidden, rel, string(raw))
+			i.addPage(page{path: rel, owner: name, text: string(raw), skillDir: path.Dir(d.Path), reference: true, sample: sampleGuidance(rel)})
+		}
+		i.definitions[name] = d
 	}
 }
 

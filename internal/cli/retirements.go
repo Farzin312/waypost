@@ -94,7 +94,7 @@ func (c *changeInspection) staleReferences() []string {
 		return nil
 	}
 	var items []string
-	for _, f := range staleness.Inspect(staleness.Input{View: c.project.View, Retirements: cfg.Retirements, Now: time.Now()}).Findings {
+	for _, f := range staleness.Inspect(staleness.Input{View: c.project.View, Retirements: cfg.Retirements, Config: cfg, Now: time.Now()}).Findings {
 		if f.Path == config.ConfigFileName {
 			continue
 		}
@@ -109,7 +109,7 @@ func (c *changeInspection) staleReferences() []string {
 // checkStaleness has no base tree, so a ratchet only warns here. verify
 // compares it with the base.
 func (r *doctorReport) checkStaleness(p *project.Snapshot, now time.Time) {
-	report := staleness.Inspect(staleness.Input{View: p.View, Retirements: p.Config().Retirements, Now: now})
+	report := staleness.Inspect(staleness.Input{View: p.View, Retirements: p.Config().Retirements, Config: p.Config(), Now: now})
 	if n := len(p.Config().Retirements); n > 0 {
 		r.summary("retirements", fmt.Sprintf("%d declared", n), report.Blocking(), len(report.Findings))
 	}

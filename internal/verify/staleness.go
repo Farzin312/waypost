@@ -41,7 +41,7 @@ func checkStaleness(target, head, prior *project.Snapshot, changes []gitdiff.Cha
 		return nil, nil, nil
 	}
 	floor, failures := retirementFloor(target, head, prior)
-	in := staleness.Input{View: head.View, Retirements: append(slices.Clone(head.Config().Retirements), floor...), Now: now}
+	in := staleness.Input{View: head.View, Retirements: append(slices.Clone(head.Config().Retirements), floor...), Config: head.Config(), Now: now}
 	if prior != nil {
 		in.Base = prior.View
 	}

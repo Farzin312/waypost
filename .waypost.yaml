@@ -77,7 +77,7 @@ components:
     root: internal/cli
     kind: package
     language: go
-    depends_on: ["agentgov", "archgraph", "changeplan", "compmap", "config", "decisions", "gitdiff", "guard", "history", "lockfile", "outdated", "pins", "presets", "project", "remote", "repopath", "repoview", "shellcmd", "spec", "staleness", "syncer", "uiprovision", "upgrade", "verify", "version", "workstate", "repowrite"]
+    depends_on: ["agentgov", "archgraph", "changeplan", "cleanup", "compmap", "config", "decisions", "gitdiff", "guard", "history", "lockfile", "outdated", "pins", "presets", "project", "remote", "repopath", "repoview", "shellcmd", "spec", "staleness", "syncer", "uiprovision", "upgrade", "verify", "version", "workstate", "repowrite"]
     paths: ["internal/cli/**"]
     checks: ["go-vet", "go-test-race"]
   - id: agentgov
@@ -153,6 +153,20 @@ components:
     depends_on: ["compmap", "config", "decisions", "gitdiff", "repoview"]
     paths: ["internal/staleness/**"]
     checks: ["go-vet", "go-test-race"]
+  - id: advice
+    root: internal/advice
+    kind: package
+    language: go
+    depends_on: ["agentgov", "config", "decisions", "repoview", "staleness"]
+    paths: ["internal/advice/**"]
+    checks: ["go-vet", "go-test-race"]
+  - id: cleanup
+    root: internal/cleanup
+    kind: package
+    language: go
+    depends_on: ["agentgov", "archgraph", "compmap", "config", "decisions", "gitdiff", "project", "repopath", "repoview", "staleness"]
+    paths: ["internal/cleanup/**"]
+    checks: ["go-vet", "go-test-race"]
   - id: policy
     root: internal/policy
     kind: package
@@ -200,7 +214,7 @@ components:
   - id: syncer
     root: internal/syncer
     language: go
-    depends_on: ["agentgov", "archgraph", "compmap", "config", "gitdiff", "guard", "lockfile", "pins", "presets", "project", "repopath", "repoview", "repowrite"]
+    depends_on: ["advice", "agentgov", "archgraph", "compmap", "config", "gitdiff", "guard", "lockfile", "pins", "presets", "project", "repopath", "repoview", "repowrite"]
     checks: ["go-vet", "go-test-race"]
   - id: changeplan
     root: internal/changeplan
@@ -247,7 +261,7 @@ components:
     root: internal/outdated
     kind: package
     language: go
-    depends_on: ["config", "lockfile", "pins", "presets", "repopath", "repoview", "staleness"]
+    depends_on: ["advice", "config", "lockfile", "pins", "presets", "repopath", "repoview", "staleness"]
     paths: ["internal/outdated/**"]
     checks: ["go-vet", "go-test-race"]
   - id: spec

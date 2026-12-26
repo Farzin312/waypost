@@ -66,3 +66,33 @@ retirements:
 		t.Errorf("%+v", report.StaleReferences)
 	}
 }
+
+func TestEvidencePastItsDate(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	writeFixture(t, dir, config.ConfigFileName, `schema_version: '1'
+components:
+  - {id: old, root: old, lifecycle: {stage: deprecated, review_after: '2025-03-31'}}
+  - {id: due-today, root: today, lifecycle: {stage: archive, review_after: '2025-04-01'}}
+`)
+	writeFixture(t, dir, "AGENTS.md", "x\n\n<!-- waypost:crutch id=retry review_after=2025-03-31 drop_when=\"the parser retries\" -->\n")
+	writeFixture(t, dir, "docs/decisions/outcomes.yaml", `schema_version: "1"
+outcomes:
+  - {id: one, date: 2025-01-01, kind: failure, pattern: slow, scope: [old], impact: low, summary: S, remedy_kind: trial, status: open, review_after: 2025-03-31}
+  - {id: two, date: 2025-01-01, kind: win, pattern: fast, scope: [old], impact: low, summary: S, remedy_kind: none, status: active, portability: shared}
+  - {id: three, date: 2025-01-01, kind: win, pattern: fast, scope: [old], impact: low, summary: S, remedy_kind: none, status: graduated, portability: shared, review_after: 2025-03-31}
+`)
+	report, err := inspect(dir, true, time.Date(2025, time.April, 1, 0, 0, 0, 0, time.UTC), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(report.ExpiredInlineCrutches, []InlineCrutch{{"retry", "AGENTS.md", 3, "2025-03-31", "the parser retries"}}) {
+		t.Errorf("inline: %+v", report.ExpiredInlineCrutches)
+	}
+	if len(report.ExpiredOutcomeReviews) != 1 || report.ExpiredOutcomeReviews[0].ID != "one" || len(report.PortableOutcomes) != 1 || report.PortableOutcomes[0].ID != "two" {
+		t.Errorf("outcomes: due %+v, portable %+v", report.ExpiredOutcomeReviews, report.PortableOutcomes)
+	}
+	if !slices.Equal(report.LegacyReviews, []LegacyReview{{"old", "deprecated", "2025-03-31"}}) {
+		t.Errorf("legacy: %+v", report.LegacyReviews)
+	}
+}

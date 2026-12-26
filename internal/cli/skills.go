@@ -96,7 +96,7 @@ func runSkillsInventory(args []string, w io.Writer) (int, error) {
 	} else {
 		fmt.Fprintf(w, "Agent governance (%s) %d skills, %d agents, %d auto, %d grandfathered\n", report.Mode, report.Skills, report.Agents, report.Auto, report.Grandfathered)
 		if n := report.Reading; n != (agentgov.Reading{}) {
-			fmt.Fprintf(w, "Words to read: %d every session, %d in skills when used, %d in references and %d in agents on demand\n", n.Instructions+n.Descriptions, n.Skills, n.References, n.Agents)
+			fmt.Fprintf(w, "Words to read: %d every session, %d in all guidance (%d in skills when used, %d in references and %d in agents on demand)\n", n.Always(), n.Total(), n.Skills, n.References, n.Agents)
 		}
 		if growth != nil {
 			fmt.Fprintln(w, describeGrowth(growth))
@@ -148,7 +148,7 @@ func describeGrowth(g *agentgov.Growth) string {
 		return fmt.Sprintf("Guidance growth is unknown, because %s could not be read whole here or in the base", safeText(g.Unread, true))
 	}
 	if len(g.Pages) == 0 {
-		return "Guidance is as long as before"
+		return "Guidance is as long as before" + growthNotes(g)
 	}
 	var pages []string
 	for _, p := range g.Pages[:min(3, len(g.Pages))] {
@@ -160,6 +160,22 @@ func describeGrowth(g *agentgov.Growth) string {
 	text := fmt.Sprintf("Guidance changed by %+d words (%s)", g.Words, strings.Join(pages, ", "))
 	if g.Words > 0 {
 		text += ". " + growthAdvice
+	}
+	return strings.TrimSuffix(text, ".") + growthNotes(g)
+}
+
+// growthNotes adds what the total hides: text that moved to where every session
+// reads it, and growth that replaced nothing.
+func growthNotes(g *agentgov.Growth) string {
+	text := ""
+	if g.Always != 0 {
+		text = fmt.Sprintf(". Words every session loads changed by %+d", g.Always)
+	}
+	if g.Advice != "" {
+		text += ". " + g.Advice
+	}
+	if text == "" && g.Words > 0 {
+		return "." // the advice before it is a sentence
 	}
 	return text
 }
@@ -203,7 +219,7 @@ func runSkillsBaseline(args []string, w io.Writer) (int, error) {
 		return 1, err
 	}
 	report := agentgov.Scan(view).Evaluate(p.Config(), p.Map, time.Now().UTC(), nil)
-	data, err := writeAgentsBaseline(view, report, old, rel)
+	data, err := writeAgentsBaseline(view, p.Config(), report, old, rel)
 	if err != nil {
 		return 1, err
 	}
@@ -214,7 +230,7 @@ func runSkillsBaseline(args []string, w io.Writer) (int, error) {
 	return 0, nil
 }
 
-func writeAgentsBaseline(view *repoview.View, report agentgov.Report, old []byte, rel string) ([]byte, error) {
+func writeAgentsBaseline(view *repoview.View, cfg *config.Config, report agentgov.Report, old []byte, rel string) ([]byte, error) {
 	if report.Incomplete {
 		return nil, errors.New("cannot write an agent baseline after an incomplete scan")
 	}
@@ -222,36 +238,42 @@ func writeAgentsBaseline(view *repoview.View, report agentgov.Report, old []byte
 		return nil, err
 	}
 	next := report.CurrentBaseline()
+	// Without a commit, no word limit counts as new.
+	trusted, limits := cfg.GovernanceLimits(), cfg.GovernanceLimits()
+	var committed *repoview.View
+	paths := []string{rel}
+	if view.SHA != "" {
+		store := repoview.NewStore(view.Repo)
+		defer store.Close()
+		var err error
+		if committed, err = store.Tree(view.SHA); err != nil {
+			return nil, err
+		}
+		prior, err := project.Load(committed, config.LoadOptions{Offline: true, ReadOnly: true}, compmap.BuildOptions{SkipInventoryOwnership: true})
+		if err != nil {
+			return nil, fmt.Errorf("load committed agent policy: %w", err)
+		}
+		trusted = prior.Config().GovernanceLimits()
+		if cfg := prior.Config(); cfg != nil && cfg.AgentsPolicy != nil && cfg.AgentsPolicy.Mode == "ratchet" && cfg.AgentsPolicy.Baseline != rel {
+			paths = append(paths, cfg.AgentsPolicy.Baseline)
+		}
+	}
 	if old != nil {
 		previous, err := agentgov.ParseBaseline(old)
 		if err != nil {
 			return nil, err
 		}
-		if n := previous.Expansion(next); n > 0 {
+		if n := previous.NewDebt(next, trusted, limits); n > 0 {
 			return nil, fmt.Errorf("agent baseline would expand by %d entries", n)
 		}
 	}
-	if view.SHA != "" {
-		store := repoview.NewStore(view.Repo)
-		defer store.Close()
-		committed, err := store.Tree(view.SHA)
-		if err != nil {
-			return nil, err
-		}
-		paths := []string{rel}
-		prior, err := project.Load(committed, config.LoadOptions{Offline: true, ReadOnly: true}, compmap.BuildOptions{SkipInventoryOwnership: true})
-		if err != nil {
-			return nil, fmt.Errorf("load committed agent policy: %w", err)
-		}
-		if cfg := prior.Config(); cfg != nil && cfg.AgentsPolicy != nil && cfg.AgentsPolicy.Mode == "ratchet" && cfg.AgentsPolicy.Baseline != rel {
-			paths = append(paths, cfg.AgentsPolicy.Baseline)
-		}
+	if committed != nil {
 		for _, name := range paths {
-			trusted, err := agentgov.ReadBaseline(committed, name)
+			allowance, err := agentgov.ReadBaseline(committed, name)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
-			if trusted != nil && trusted.Expansion(next) > 0 {
+			if allowance != nil && allowance.NewDebt(next, trusted, limits) > 0 {
 				return nil, errors.New("agent baseline would expand the committed allowance")
 			}
 		}

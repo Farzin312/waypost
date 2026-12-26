@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Farzin312/waypost/internal/archgraph"
 	"github.com/Farzin312/waypost/internal/config"
@@ -198,6 +199,9 @@ func validateSchema(root, schema map[string]any, val any, path string) []string 
 		}
 	}
 	if s, ok := val.(string); ok {
+		if limit, ok := schema["maxLength"].(float64); ok && utf8.RuneCountInString(s) > int(limit) {
+			errs = append(errs, fmt.Sprintf("%s: longer than %g characters", path, limit))
+		}
 		if pat, ok := schema["pattern"].(string); ok && pat != "" {
 			re := regexp.MustCompile(pat)
 			if !re.MatchString(s) {

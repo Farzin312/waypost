@@ -45,6 +45,11 @@ func checkGovernance(target, head, prior *project.Snapshot, ci bool, now time.Ti
 			case modeRank[next.Mode] < modeRank[old.Mode] && modeRank[next.Mode] < modeRank[previous.GovernanceLimits().Mode]:
 				preflight = append(preflight, fmt.Sprintf("PR downgraded agents_policy.mode from %s to %s", old.Mode, next.Mode))
 			}
+			if hasHead {
+				for _, change := range old.LoosenedWordLimits(previous.AgentsPolicy, &next) {
+					preflight = append(preflight, "PR "+change)
+				}
+			}
 		}
 		report := inventory.Evaluate(cfg, architectureFloorMap(target, head), now, base)
 		if old.Mode == "ratchet" {
@@ -63,7 +68,7 @@ func checkGovernance(target, head, prior *project.Snapshot, ci bool, now time.Ti
 					case errors.Is(err, fs.ErrNotExist):
 					case err != nil:
 						preflight = append(preflight, fmt.Sprintf("candidate agent baseline %q: %v", rel, err))
-					case allowance.Expansion(candidate) > 0:
+					case allowance.NewDebt(candidate, old, next) > 0:
 						preflight = append(preflight, fmt.Sprintf("candidate agent baseline %q expands the trusted target baseline", rel))
 					}
 				}

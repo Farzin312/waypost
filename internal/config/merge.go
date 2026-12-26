@@ -73,3 +73,74 @@ func toSet(items []string) map[string]bool {
 	}
 	return m
 }
+
+func mergeConfigs(parent, child Config) Config {
+	out := parent
+	if child.SchemaVersion != "" {
+		out.SchemaVersion = child.SchemaVersion
+	}
+	if child.Name != "" {
+		out.Name = child.Name
+	}
+	if child.PresetVersion != "" {
+		out.PresetVersion = child.PresetVersion
+	}
+	if child.Description != "" {
+		out.Description = child.Description
+	}
+	out.Extends = child.Extends
+
+	if child.Policy.FailClosedOnUnmapped != nil {
+		out.Policy.FailClosedOnUnmapped = child.Policy.FailClosedOnUnmapped
+	}
+	if child.Policy.RequireFrozenLockInCI != nil {
+		out.Policy.RequireFrozenLockInCI = child.Policy.RequireFrozenLockInCI
+	}
+	if child.Policy.EnforceBaseFloorInCI != nil {
+		out.Policy.EnforceBaseFloorInCI = child.Policy.EnforceBaseFloorInCI
+	}
+	if child.Policy.MaxContextItems > 0 {
+		out.Policy.MaxContextItems = child.Policy.MaxContextItems
+	}
+	out.Policy.TrustPaths = mergeUniqueStrings(parent.Policy.TrustPaths, child.Policy.TrustPaths)
+
+	out.Boundaries = mergeBoundaries(parent.Boundaries, child.Boundaries)
+	out.AgentsPolicy = mergeAgentsPolicy(parent.AgentsPolicy, child.AgentsPolicy)
+	out.GuardPolicy = mergeGuardPolicy(parent.GuardPolicy, child.GuardPolicy)
+	out.Agents = mergeByID(parent.Agents, child.Agents, func(a RepoAgent) string { return a.ID })
+
+	out.Rules = mergeByID(parent.Rules, child.Rules, func(r Rule) string { return r.ID })
+	out.Components = mergeByID(parent.Components, child.Components, func(c ComponentConfig) string { return c.ID })
+	out.Pins = mergeByID(parent.Pins, child.Pins, func(p CrossRepoPin) string { return p.ID })
+	out.Checks = mergeByID(parent.Checks, child.Checks, func(c Check) string { return c.ID })
+	out.Skills = mergeByID(parent.Skills, child.Skills, func(s SkillRef) string { return s.ID })
+	out.Providers = mergeByID(parent.Providers, child.Providers, func(p ProviderConfig) string { return p.ID })
+	out.CoverageGaps = mergeUniqueStrings(parent.CoverageGaps, child.CoverageGaps)
+	out.DisableChecks = mergeUniqueStrings(parent.DisableChecks, child.DisableChecks)
+	out.DisableRules = mergeUniqueStrings(parent.DisableRules, child.DisableRules)
+	out.Retirements = mergeRetirements(parent, child)
+	out.DisableRetirements = mergeUniqueStrings(parent.DisableRetirements, child.DisableRetirements)
+
+	if len(child.DisableRules) > 0 {
+		disabled := toSet(child.DisableRules)
+		filtered := out.Rules[:0]
+		for _, r := range out.Rules {
+			if !disabled[r.ID] {
+				filtered = append(filtered, r)
+			}
+		}
+		out.Rules = filtered
+	}
+	if len(child.DisableChecks) > 0 {
+		disabled := toSet(child.DisableChecks)
+		filtered := out.Checks[:0]
+		for _, c := range out.Checks {
+			if !disabled[c.ID] {
+				filtered = append(filtered, c)
+			}
+		}
+		out.Checks = filtered
+	}
+
+	return out
+}

@@ -2,6 +2,7 @@ package agentgov
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"path"
@@ -15,6 +16,10 @@ import (
 const (
 	adviseSkillWords     = 2000
 	adviseReferenceWords = 2500
+	adviseAlwaysWords    = 2000
+	adviseGuidanceWords  = 20000
+	adviseAgentWords     = 1200
+	adviseNetGrowth      = 250
 	repeatedWords        = 18
 	maxAdvice            = 10 // findings of one kind
 	maxNamedPages        = 5
@@ -30,6 +35,22 @@ type Reading struct {
 	Agents       int `json:"agents"`
 }
 
+// Always counts what every session loads before it has a task.
+func (r Reading) Always() int { return r.Instructions + r.Descriptions }
+
+// Total counts each page once. Descriptions are part of the skill and agent
+// pages, so they are not added again.
+func (r Reading) Total() int { return r.Instructions + r.Skills + r.References + r.Agents }
+
+func (r Reading) MarshalJSON() ([]byte, error) {
+	type plain Reading
+	return json.Marshal(struct {
+		plain
+		Always int `json:"always_words"`
+		Total  int `json:"guidance_words"`
+	}{plain(r), r.Always(), r.Total()})
+}
+
 // PageGrowth is the change in words of one page of guidance.
 type PageGrowth struct {
 	Path  string `json:"path"`
@@ -40,16 +61,24 @@ type PageGrowth struct {
 // tree was not read whole it is incomplete, names the first unread page and
 // holds no counts, because a partial count can have the wrong sign.
 type Growth struct {
-	Words      int          `json:"words"`
+	Words int `json:"words"`
+	// Always and Guidance are counted apart: text that moves from a reference
+	// into AGENTS.md leaves the total alone and costs every session more.
+	Always     int          `json:"always_words"`
+	Guidance   int          `json:"guidance_words"`
+	Removed    int          `json:"removed_lines"`
 	Pages      []PageGrowth `json:"pages"`
 	Incomplete bool         `json:"incomplete,omitempty"`
 	Unread     string       `json:"unread,omitempty"`
+	// Advice names growth that nothing paid for.
+	Advice string `json:"advice,omitempty"`
 }
 
 type page struct {
 	path, owner, text string
 	skillDir          string // empty for instructions and agents
 	reference         bool
+	sample            bool // copied elsewhere, so nobody opens it as guidance
 	words             int
 }
 
@@ -126,11 +155,71 @@ func (i *Inventory) GrowthSince(base *Inventory) Growth {
 			g.Pages = append(g.Pages, PageGrowth{rel, words})
 		}
 	}
+	g.Guidance = g.Words
+	g.Always = i.Reading().Always() - base.Reading().Always()
+	g.Removed = removedLines(base.pages, i.pages)
 	slices.SortFunc(g.Pages, func(a, b PageGrowth) int {
 		return cmp.Or(cmp.Compare(max(b.Words, -b.Words), max(a.Words, -a.Words)), strings.Compare(a.Path, b.Path))
 	})
+	if g.Guidance > adviseNetGrowth && g.Removed == 0 {
+		g.Advice = fmt.Sprintf("net_guidance_growth: %d words were added and no line was removed; cut what the new text replaces, or let a check own it", g.Guidance)
+	}
 	return g
 }
+
+// removedLines counts the lines of the old pages that no new page holds. A line
+// that moved to another page was not removed.
+func removedLines(old, next []page) int {
+	lines := make(map[string]int)
+	count := func(pages []page, step int) {
+		for _, p := range pages {
+			for line := range strings.SplitSeq(p.text, "\n") {
+				if line = strings.TrimSpace(line); line != "" {
+					lines[line] += step
+				}
+			}
+		}
+	}
+	count(old, 1)
+	count(next, -1)
+	n := 0
+	for _, left := range lines {
+		n += max(0, left)
+	}
+	return n
+}
+
+// budgetFindings compares the totals with the project's limits. Without a limit
+// they are advice, at a level that few projects reach.
+func (i *Inventory) budgetFindings(r *Report, limits config.AgentsPolicyConfig) {
+	check := func(subject, detail, what, field string, words, advise int, limit *int, hint string) {
+		switch {
+		case limit != nil && words > *limit:
+			r.add(budgetCode, subject, detail, fmt.Sprintf("%s: %d words (limit %d); %s", what, words, *limit, hint), words, false)
+		case limit == nil && words > advise:
+			r.add(budgetCode, subject, detail, fmt.Sprintf("%s: %d words (advice %d, or set agents_policy.%s); %s", what, words, advise, field, hint), words, true)
+		}
+	}
+	check(alwaysSubject, "", "AGENTS.md, CLAUDE.md and all descriptions, which every session loads", "max_always_words",
+		r.Reading.Always(), adviseAlwaysWords, limits.MaxAlwaysWords, "move detail into a skill that is read when needed")
+	check(guidanceSubject, "", "all guidance", "max_guidance_words",
+		r.Reading.Total(), adviseGuidanceWords, limits.MaxGuidanceWords, "remove what a check now owns and merge pages that overlap")
+	for _, p := range i.pages {
+		if strings.HasPrefix(p.owner, "agent:") {
+			check(p.owner, "words", p.path, "max_agent_words", p.words, adviseAgentWords, limits.MaxAgentWords, "keep the job, its evidence and its limits")
+		}
+	}
+	// A page that was not read could hold any number of words.
+	if i.unread != "" && !i.incomplete && (limits.MaxAlwaysWords != nil || limits.MaxGuidanceWords != nil) {
+		r.add("scan_incomplete", i.unread, "words", "this page could not be read whole, so the word limits are unproven", 1, false)
+	}
+}
+
+const (
+	budgetCode      = "reading_budget"
+	alwaysSubject   = "always_words"
+	guidanceSubject = "guidance_words"
+)
 
 var (
 	labelledLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
@@ -158,8 +247,18 @@ func (i *Inventory) readingFindings(r *Report, maxSkillWords *int) {
 		case !p.reference && p.skillDir != "" && maxSkillWords == nil && p.words > adviseSkillWords:
 			advise("reading_size", p.owner, p.path, fmt.Sprintf("%s is %d words, all loaded each time the skill is used; cut it or move detail to references/", p.path, p.words), p.words)
 		}
-		if p.reference && !named[p.path] {
+		if p.reference && !p.sample && !named[p.path] {
 			advise("unlinked_reference", p.owner, p.path, p.path+" is not named by any skill, agent or AGENTS.md, so no agent will open it; link it or delete it", 1)
+		}
+		if p.reference {
+			if n := prohibitions(p.text); n >= adviseProhibitions && !r.grounded(p.text) {
+				if counts[prohibitionCode]++; counts[prohibitionCode] <= maxAdvice {
+					r.addProhibitions(p.owner, p.path, n)
+				}
+			}
+		}
+		if p.sample {
+			continue
 		}
 		for _, sentence := range sentenceEnd.Split(labelledLink.ReplaceAllString(p.text, "$1"), -1) {
 			words := strings.Fields(strings.ToLower(sentence))
@@ -220,7 +319,8 @@ func (i *Inventory) namedReferences() map[string]bool {
 	}
 	for _, p := range i.pages {
 		for _, target := range pageMentions(p.text) {
-			found := []string{path.Join(path.Dir(p.path), target)}
+			// Guidance also names pages from the repository root or the skills folder.
+			found := []string{path.Join(path.Dir(p.path), target), path.Clean(target), path.Join(config.CanonicalSkillsDir, target)}
 			if p.skillDir != "" {
 				found = append(found, path.Join(p.skillDir, target), path.Join(p.skillDir, "references", target))
 			}

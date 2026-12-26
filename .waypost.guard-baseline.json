@@ -5,25 +5,25 @@
       "code": "module_size_limit",
       "path": "internal/archgraph/graph.go",
       "fingerprint": "c6238f439a17f13255826b4a88d6da0dd3811d6272537893e58dcbff4c57fb77",
-      "count": 879
+      "count": 841
     },
     {
       "code": "module_size_limit",
       "path": "internal/cli/cli.go",
       "fingerprint": "6257d7de12c9e79b2b3742ce47115af7cbccbc1a2de04eec98d37cda22f9de0c",
-      "count": 1078
+      "count": 1051
     },
     {
       "code": "module_size_limit",
       "path": "internal/compmap/compmap.go",
       "fingerprint": "829d2e7943c75f452c1a974983026d83f56287423a6a3603b6762a2faeb6c0a4",
-      "count": 1031
+      "count": 940
     },
     {
       "code": "module_size_limit",
       "path": "internal/config/load.go",
       "fingerprint": "85be5948a02aa384f0efb8dd596ceb3da88d4b22e7212ee59398ab85d66d8688",
-      "count": 793
+      "count": 728
     },
     {
       "code": "module_size_limit",

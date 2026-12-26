@@ -36,10 +36,16 @@ type Record struct {
 	Learned    string   `json:"learned,omitempty"`
 	Supersedes string   `json:"supersedes,omitempty"`
 	Path       string   `json:"path,omitempty"`
+	// Amends changes part of an older decision, which stays in force.
+	Amends string `json:"amends,omitempty"`
+	// Guard names the checks, rules or tests that hold the decision in place.
+	Guard []string `json:"guard,omitempty"`
+	// AmendedBy names the accepted decisions that amend this one.
+	AmendedBy []string `json:"amended_by,omitempty"`
 
 	// The links as written, one per list item, so that a comma inside an item
 	// is not mistaken for a separator.
-	replaces, replacedBy []string
+	replaces, replacedBy, changes []string
 }
 
 // Superseded also recognizes the common "superseded by ADR-0002" form.
@@ -62,6 +68,22 @@ func (r Record) inForce() bool {
 	return len(words) > 0 && (words[0] == "accepted" || words[0] == "active") && !slices.ContainsFunc(words, func(word string) bool {
 		return slices.Contains([]string{"superseded", "amended", "deprecated", "retired", "replaced"}, word)
 	})
+}
+
+// holds reports an accepted record that is still in force, amended or not.
+func (r Record) holds() bool {
+	words := statusWords(r.Status)
+	return len(words) > 0 && (words[0] == "accepted" || words[0] == "active" || words[0] == "amended") && !slices.ContainsFunc(words, func(word string) bool {
+		return slices.Contains([]string{"superseded", "deprecated", "retired", "replaced"}, word)
+	})
+}
+
+// Label is the ID followed by what amends it, such as "0001 (amended by 0023)".
+func (r Record) Label() string {
+	if len(r.AmendedBy) == 0 {
+		return r.ID
+	}
+	return strings.TrimSpace(r.ID + " (amended by " + strings.Join(r.AmendedBy, ", ") + ")")
 }
 
 func statusWords(status string) []string {
@@ -103,6 +125,7 @@ func Discover(view *repoview.View) Result {
 		}
 		return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Title, b.Title))
 	})
+	NewIndex(view, out.Records).linkAmendments()
 	return out
 }
 

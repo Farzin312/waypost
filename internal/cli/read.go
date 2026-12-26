@@ -11,6 +11,7 @@ import (
 
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/decisions"
 	"github.com/Farzin312/waypost/internal/history"
 	"github.com/Farzin312/waypost/internal/pins"
 	"github.com/Farzin312/waypost/internal/project"
@@ -173,9 +174,16 @@ func runHistory(args []string, w io.Writer) error {
 		_, err = fmt.Fprintf(w, "],%s\n", raw[1:])
 		return err
 	}
+	var amended map[string]string
+	if *format != "json" {
+		amended = amendedDecisions(*dir, options.Ref)
+	}
 	if options.Limit == 0 {
 		heading(w, "Waypost history", *format == "markdown")
-		h, err := history.Scan(*dir, options, func(e history.Event) error { renderEvent(w, e, *format == "markdown"); return nil })
+		h, err := history.Scan(*dir, options, func(e history.Event) error {
+			renderEvent(w, e, amended, *format == "markdown")
+			return nil
+		})
 		if err != nil {
 			return err
 		}
@@ -191,8 +199,26 @@ func runHistory(args []string, w io.Writer) error {
 	if *format == "json" {
 		return json.NewEncoder(w).Encode(h)
 	}
-	renderHistory(w, h, *format == "markdown")
+	renderHistory(w, h, amended, *format == "markdown")
 	return nil
+}
+
+// amendedDecisions labels the files of the records that a later one amends, so
+// that a commit from before the amendment is not taken for the last word.
+func amendedDecisions(dir, ref string) map[string]string {
+	store := repoview.NewStore(dir)
+	defer store.Close()
+	view, err := store.Commit(nonEmpty(ref, "HEAD"))
+	if err != nil {
+		return nil // the history itself reports a bad ref
+	}
+	out := make(map[string]string)
+	for _, r := range decisions.Discover(view).Records {
+		if rel, _, _ := strings.Cut(r.Path, "#"); len(r.AmendedBy) > 0 {
+			out[rel] = strings.TrimPrefix(out[rel]+", "+r.Label(), ", ")
+		}
+	}
+	return out
 }
 
 func runPins(args []string, w io.Writer) error {
@@ -362,14 +388,14 @@ func renderSpec(w io.Writer, r spec.Report, markdown bool) {
 	}
 	if r.History != nil {
 		fmt.Fprintln(w)
-		renderHistory(w, *r.History, markdown)
+		renderHistory(w, *r.History, nil, markdown)
 	}
 }
 
-func renderHistory(w io.Writer, r history.Result, markdown bool) {
+func renderHistory(w io.Writer, r history.Result, amended map[string]string, markdown bool) {
 	heading(w, "Waypost history "+shortHash(r.RefSHA), markdown)
 	for _, event := range r.Events {
-		renderEvent(w, event, markdown)
+		renderEvent(w, event, amended, markdown)
 	}
 	for _, d := range r.Diagnostics {
 		fmt.Fprintf(w, "  %s\n", safeText(d, markdown))
@@ -379,7 +405,7 @@ func renderHistory(w io.Writer, r history.Result, markdown bool) {
 	}
 }
 
-func renderEvent(w io.Writer, e history.Event, markdown bool) {
+func renderEvent(w io.Writer, e history.Event, amended map[string]string, markdown bool) {
 	fmt.Fprintf(w, "- %s %s %s\n", shortHash(e.SHA), safeText(e.Date, markdown), safeText(e.Subject, markdown))
 	for _, c := range e.Comparisons {
 		if len(e.Comparisons) > 1 {
@@ -387,6 +413,11 @@ func renderEvent(w io.Writer, e history.Event, markdown bool) {
 		}
 		if len(c.Impact.DirectComponents) > 0 {
 			fmt.Fprintf(w, "  - touched %s\n", safeText(strings.Join(c.Impact.DirectComponents, ", "), markdown))
+		}
+		for _, change := range c.Changes {
+			if label := amended[change.Path]; label != "" {
+				fmt.Fprintf(w, "  - decision %s\n", safeText(label, markdown))
+			}
 		}
 		if len(c.Policy) > 0 {
 			var items []string

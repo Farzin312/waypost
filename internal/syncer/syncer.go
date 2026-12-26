@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Farzin312/waypost/internal/advice"
 	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/archgraph"
 	"github.com/Farzin312/waypost/internal/compmap"
@@ -75,7 +76,7 @@ type inspection struct {
 func (s *inspection) add(kind, subject, detail, hint string) {
 	severity := "blocking"
 	switch kind {
-	case "project_checks_missing", "unwired_script", "ui_unwired", "empty_component", "expired_crutch", "script_unknown", "boundary_violation", "preset_outdated", "untested_fixes":
+	case "project_checks_missing", "unwired_script", "ui_unwired", "empty_component", "expired_crutch", "script_unknown", "boundary_violation", "preset_outdated", "untested_fixes", "guidance_churn":
 		severity = "advisory"
 	}
 	s.Items = append(s.Items, Item{Kind: kind, Subject: subject, Detail: detail, Hint: hint, Severity: severity, Fixable: hint == applyHint})
@@ -149,10 +150,14 @@ func inspect(view *repoview.View, resolved *config.ResolvedConfig, cm *compmap.M
 	if state.starter.Message != "" {
 		state.add("project_checks_missing", "checks", state.starter.Message, "review the available checks")
 	}
-	state.inspectGovernance(cfg, cm, now)
+	inventory := agentgov.Scan(view)
+	state.inspectGovernance(inventory, cfg, cm, now)
+	state.inspectAdvice(inventory, cfg, now)
 	state.inspectGuard(cfg)
 	state.inspectUIChecks(cfg)
-	state.inspectUntestedFixes(cm, now)
+	commits := state.recentCommits(now)
+	state.inspectUntestedFixes(commits, cm)
+	state.inspectGuidanceChurn(commits)
 	if cfg.Boundaries != nil {
 		rel := cfg.Boundaries.BaselinePath()
 		state.baselineRaw, _, err = view.Lookup(rel, archgraph.MaxBaselineBytes)
@@ -592,13 +597,22 @@ func withoutComponent(components []config.ComponentConfig, id string) []config.C
 	return slices.DeleteFunc(slices.Clone(components), func(c config.ComponentConfig) bool { return c.ID == id })
 }
 
-func (s *inspection) inspectGovernance(cfg *config.Config, cm *compmap.Map, now time.Time) {
+// inspectAdvice appends its items directly, because add blocks on any kind it
+// does not know.
+func (s *inspection) inspectAdvice(inventory *agentgov.Inventory, cfg *config.Config, now time.Time) {
+	for _, f := range advice.Inspect(s.view, cfg, inventory, now).Findings {
+		s.Items = append(s.Items, Item{Kind: f.Code, Subject: f.Subject, Detail: f.Message, Hint: f.Hint, Severity: "advisory"})
+	}
+}
+
+func (s *inspection) inspectGovernance(inventory *agentgov.Inventory, cfg *config.Config, cm *compmap.Map, now time.Time) {
 	if cfg.AgentsPolicy == nil {
 		return
 	}
-	report, baseline := agentgov.Inspect(s.view, cfg, cm, now)
+	report, baseline := inventory.Inspect(cfg, cm, now)
 	for _, f := range report.Findings {
-		if f.Grandfathered {
+		// inspectAdvice lists the markers, with or without a governance policy.
+		if f.Grandfathered || f.Code == "expired_inline_crutch" || f.Code == "invalid_inline_crutch" {
 			continue
 		}
 		severity, hint := "advisory", "run waypost skills for details"

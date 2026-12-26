@@ -33,8 +33,13 @@ type AgentsPolicyConfig struct {
 	MaxSkillWords       *int   `yaml:"max_skill_words,omitempty" json:"max_skill_words,omitempty"`
 	MaxDescriptionChars *int   `yaml:"max_description_chars,omitempty" json:"max_description_chars,omitempty"`
 	MaxAutoEntries      *int   `yaml:"max_auto_entries,omitempty" json:"max_auto_entries,omitempty"`
-	CanonicalSkillsDir  string `yaml:"canonical_skills_dir,omitempty" json:"canonical_skills_dir,omitempty"`
-	CanonicalAgentsDir  string `yaml:"canonical_agents_dir,omitempty" json:"canonical_agents_dir,omitempty"`
+	// These three have no default. A default would change every policy digest and
+	// could block a repository that never asked for a limit.
+	MaxAlwaysWords     *int   `yaml:"max_always_words,omitempty" json:"max_always_words,omitempty"`
+	MaxGuidanceWords   *int   `yaml:"max_guidance_words,omitempty" json:"max_guidance_words,omitempty"`
+	MaxAgentWords      *int   `yaml:"max_agent_words,omitempty" json:"max_agent_words,omitempty"`
+	CanonicalSkillsDir string `yaml:"canonical_skills_dir,omitempty" json:"canonical_skills_dir,omitempty"`
+	CanonicalAgentsDir string `yaml:"canonical_agents_dir,omitempty" json:"canonical_agents_dir,omitempty"`
 }
 
 type RepoAgent struct {
@@ -47,11 +52,13 @@ type RepoAgent struct {
 	Paths        []string `yaml:"paths,omitempty" json:"paths,omitempty"`
 	Components   []string `yaml:"components,omitempty" json:"components,omitempty"`
 	SupersededBy []string `yaml:"superseded_by,omitempty" json:"superseded_by,omitempty"`
+	WhyNeeded    string   `yaml:"why_needed,omitempty" json:"why_needed,omitempty"`
+	DropWhen     string   `yaml:"drop_when,omitempty" json:"drop_when,omitempty"`
 }
 
 func (a *RepoAgent) UnmarshalYAML(node *yaml.Node) error {
 	if err := validateMetadataYAML(node, "agent", map[string]string{
-		"id": "!!str", "kind": "!!str", "purpose": "!!str", "read_only": "!!bool",
+		"id": "!!str", "kind": "!!str", "purpose": "!!str", "read_only": "!!bool", "why_needed": "!!str", "drop_when": "!!str",
 	}); err != nil {
 		return err
 	}
@@ -62,7 +69,7 @@ func (a *RepoAgent) UnmarshalYAML(node *yaml.Node) error {
 func (s *SkillRef) UnmarshalYAML(node *yaml.Node) error {
 	// Empty tags retain the v0.3 decoder behavior for existing fields.
 	if err := validateMetadataYAML(node, "skill", map[string]string{
-		"id": "", "source": "", "version": "", "kind": "", "authorized": "", "description": "", "sha256": "!!str",
+		"id": "", "source": "", "version": "", "kind": "", "authorized": "", "description": "", "sha256": "!!str", "why_needed": "!!str", "drop_when": "!!str",
 	}); err != nil {
 		return err
 	}
@@ -135,7 +142,8 @@ func (p *AgentsPolicyConfig) UnmarshalYAML(node *yaml.Node) error {
 			valid = isString && value.Value == CanonicalSkillsDir
 		case "canonical_agents_dir":
 			valid = isString && value.Value == CanonicalAgentsDir
-		case "max_skills", "max_agents", "max_skill_lines", "max_skill_words", "max_description_chars", "max_auto_entries":
+		case "max_skills", "max_agents", "max_skill_lines", "max_skill_words", "max_description_chars", "max_auto_entries",
+			"max_always_words", "max_guidance_words", "max_agent_words":
 			var n int
 			if value.ShortTag() == "!!int" && value.Decode(&n) == nil {
 				switch key {
@@ -147,6 +155,8 @@ func (p *AgentsPolicyConfig) UnmarshalYAML(node *yaml.Node) error {
 					valid = n >= 1 && n <= 1024
 				case "max_auto_entries":
 					valid = n >= 0 && n <= 16
+				case "max_always_words", "max_guidance_words", "max_agent_words":
+					valid = n >= 1 && n <= 1_000_000
 				default:
 					valid = n >= 0
 				}
@@ -192,6 +202,15 @@ func mergeAgentsPolicy(parent, child *AgentsPolicyConfig) *AgentsPolicyConfig {
 	if child.MaxAutoEntries != nil {
 		out.MaxAutoEntries = child.MaxAutoEntries
 	}
+	if child.MaxAlwaysWords != nil {
+		out.MaxAlwaysWords = child.MaxAlwaysWords
+	}
+	if child.MaxGuidanceWords != nil {
+		out.MaxGuidanceWords = child.MaxGuidanceWords
+	}
+	if child.MaxAgentWords != nil {
+		out.MaxAgentWords = child.MaxAgentWords
+	}
 	if child.CanonicalSkillsDir != "" {
 		out.CanonicalSkillsDir = child.CanonicalSkillsDir
 	}
@@ -223,6 +242,37 @@ func (p *AgentsPolicyConfig) withDefaults() *AgentsPolicyConfig {
 	return &out
 }
 
+// LoosenedWordLimits names each word limit of a blocking policy that next raises
+// or removes. A page over the limit fails on its own; this stops a change that
+// moves the limit first and grows the guidance later. A branch is not blamed for
+// a limit that is no looser than the one it started from.
+func (p *AgentsPolicyConfig) LoosenedWordLimits(started, next *AgentsPolicyConfig) []string {
+	if p == nil || started == nil || p.Mode != "ratchet" && p.Mode != "enforce" {
+		return nil
+	}
+	if next == nil {
+		next = &AgentsPolicyConfig{}
+	}
+	var out []string
+	for _, limit := range []struct {
+		name            string
+		old, start, new *int
+	}{
+		{"max_always_words", p.MaxAlwaysWords, started.MaxAlwaysWords, next.MaxAlwaysWords},
+		{"max_guidance_words", p.MaxGuidanceWords, started.MaxGuidanceWords, next.MaxGuidanceWords},
+		{"max_agent_words", p.MaxAgentWords, started.MaxAgentWords, next.MaxAgentWords},
+	} {
+		switch {
+		case limit.old == nil || limit.start == nil || limit.new != nil && *limit.new <= *limit.start:
+		case limit.new == nil:
+			out = append(out, fmt.Sprintf("removes agents_policy.%s (%d)", limit.name, *limit.old))
+		case *limit.new > *limit.old:
+			out = append(out, fmt.Sprintf("raises agents_policy.%s from %d to %d", limit.name, *limit.old, *limit.new))
+		}
+	}
+	return out
+}
+
 // GovernanceLimits returns defaults for inventory-only callers as well as loaded policy.
 func (c *Config) GovernanceLimits() AgentsPolicyConfig {
 	if c == nil || c.AgentsPolicy == nil {
@@ -247,9 +297,15 @@ func validateAgentMetadata(cfg *Config, label string) error {
 		if err := validateDefinitionFields(a.ID, a.ReviewAfter, a.Trigger, a.Paths, a.Components, a.SupersededBy); err != nil {
 			return err
 		}
+		if err := validateNotes(label, "agent", a.ID, note{"why_needed", a.WhyNeeded}, note{"drop_when", a.DropWhen}); err != nil {
+			return err
+		}
 	}
 	for _, s := range cfg.Skills {
 		if err := validateDefinitionFields(s.ID, s.ReviewAfter, s.Trigger, s.Paths, s.Components, s.SupersededBy); err != nil {
+			return err
+		}
+		if err := validateNotes(label, "skill", s.ID, note{"why_needed", s.WhyNeeded}, note{"drop_when", s.DropWhen}); err != nil {
 			return err
 		}
 	}

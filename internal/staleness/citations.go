@@ -83,15 +83,19 @@ func (s *scan) citations(index *decisions.Index, records []decisions.Record) {
 	}
 	type old struct {
 		cited
-		next []cited
+		next    []cited
+		amended bool // still in force, but not in full
 	}
 	var gone []old
 	for _, r := range records {
-		if !r.Replaced() {
+		entry := old{cited: citable(r, numbers[r.Number()] > 1), amended: r.Amended()}
+		after := index.Successors
+		if entry.amended {
+			after = index.Amenders
+		} else if !r.Replaced() {
 			continue
 		}
-		entry := old{cited: citable(r, numbers[r.Number()] > 1)}
-		for _, next := range index.Successors(r) {
+		for _, next := range after(r) {
 			entry.next = append(entry.next, citable(next, false))
 		}
 		gone = append(gone, entry)
@@ -124,6 +128,11 @@ func (s *scan) citations(index *decisions.Index, records []decisions.Record) {
 					continue
 				}
 				reported[n] = true
+				if o.amended {
+					s.add(Finding{Code: "amended_decision_cited", Subject: o.record.Name(), Path: rel, Line: p.line(p.source, at),
+						Message: fmt.Sprintf("relies on decision %s, which %s amends; name that one too, or say that it is amended", o.record.Name(), strings.Join(names, ", "))})
+					continue
+				}
 				fix := "; cite the decision that replaced it, or say that it is superseded"
 				if len(names) > 0 {
 					fix = " by " + strings.Join(names, ", ") + "; cite that instead, or say that it is superseded"

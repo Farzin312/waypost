@@ -91,6 +91,16 @@
           "summary"
         ],
         "properties": {
+          "why_needed": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "Why the entry is still needed."
+          },
+          "drop_when": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "The condition under which it can go."
+          },
           "id": {
             "type": "string",
             "minLength": 1
@@ -169,6 +179,44 @@
           "root"
         ],
         "properties": {
+          "lifecycle": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Why a component that is no longer developed is still here. waypost cleanup reads it and never deletes anything.",
+            "properties": {
+              "stage": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "migration_evidence",
+                  "archive",
+                  "deprecated"
+                ],
+                "default": "active"
+              },
+              "archive_tag": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9._+@/-]{0,199}$"
+              },
+              "review_after": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "keep_reason": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "delete_when": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "decision": {
+                "type": "string",
+                "maxLength": 240
+              }
+            }
+          },
           "id": {
             "type": "string",
             "minLength": 1
@@ -475,6 +523,24 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "max_always_words": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000,
+          "description": "Limit on the words every session loads: AGENTS.md, CLAUDE.md and all descriptions. Unset gives advice above 2000."
+        },
+        "max_guidance_words": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000,
+          "description": "Limit on all guidance: instructions, skills, their pages and agents. Unset gives advice above 20000."
+        },
+        "max_agent_words": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000,
+          "description": "Limit on one agent file. Unset gives advice above 1200."
+        },
         "mode": {
           "type": "string",
           "enum": [
@@ -546,6 +612,16 @@
           "purpose"
         ],
         "properties": {
+          "why_needed": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "Why the entry is still needed."
+          },
+          "drop_when": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "The condition under which it can go."
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
@@ -620,6 +696,16 @@
           "source"
         ],
         "properties": {
+          "why_needed": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "Why the entry is still needed."
+          },
+          "drop_when": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "The condition under which it can go."
+          },
           "id": {
             "type": "string",
             "minLength": 1

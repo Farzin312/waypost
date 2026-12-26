@@ -64,6 +64,8 @@ type Rule struct {
 	ReviewAfter string `yaml:"review_after,omitempty" json:"review_after,omitempty"`
 	Reason      string `yaml:"reason,omitempty" json:"reason,omitempty"`
 	VerifiedBy  *Proof `yaml:"verified_by,omitempty" json:"verified_by,omitempty"`
+	WhyNeeded   string `yaml:"why_needed,omitempty" json:"why_needed,omitempty"`
+	DropWhen    string `yaml:"drop_when,omitempty" json:"drop_when,omitempty"`
 }
 
 type Proof struct {
@@ -89,6 +91,8 @@ type ComponentConfig struct {
 	TrustPaths  []string `yaml:"trust_paths,omitempty" json:"trust_paths,omitempty"`
 	Checks      []string `yaml:"checks,omitempty" json:"checks,omitempty"`
 	Paths       []string `yaml:"paths,omitempty" json:"paths,omitempty"`
+	// Lifecycle is nil for a component in normal use.
+	Lifecycle *ComponentLifecycle `yaml:"lifecycle,omitempty" json:"lifecycle,omitempty"`
 }
 
 // CrossRepoPin documents an explicit dependency on an external repository contract.
@@ -169,6 +173,8 @@ type SkillRef struct {
 	Paths        []string `yaml:"paths,omitempty" json:"paths,omitempty"`
 	Components   []string `yaml:"components,omitempty" json:"components,omitempty"`
 	SupersededBy []string `yaml:"superseded_by,omitempty" json:"superseded_by,omitempty"`
+	WhyNeeded    string   `yaml:"why_needed,omitempty" json:"why_needed,omitempty"`
+	DropWhen     string   `yaml:"drop_when,omitempty" json:"drop_when,omitempty"`
 }
 
 // ProviderConfig configures an external read-only architecture/graph provider

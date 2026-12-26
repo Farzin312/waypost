@@ -8,7 +8,7 @@ Run `waypost skills --changed` before and after changing a repository skill or a
 2. On recurrence, look for a deterministic guard. Use a type, test, required check, enabled boundary rule, or UI contract check.
 3. When only judgement can catch it, find the line in the existing skill that allowed the mistake and correct that line. Replace it rather than adding a second one, then run the case that failed again. Consolidate overlapping skills. Create a small skill for a distinct workflow that still needs procedural guidance. Put detail in `references/`.
 4. Choose a repository agent when the task needs context isolation or a restricted tool set. An independent critic or a large read-only inventory scan can benefit from isolation. Register a read-only agent with an explicit allowlist drawn from `Read`, `Grep`, and `Glob`.
-5. Date every crutch and decide what would justify retaining it. Try removing it across 3–5 representative tasks. Compare failures and token use, then prune it when results hold or a deterministic guard covers it.
+5. Date every crutch, and say in `drop_when` what would let it go. Try removing it across 3–5 representative tasks. Compare failures and token use, then prune it when results hold or a deterministic guard covers it.
 
 ## Register the definition and set its trigger
 
@@ -22,6 +22,7 @@ skills:
     source: repo
     kind: crutch
     review_after: "2027-06-01"
+    drop_when: The generator writes the contract version itself.
     trigger: auto
     paths: ["contracts/**"]
 agents:
@@ -40,15 +41,50 @@ Leave `model` out of the frontmatter, or set it to `inherit`. Any other value is
 
 ## Keep the reading short
 
-A line can hold a whole page, so `waypost skills` also counts words. It separates what every session loads (`AGENTS.md`, `CLAUDE.md` and descriptions) from what a skill loads when used and what an agent opens on demand. Three findings are advice and never block:
+A line can hold a whole page, so `waypost skills` also counts words. It separates what every session loads (`AGENTS.md`, `CLAUDE.md` and descriptions) from what a skill loads when used and what an agent opens on demand. Every Markdown file inside a skill counts, in any folder. These findings are advice and never block:
 
 - `reading_size` names a skill above 2,000 words or a reference above 2,500.
 - `unlinked_reference` names a page that no skill, agent or `AGENTS.md` mentions. A path is resolved from the page that holds it and then from its skill, so `references/audit.md` in one skill never stands for the file of another.
 - `repeated_text` names a sentence of 18 or more words that is in several pages.
+- `reading_budget` names more than 2,000 words that every session loads, more than
+  20,000 words of guidance in all, or an agent above 1,200 words.
+- `ungrounded_prohibition_cluster` names a page with eight or more prohibitions that
+  names no check, test, decision or dated crutch. Say what to do instead, or let a
+  check own the rule.
+- `net_guidance_growth` names a change that adds more than 250 words and removes none.
 
 Each kind lists 10 findings and counts the rest.
 
-Set `agents_policy.max_skill_words` for a hard limit. It also applies to `skills vet` and `skills fetch`. `waypost skills --changed` shows how many words a change adds against the base, and `waypost review` repeats it when guidance grew. When a page is too large to read on either side, both say that growth is unknown.
+Set `agents_policy.max_skill_words` for a hard limit. It also applies to `skills vet` and `skills fetch`. `waypost skills --changed` shows how many words a change adds against the base, both in all and in what every session loads, so moving a page into AGENTS.md is visible. `waypost review` repeats it. When a page is too large to read on either side, both say that growth is unknown.
+
+Three more limits are optional:
+
+```yaml
+agents_policy:
+  mode: ratchet
+  max_always_words: 1800    # AGENTS.md, CLAUDE.md and every description
+  max_guidance_words: 15000 # everything, with descriptions counted once
+  max_agent_words: 1000     # each agent file
+```
+
+They follow `mode`, and a ratchet records today's size so it can only shrink. In
+CI a change that raises or removes a limit of a blocking base policy fails. So does
+a scan that could not read every page. Cut first, then set the limit just above
+the result.
+
+### Date a workaround where it stands
+
+Put a marker above text that should not stay for good:
+
+```md
+<!-- waypost:crutch id=retry-upload review_after=2027-03-01 drop_when="the client retries by itself" -->
+```
+
+After that date `skills`, `sync` and `outdated` report `expired_inline_crutch`. A
+marker that cannot be read is `invalid_inline_crutch`. A crutch in `.waypost.yaml`
+without `drop_when` is `crutch_missing_exit`. Rules, skills and agents take
+`why_needed` and `drop_when`, up to 240 characters each. All of this is advice, but
+a declared crutch past its date still blocks as before.
 
 ## Review a third-party skill
 
@@ -119,6 +155,9 @@ fail `verify`. The rest is advice.
 | `decision_supersession_conflict` | A record in force supersedes one that is still plainly accepted. |
 | `decision_supersedes_missing` | A record supersedes one that does not exist. |
 | `decision_supersession_cycle` | Records supersede each other. |
+| `amended_decision_cited` | Guidance cites a decision that a newer one amends, without naming the newer one. |
+| `decision_amends_missing` | A record amends one that does not exist. |
+| `decision_guard_missing` | A record names a guard that is neither in the policy nor a file. |
 | `retirement_review_due` | The `review_after` date of a retirement has passed. |
 | `retirement_decision_missing` | A retirement names a decision that does not exist. |
 | `retirement_scan_skipped` | A file is over a limit or could not be read. It fails `verify` when a blocking retirement had to search it. |
@@ -163,12 +202,55 @@ must replace it. An entry without a `decision`, or with one that was superseded
 earlier, needs a first change that names a decision in force. `disable_retirements: [id]` drops an entry inherited from a preset, and
 the same rule applies to it.
 
+A decision record can say what it changes and what enforces it:
+
+```yaml
+amends: ["0001"]
+guard: [api-contract, tests/contract_test.go]
+```
+
+`amends` leaves the older decision in force. `context`, `review` and `history` show
+it as `0001 (amended by 0023)`. `guard` takes the ID of a check, rule or retirement,
+or the path of a test.
+
 ## Let the repository teach the policy
 
 `waypost sync` names a component when at least 8 fixes in 30 days changed no
 test (`untested_fixes`). Find the shared cause, then prevent it with a type, a
 test or a check. Add a skill only when the decision takes judgement. The advice
 goes away once fixes arrive with tests. Waypost never writes the rule itself.
+`guidance_churn` names a guidance file that changed in at least 5 commits in 30
+days while none of them touched a test, a check or the policy.
+
+### Keep a short list of outcomes
+
+`docs/decisions/outcomes.yaml` (or `design/outcomes.yaml`) records what worked and
+what failed. It is optional, and `add` creates it.
+
+```sh
+waypost outcomes add --kind failure --pattern stale-cache --scope "src/api/**" \
+  --summary "Prices stayed old for a day after a deploy." --impact high \
+  --remedy-kind skill_edit --review-after 2027-03-01
+waypost outcomes list --open
+waypost outcomes close stale-cache-2026-12-25 --status mechanized --remedy-ref cache-test
+waypost outcomes across ../shop ../admin
+```
+
+- Give every repeat the same `pattern`. `scope` takes paths, globs or component IDs.
+- `remedy_kind` is `check`, `boundary`, `retirement`, `skill_edit`, `crutch`,
+  `trial` or `none`. `status` is `open`, `active`, `mechanized`, `graduated` or
+  `retired`.
+- `context --changed` and `review` show up to three open or active entries that
+  match the change. A closed entry costs no reading.
+- `across` reads the named repositories and changes none. A pattern in two of them
+  suggests a personal skill. One in three that a check already holds somewhere
+  suggests a check for Waypost.
+
+`sync` gives advice: `recurring_outcome` when two failures share a pattern and no
+machine holds the remedy, `outcome_review_due`, `outcome_bloat` above 30 open
+entries and `outcomes_unreadable`. `outdated` lists entries that are due and those
+marked `portability: shared`. The file is evidence. Waypost never runs or enforces
+what it says, and a damaged one blocks nothing.
 
 `waypost doctor` names Vercel projects that build after every push
 (`deploy_builds`). An `ignoreCommand` that exits 0 when no file of the app
@@ -181,6 +263,60 @@ changed avoids the cost.
 A crutch expires on the UTC day after `review_after` and blocks both `ratchet` and `enforce`, including when legacy debt is grandfathered. A `superseded_by` entry identifies a replacement as `check:<id>` or `boundary:<id>`. Remove redundant definitions and their registrations together with `waypost skills retire ID`.
 
 Retirement previews by default. `--apply` removes every file under `.agents/skills/ID/`, the Claude mirror and the policy entry, then refreshes the lock. Use `--agent` for `.agents/agents/ID.md`. It stops without changes on an invalid lock, an anchored or inherited entry, a symlink in the canonical path or a mirror that leaves the repository. A mirror that is a real directory stays in place with a warning.
+
+## Sort what a review finds
+
+`waypost review` prints the same three groups whenever a review is needed, in text
+and in JSON:
+
+| Group | Use it for | Effect |
+| --- | --- | --- |
+| `BLOCKER` | A broken contract, check or invariant, with a place or time and a way to reproduce it | Fix it or record an exception |
+| `INCOMPLETE` | Missing evidence, playback or a device | Name it and do not approve |
+| `DIRECTION_OR_TASTE` | The creator's direction, or another look that would also be good | Advice only |
+
+To change a direction, reopen its decision. `review` names a repository agent only
+when the changed paths, components or subject match it, and says what to give it.
+With tier `none` it names no reviewer.
+
+## Clean up without guessing
+
+Say that a component is no longer developed:
+
+```yaml
+components:
+  - id: web-game
+    root: apps/web-game
+    lifecycle:
+      stage: archive            # active, migration_evidence, archive or deprecated
+      archive_tag: archive/web-game
+      review_after: "2027-06-01"
+      keep_reason: Shows how the first save format worked.
+      delete_when: The last old save has been imported.
+      decision: "0015"
+```
+
+`context` marks it `[LEGACY: archive]`. `graph` gives the advice
+`legacy_inbound_creep` when an active component depends on an archived or deprecated
+one. After the date `sync` and `outdated` give `legacy_review_due`.
+
+`waypost cleanup` then says what could go. Narrow it with `--id COMPONENT`,
+`--path FILE_OR_FOLDER` or `--local-dir FOLDER` for a cache outside Git. It has no
+`--apply`, and it never deletes, tags or writes. The first row that fits decides:
+
+| Answer | When |
+| --- | --- |
+| `keep_as_evidence` | It holds decision records or policy, active code imports it, its review date is still ahead, or it is migration evidence with a reason. |
+| `ask_owner` | Anything speaks against another: only tests or old components use it, `delete_when` or `keep_reason` is set, work is not committed, the import graph cannot see its language, or it is a local folder. |
+| `safe_to_prune` | It is archived or deprecated, nothing uses it, the date has passed and `archive_tag` holds every tracked file unchanged. Also a retirement or crutch past its date that nothing needs. |
+| `archive_to_tag` | The same, but the tag is missing or older than the files. The `git tag` command comes first. |
+
+The report prints commands for a person to run and at most five questions. It says
+whether the tag is on the remote. That is the one network call, and it waits eight
+seconds at most. Paths must be relative and stay inside the repository, links are
+never followed, and a very large folder is reported as "at least" its counted size.
+Imports are read for TypeScript, JavaScript, Go, Python and Rust. C++, engine
+assets, dynamic loading and users outside the repository are listed as gaps.
 
 ## UI checks and structured reports
 

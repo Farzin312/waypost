@@ -2,25 +2,21 @@ package compmap
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/repoview"
-	"github.com/Farzin312/waypost/internal/shellcmd"
 )
 
 // Provenance labels how a component or dependency edge was discovered.
@@ -55,6 +51,8 @@ type Component struct {
 	Paths        []string `json:"paths,omitempty"`
 	ManifestFile string   `json:"manifest_file,omitempty"`
 	Provenance   string   `json:"provenance"` // declared | inferred | tool-observed
+
+	Lifecycle *config.ComponentLifecycle `json:"lifecycle,omitempty"`
 }
 
 // ProviderStatus records whether an external graph provider ran or why it did not.
@@ -199,6 +197,7 @@ func BuildWithOptions(repoDir string, cfg *config.Config, trackedFiles []string,
 				Checks:      uniqueSorted(dc.Checks),
 				Paths:       dc.Paths,
 				Provenance:  ProvenanceDeclared,
+				Lifecycle:   dc.Lifecycle,
 			}
 			if prevID, ok := byRoot[normRoot]; ok && prevID != dc.ID {
 				prev := byID[prevID]
@@ -859,74 +858,6 @@ func extractTomlName(raw []byte) string {
 	return ""
 }
 
-func runProviderIfAuthorized(repoDir string, p config.ProviderConfig, opts BuildOptions, byID map[string]Component) ProviderStatus {
-	ps := ProviderStatus{
-		ID:         p.ID,
-		Tool:       p.Tool,
-		Authorized: p.Authorized,
-	}
-	if !p.Authorized {
-		ps.Note = "not authorized (set authorized: true and update .waypost.lock to run)"
-		return ps
-	}
-	if !opts.AllowProviders {
-		ps.Note = "blocked: lockfile or policy verification required before executing authorized providers"
-		return ps
-	}
-	if opts.AllowedProviderCommands != nil {
-		allowedCmd, ok := opts.AllowedProviderCommands[p.ID]
-		if !ok || allowedCmd != p.Command {
-			ps.Note = "blocked: provider not approved with this command in trusted base policy"
-			return ps
-		}
-	}
-	if p.Tool != "" {
-		if _, err := exec.LookPath(p.Tool); err != nil {
-			ps.Note = fmt.Sprintf("tool %q not found in PATH", p.Tool)
-			return ps
-		}
-	}
-	parent := opts.Context
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
-	defer cancel()
-	cmd := shellcmd.CommandContext(ctx, p.Command)
-	cmd.Dir = repoDir
-	cmd.Env = shellcmd.Environment()
-	out, err := boundedProviderOutput(cmd)
-	if err != nil {
-		ps.Note = fmt.Sprintf("provider execution failed: %v", err)
-		return ps
-	}
-	ps.Executed = true
-
-	var payload struct {
-		Edges []struct {
-			From string `json:"from"`
-			To   string `json:"to"`
-		} `json:"edges"`
-	}
-	if err := json.Unmarshal(out, &payload); err != nil {
-		ps.Note = "executed, but JSON output did not contain standard {edges:[{from,to}]} structure"
-		return ps
-	}
-	added := 0
-	for _, e := range payload.Edges {
-		if c, ok := byID[e.From]; ok && e.To != "" && e.To != e.From {
-			c.DependsOn = uniqueSorted(append(c.DependsOn, e.To))
-			if c.Provenance == ProvenanceInferred {
-				c.Provenance = ProvenanceToolObserved
-			}
-			byID[e.From] = c
-			added++
-		}
-	}
-	ps.Note = fmt.Sprintf("executed successfully; merged %d tool-observed edges", added)
-	return ps
-}
-
 func normalizeRoot(r string) string {
 	r = strings.TrimSpace(filepath.ToSlash(r))
 	if r == "" || r == "./" || r == "." {
@@ -1006,26 +937,4 @@ func mapKeysSorted(m map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// Cap provider output before JSON decoding.
-func boundedProviderOutput(cmd *exec.Cmd) ([]byte, error) {
-	var data providerOutput
-	cmd.Stdout = &data
-	if err := shellcmd.Run(cmd); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return nil, err
-	}
-	return data.Bytes(), nil
-}
-
-type providerOutput struct{ bytes.Buffer }
-
-func (p *providerOutput) Write(data []byte) (int, error) {
-	const maxOutput = 1 << 20
-	room := maxOutput - p.Len()
-	if len(data) > room {
-		n, _ := p.Buffer.Write(data[:room])
-		return n, fmt.Errorf("provider output exceeds %d bytes", maxOutput)
-	}
-	return p.Buffer.Write(data)
 }

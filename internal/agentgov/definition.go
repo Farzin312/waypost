@@ -28,6 +28,7 @@ type definition struct {
 	hidden                                                       []hiddenText
 	toolsString, argumentHint                                    bool
 	placeholders                                                 []string // $0 to $9 in code
+	body                                                         string
 }
 
 // hiddenText is a character that an agent reads and a reviewer cannot see.
@@ -110,6 +111,7 @@ func (d *definition) parse(raw []byte, view *repoview.View) {
 	}
 	d.colorCount = len(colors)
 	d.prohibitionCount = len(prohibitionItem.FindAllStringIndex(body, -1))
+	d.body = body
 	d.descriptionChars = utf8.RuneCountInString(d.Description)
 }
 

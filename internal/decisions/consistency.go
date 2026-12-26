@@ -273,6 +273,14 @@ func (x *Index) Consistency() []Finding {
 			}
 		}
 	}
+	for _, r := range x.records {
+		for _, ref := range x.amended(r) {
+			if _, known, _ := x.Resolve(ref, path.Dir(r.Path)); !known && !r.Superseded() {
+				out = append(out, Finding{Code: "decision_amends_missing", Path: r.Path, Subject: r.Name(),
+					Message: fmt.Sprintf("amends %s, which is not a decision record here; correct the reference", ref)})
+			}
+		}
+	}
 	group := cycles(edges)
 	for i, r := range x.records {
 		for _, n := range edges[i] {

@@ -234,6 +234,16 @@ fail the command. Changed context shows up to eight records and counts the rest.
 `supersedes` takes one record or a list. Waypost warns when a record in force
 supersedes one that is still plainly accepted or does not exist. Add a few words,
 as in `"0004: the page layout"`, when only part of the older decision is replaced.
+Use `amends` when the older decision still holds, and `guard` for the check or test
+that enforces it.
+
+### Remember what worked and what failed
+
+`waypost outcomes add` keeps a short list of wins and failures in
+`docs/decisions/outcomes.yaml`. `context` and `review` show up to three that match a
+change, until a check owns the lesson. The file is optional.
+[Keep a short list of outcomes](docs/GOVERNANCE.md#keep-a-short-list-of-outcomes)
+has the fields.
 
 ### Retire what the project replaced
 
@@ -339,10 +349,24 @@ waypost outdated --offline --format json
 
 `outdated` reports stale built-in presets, rule, skill, and agent crutches that
 have expired or are due within 14 days, retirements due for review, text that relies
-on something retired or superseded, superseded skills and agents, and locally observable pin alignment. Its online mode asks Go, npm,
+on something retired or superseded, outcomes and archived components due for
+review, superseded skills and agents, and locally observable pin alignment. Its online mode asks Go, npm,
 and pip about available updates for ecosystems detected at the repository root.
 Pip reports from the Python environment currently in use. `--offline` skips
 package tools. Findings exit successfully and operational errors exit with code 1.
+
+### See what could go
+
+```bash
+waypost cleanup                     # archived parts and rules past their review date
+waypost cleanup --id web-game       # one component
+waypost cleanup --local-dir .next   # a cache outside Git
+```
+
+`cleanup` never deletes anything. It says what to keep, what is safe to remove, what
+to tag first and what only you can answer.
+[Clean up without guessing](docs/GOVERNANCE.md#clean-up-without-guessing) has the
+rules.
 
 ---
 
@@ -363,6 +387,8 @@ waypost skills retire old-skill --apply  # files, mirror, registration and lock
 `waypost init` detects UI projects, including workspace apps and standalone HTML. Use `--ui on` before adding a manifest or `--ui off` to opt out. For an unwired project, run `waypost prepare --apply`.
 
 `waypost guard --check` applies deterministic security, migration, game asset and module-size rules from `guard_policy`. Init enables enforce mode for clean projects and seeds a ratchet for existing findings. Commit the baseline and use `waypost guard baseline --write` as debt decreases.
+
+`agents_policy` can also limit how many words agents load, with `max_always_words`, `max_guidance_words` and `max_agent_words`.
 
 See [Repository agent governance](docs/GOVERNANCE.md) for the escalation ladder, policy modes, and report format.
 

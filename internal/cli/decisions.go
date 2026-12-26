@@ -98,8 +98,8 @@ func renderDecisions(w io.Writer, out DecisionsOutput, markdown bool) {
 // renderDecision writes one record after the caller's bullet. A missing status
 // is stated so that readers do not assume the decision was accepted.
 func renderDecision(w io.Writer, r decisions.Record, indent string, full, markdown bool) {
-	if r.ID != "" {
-		fmt.Fprintf(w, "%s ", safeText(r.ID, markdown))
+	if label := r.Label(); label != "" {
+		fmt.Fprintf(w, "%s ", safeText(label, markdown))
 	}
 	fmt.Fprintf(w, "%s (%s) %s\n", safeText(r.Title, markdown), safeText(nonEmpty(r.Status, "status not recorded"), markdown), safeText(r.Path, markdown))
 	for _, field := range []struct {
@@ -107,6 +107,7 @@ func renderDecision(w io.Writer, r decisions.Record, indent string, full, markdo
 		detail      bool
 	}{
 		{"date", r.Date, true}, {"lens", r.Lens, true}, {"scope", strings.Join(r.Scope, ", "), true}, {"supersedes", r.Supersedes, true},
+		{"amends", r.Amends, true}, {"guard", strings.Join(r.Guard, ", "), true},
 		{"reopen when", r.ReopenWhen, false}, {"learned", r.Learned, false},
 	} {
 		if field.value != "" && (full || !field.detail) {
@@ -153,17 +154,23 @@ func (r *ContextChanged) addDecisions(view *repoview.View, paths, components []s
 func clipDecisions(records []decisions.Record) []decisions.Record {
 	var out []decisions.Record
 	for _, r := range records {
-		scope := slices.Clone(r.Scope)
-		if more := len(scope) - 8; more > 0 {
-			scope = append(scope[:8], fmt.Sprintf("... +%d more", more))
-		}
-		for i := range scope {
-			scope[i] = clip(scope[i], 120)
-		}
 		out = append(out, decisions.Record{
 			ID: clip(r.ID, 96), Title: clip(r.Title, 160), Status: clip(r.Status, 64), Date: clip(r.Date, 32), Lens: clip(r.Lens, 64),
-			Scope: scope, ReopenWhen: clip(r.ReopenWhen, 240), Learned: clip(r.Learned, 240), Supersedes: clip(r.Supersedes, 96), Path: clip(r.Path, 160),
+			Scope: clipList(r.Scope, 8), ReopenWhen: clip(r.ReopenWhen, 240), Learned: clip(r.Learned, 240), Supersedes: clip(r.Supersedes, 96), Path: clip(r.Path, 160),
+			Amends: clip(r.Amends, 120), Guard: clipList(r.Guard, 4), AmendedBy: clipList(r.AmendedBy, 4),
 		})
+	}
+	return out
+}
+
+// clipList keeps the first items and says how many it left out.
+func clipList(items []string, limit int) []string {
+	out := slices.Clone(items)
+	if more := len(out) - limit; more > 0 {
+		out = append(out[:limit], fmt.Sprintf("... +%d more", more))
+	}
+	for i := range out {
+		out[i] = clip(out[i], 120)
 	}
 	return out
 }
