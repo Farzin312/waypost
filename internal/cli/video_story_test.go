@@ -21,6 +21,9 @@ func TestVideoStoryInputs(t *testing.T) {
 		{"--max-polarity-flips", "2"}, {"--allow-cut-jump", "3:storm"}, {"--check-cuts", "--max-polarity-flips", "-1"}, {"--check-cuts", "--max-polarity-flips", "1.5"},
 		{"--check-cuts", "--allow-cut-jump", "3"}, {"--check-cuts", "--allow-cut-jump", "3: "}, {"--check-cuts", "--allow-cut-jump", "NaN:storm"},
 		{"--max-wpm", "140"}, {"--min-gap-sec", "0.5"}, {"--max-pitch-jump-hz", "20"}, {"--voice-manifest", ""}, {"--voice-manifest", "v.json", "--max-wpm", "Inf"},
+		{"--sheet-fps", "2"}, {"--sheet-range", "1-2"}, {"--contact-sheet", ""}, {"--contact-sheet", "sheet"}, {"--contact-sheet", "sheet.gif"}, {"--contact-sheet", "sheet.mp4"},
+		{"--contact-sheet", "s.jpg", "--sheet-fps", "0"}, {"--contact-sheet", "s.jpg", "--sheet-fps", "-1"}, {"--contact-sheet", "s.jpg", "--sheet-fps", "NaN"},
+		{"--contact-sheet", "s.jpg", "--sheet-range", "5"}, {"--contact-sheet", "s.jpg", "--sheet-range", "5-5"}, {"--contact-sheet", "s.jpg", "--sheet-range", "6-5"}, {"--contact-sheet", "s.jpg", "--sheet-range", "-1-5"},
 	} {
 		if err := runVideo(append([]string{"check", "missing.mp4"}, flags...), io.Discard); err == nil || strings.Contains(err.Error(), "missing.mp4") {
 			t.Errorf("%v should fail before opening input, got %v", flags, err)
@@ -133,9 +136,50 @@ func TestVideoCutsRealMedia(t *testing.T) {
 			}
 		})
 	}
+	// Day to night in two cuts is one flip, and a declaration can name either.
+	for _, at := range []string{"3", "6"} {
+		storyCheck(t, "", filepath.Join(filepath.Dir(pingPong), "dusk.mp4"), "--check-cuts", "--max-polarity-flips", "0", "--allow-cut-jump", at+":night falls")
+	}
 	c := storyCheck(t, "cuts: 2 problems", pingPong, "--check-cuts", "--max-polarity-flips", "0").Cuts
 	if len(c.HardCuts) != 2 || len(c.Shots) != 3 || c.Shots[1].Band != "dark" || c.Flips[1].At != 6 || c.Flips[1].Kind != "cut" || c.Shots[0].Warmth <= c.Shots[1].Warmth {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// Shots are told apart by what is in them, so the dark ones count too, and a
+// camera or a flash inside one shot does not.
+func TestVideoFindsCutsAndDissolves(t *testing.T) {
+	media := motionMedia(t)
+	const dim = ",lutrgb=r=val*0.22:g=val*0.22:b=val*0.22"
+	film := func(name, graph string) string {
+		return media(name, "-filter_complex", graph+",format=yuv420p")
+	}
+	source := func(kind, seconds string) string { return kind + "=size=320x180:rate=24:duration=" + seconds }
+	// One wide still that a camera can cross.
+	wide := source("testsrc2", "1") + "[a];" + source("smptebars", "1") + "[b];" + source("testsrc", "1") + "[c];" + source("yuvtestsrc", "1") + "[d];" + source("smptehdbars", "1") +
+		"[e];[a][b][c][d][e]hstack=5,trim=end_frame=1,loop=loop=95:size=1,setpts=N/24/TB,crop=320:180:y=0:x="
+	for _, test := range []struct {
+		name, path      string
+		cuts, dissolves []float64
+	}{
+		{"dark to dark", film("dark.mp4", source("testsrc2", "2")+dim+"[a];"+source("smptebars", "2")+dim+"[b];[a][b]concat"), []float64{2}, nil},
+		{"short shots", film("short.mp4", source("testsrc2", "1")+dim+"[a];"+source("smptebars", "0.5")+dim+"[b];"+source("yuvtestsrc", "1")+"[c];[a][b][c]concat=n=3"), []float64{1, 1.5}, nil},
+		{"slow pan", film("pan.mp4", wide+"n*8"), nil, nil},
+		{"whip pan", film("whip.mp4", wide+"1280*clip((n-40)/8\\,0\\,1)"), nil, nil},
+		{"one-frame flash", film("flash1.mp4", source("testsrc2", "4")+dim+",drawbox=c=white:t=fill:enable=eq(n\\,48)"), nil, nil},
+		{"two-frame flash", film("flash2.mp4", source("testsrc2", "4")+dim+",drawbox=c=white:t=fill:enable=between(n\\,48\\,49)"), nil, nil},
+		{"flash that dies away", film("decay.mp4", source("testsrc2", "4")+dim+",fade=in:48:9:color=white:enable=gte(n\\,48)"), nil, nil},
+		{"dissolve", film("dissolve.mp4", source("testsrc2", "3")+dim+"[a];"+source("smptebars", "3")+dim+"[b];[a][b]xfade=fade:duration=1:offset=2"), nil, []float64{2.5}},
+		{"fade from black", film("fade.mp4", source("smptebars", "3")+",fade=in:12:24"), nil, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := storyCheck(t, "", test.path, "--check-cuts").Cuts
+			near := func(a, b float64) bool { return math.Abs(a-b) <= 0.1 }
+			if !slices.Equal(c.HardCuts, append([]float64{}, test.cuts...)) || !slices.EqualFunc(c.Dissolves, test.dissolves, near) || len(c.Shots) != len(test.cuts)+1 {
+				t.Fatalf("%+v", c)
+			}
+		})
 	}
 }
 
@@ -148,7 +192,7 @@ func TestCutFades(t *testing.T) {
 	} {
 		var samples []cutSample
 		for _, luma := range lumas {
-			samples = append(samples, cutSample{luma: luma})
+			samples = append(samples, slices.Repeat([]cutSample{{luma: luma}}, cutStride)...)
 		}
 		if r := judgeCuts(samples, cutOptions{}); len(r.Flips) != 0 {
 			t.Errorf("%v flipped: %+v", lumas, r.Flips)
@@ -159,7 +203,7 @@ func TestCutFades(t *testing.T) {
 func TestDeclaredJumpExplainsOneFlip(t *testing.T) {
 	var samples []cutSample
 	for _, luma := range []float64{40, 40, 180, 180, 40, 40, 40} { // flips at 1.0 and 2.0 s
-		samples = append(samples, cutSample{luma: luma})
+		samples = append(samples, slices.Repeat([]cutSample{{luma: luma}}, cutStride)...)
 	}
 	for name, tc := range map[string]struct {
 		jumps   []cutJump

@@ -18,12 +18,14 @@ type storyChecks struct {
 	audio *audioOptions
 	cuts  *cutOptions
 	voice *voiceOptions
+	sheet *sheetOptions
 }
 
 type storyReports struct {
 	AudioTransitions *audioReport `json:"audio_transitions,omitempty"`
 	Cuts             *cutReport   `json:"cuts,omitempty"`
 	Voice            *voiceReport `json:"voice,omitempty"`
+	Sheet            *sheetReport `json:"contact_sheet,omitempty"`
 }
 
 type cutJump struct {
@@ -36,6 +38,7 @@ type videoStoryInput struct {
 	audio audioOptions
 	cuts  cutOptions
 	voice voiceOptions
+	sheet sheetOptions
 }
 
 func videoStoryFlags(f *flag.FlagSet) *videoStoryInput {
@@ -43,6 +46,7 @@ func videoStoryFlags(f *flag.FlagSet) *videoStoryInput {
 		flags: f,
 		cuts:  cutOptions{maxFlips: 1},
 		voice: voiceOptions{maxWPM: 155, minGap: 0.40, maxJump: 28},
+		sheet: sheetOptions{fps: 1},
 	}
 	number := func(name, usage string, target *float64) {
 		f.Func(name, usage, func(value string) (err error) {
@@ -79,6 +83,23 @@ func videoStoryFlags(f *flag.FlagSet) *videoStoryInput {
 	number("max-wpm", "fastest accepted line in words per minute (default 155)", &in.voice.maxWPM)
 	number("min-gap-sec", "shortest accepted pause between lines in seconds (default 0.40)", &in.voice.minGap)
 	number("max-pitch-jump-hz", "largest accepted distance from the speaker's median pitch (default 28)", &in.voice.maxJump)
+	f.StringVar(&in.sheet.path, "contact-sheet", "", "write timestamped frames to this .jpg, .jpeg or .png file")
+	f.Func("sheet-fps", "frames for each second on the contact sheet (default 1)", func(value string) (err error) {
+		if in.sheet.fps, err = motionNumber(value); err == nil && in.sheet.fps <= 0 {
+			err = errors.New("expected a positive decimal")
+		}
+		return err
+	})
+	f.Func("sheet-range", "part of the video on the contact sheet as START-END in seconds", func(value string) error {
+		from, to, _ := strings.Cut(value, "-")
+		start, startErr := motionNumber(from)
+		end, endErr := motionNumber(to)
+		if startErr != nil || endErr != nil || end <= start {
+			return errors.New("expected START-END in seconds")
+		}
+		in.sheet.start, in.sheet.end = start, end
+		return nil
+	})
 	return in
 }
 
@@ -98,6 +119,7 @@ func (in *videoStoryInput) checks() (storyChecks, error) {
 		{"check-audio-transitions", []string{"audio-file", "allow-silence-hit"}},
 		{"check-cuts", []string{"max-polarity-flips", "allow-cut-jump"}},
 		{"voice-manifest", []string{"max-wpm", "min-gap-sec", "max-pitch-jump-hz"}},
+		{"contact-sheet", []string{"sheet-fps", "sheet-range"}},
 	} {
 		for _, name := range group.options {
 			if _, given := set[name]; given && !set[group.check] {
@@ -105,7 +127,7 @@ func (in *videoStoryInput) checks() (storyChecks, error) {
 			}
 		}
 	}
-	for name, value := range map[string]string{"audio-file": in.audio.path, "voice-manifest": in.voice.path} {
+	for name, value := range map[string]string{"audio-file": in.audio.path, "voice-manifest": in.voice.path, "contact-sheet": in.sheet.path} {
 		if set[name] && value == "" {
 			return storyChecks{}, fmt.Errorf("--%s needs a path", name)
 		}
@@ -120,10 +142,16 @@ func (in *videoStoryInput) checks() (storyChecks, error) {
 	if set["voice-manifest"] {
 		c.voice = &in.voice
 	}
+	if set["contact-sheet"] {
+		if !sheetPath(in.sheet.path) {
+			return storyChecks{}, errors.New("--contact-sheet needs a .jpg, .jpeg or .png path")
+		}
+		c.sheet = &in.sheet
+	}
 	return c, nil
 }
 
-func (r *storyReports) run(path string, file *os.File, probe videoProbe, stream int, checks storyChecks) (failures []error) {
+func (r *storyReports) run(path string, file *os.File, probe videoProbe, stream int, duration float64, checks storyChecks) (failures []error) {
 	var err error
 	if checks.audio != nil {
 		r.AudioTransitions, err = checkAudioTransitions(path, file, probe, *checks.audio)
@@ -135,6 +163,10 @@ func (r *storyReports) run(path string, file *os.File, probe videoProbe, stream 
 	}
 	if checks.voice != nil {
 		r.Voice, err = checkVoice(path, *checks.voice)
+		failures = append(failures, err)
+	}
+	if checks.sheet != nil {
+		r.Sheet, err = writeSheet(file, stream, duration, *checks.sheet)
 		failures = append(failures, err)
 	}
 	return failures
@@ -156,6 +188,9 @@ func (r *storyReports) write(w io.Writer) error {
 	}
 	if v := r.Voice; v != nil {
 		section("narration", v.String(), v.Problems)
+	}
+	if s := r.Sheet; s != nil {
+		fmt.Fprintf(&b, "WROTE contact sheet %s\n", s)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

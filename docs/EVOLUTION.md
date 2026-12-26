@@ -1,5 +1,21 @@
 # Growing With Newer AI Models & Agents
 
+## v0.16.1
+
+- `review` gives `media_surface` when an `.mp4`, `.mov`, `.webm` or `.m4v` is added
+  or changed anywhere it can ship. Films in test, fixture, evidence, design, docs and
+  scratch folders do not count. A film under a UI contract still gives
+  `picture_surface` too.
+- `video check --check-cuts` finds cuts between two dark shots and cuts half a second
+  apart. It compares what is in the picture at 24 samples a second, so cut times are
+  exact to a frame at 24 fps. Fades of a card are no longer counted as cuts.
+- `likely_dissolves_seconds` lists gradual transitions. They never fail a film.
+- `--contact-sheet PATH` writes timed frames to one JPEG or PNG. `--sheet-fps` and
+  `--sheet-range` look closer.
+
+Which films pass is unchanged: brightness is still judged twice a second. Presets,
+schemas and resolver version 1 are unchanged, and waypost-ui stays at 0.4.0.
+
 ## v0.16.0
 
 Waypost now helps a project remember results, keep its guidance small and decide

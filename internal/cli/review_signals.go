@@ -115,7 +115,7 @@ func (c *changeInspection) assess(allReasons bool) changeplan.ReviewAssessment {
 	signals := changeplan.ReviewSignals{Untested: c.untested, PictureSurface: c.pictureSurface(), PlanIncomplete: !c.complete}
 	for _, rel := range c.snap.AffectedPaths {
 		switch {
-		case c.mediaSurface(rel):
+		case c.mediaSurface(rel), c.movieSurface(rel):
 			signals.MediaSurface = append(signals.MediaSurface, rel)
 		case uiSurface(rel):
 			signals.UISurface = append(signals.UISurface, rel)
@@ -148,6 +148,18 @@ func (c *changeInspection) mediaSurface(rel string) bool {
 		return false
 	}
 	return (agentgov.UIChanged(rel) || slices.Contains([]string{".ts", ".js", ".mjs"}, ext)) && c.composition(rel)
+}
+
+// A film here is a record, a fixture or a try, not one that ships.
+var movieDrafts = append([]string{"fixture", "scratch", "tmp", "temp"}, pictureRecords...)
+
+// movieSurface covers a film that was added or changed, wherever it ships. A
+// page that shows it still answers for its sharpness as well.
+func (c *changeInspection) movieSurface(rel string) bool {
+	lower := strings.ToLower(rel)
+	return slices.Contains([]string{".mp4", ".mov", ".webm", ".m4v"}, path.Ext(lower)) &&
+		c.project.View.Files[rel].Regular() &&
+		!slices.ContainsFunc(strings.Split(path.Dir(lower), "/"), func(dir string) bool { return slices.Contains(movieDrafts, dir) })
 }
 
 // uiSurface covers interface source and design notes. A decision log or code

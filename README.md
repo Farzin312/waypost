@@ -99,7 +99,7 @@ For [YouTube and film](docs/VIDEO.md), use `--video` or `--episode slug`. The
 first test. `waypost video check cut.mp4` is an optional local metadata check. Add
 `--require-motion` to fail frozen frames and Ken Burns slideshows,
 `--check-audio-transitions` for music that cuts in or out, `--check-cuts` for
-unexplained day and night flips, and `--voice-manifest` for rushed or uneven narration.
+unexplained day and night flips, `--contact-sheet` for timed frames in one picture, and `--voice-manifest` for rushed or uneven narration.
 
 For UI, Waypost builds [the bundled module](packages/ui) on demand and creates
 `ui/contract.v1.yaml` and `design/shape.md`. With `--story` it adds `design/story.md`. Existing briefs

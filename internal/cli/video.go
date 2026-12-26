@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-const videoUsage = "waypost video check <file> [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--check-audio-transitions] [--audio-file PATH] [--allow-silence-hit START-END:REASON]... [--check-cuts] [--max-polarity-flips N] [--allow-cut-jump SECONDS:REASON]... [--voice-manifest PATH] [--max-wpm N] [--min-gap-sec SECONDS] [--max-pitch-jump-hz HZ] [--format text|json] [--json]"
+const videoUsage = "waypost video check <file> [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--check-audio-transitions] [--audio-file PATH] [--allow-silence-hit START-END:REASON]... [--check-cuts] [--max-polarity-flips N] [--allow-cut-jump SECONDS:REASON]... [--voice-manifest PATH] [--max-wpm N] [--min-gap-sec SECONDS] [--max-pitch-jump-hz HZ] [--contact-sheet PATH] [--sheet-fps N] [--sheet-range START-END] [--format text|json] [--json]"
 
 type videoReport struct {
 	File           string  `json:"file"`
@@ -41,6 +41,7 @@ func runVideo(args []string, w io.Writer) error {
 		fmt.Fprintln(w, "--require-motion (same as --motion-mode animated) also decodes the picture with ffmpeg and fails frozen frames and Ken Burns pans or zooms over a still. animated needs 85% independent motion and no still over 3s; documentary needs 70% and 6s. --allow-hold declares an intentional still with a written reason and can repeat. any and still-ok leave motion unchecked.")
 		fmt.Fprintln(w, "Layered 2.5D parallax and effects over a still can pass. Log each shot's source and watch the cut.")
 		fmt.Fprintln(w, "--check-audio-transitions fails level cliffs over 14 dB and a loud cold start in the video's own sound or in --audio-file. Point it at the music stem: speech and effects hide holes in a mix. --check-cuts fails brightness that flips between day and night more than --max-polarity-flips times (default 1). --voice-manifest measures each voice file and fails rushed lines, crushed pauses and pitch jumps.")
+		fmt.Fprintln(w, "--check-cuts also lists every hard cut and likely dissolve. --contact-sheet writes timestamped frames to one .jpg or .png and replaces a file already there. --sheet-fps (default 1) and --sheet-range look closer at a few seconds. A sheet holds 96 frames, so a longer stretch is spaced out and says so.")
 		return nil
 	}
 	if len(args) < 2 || args[0] != "check" || args[1] == "" || strings.HasPrefix(args[1], "-") {
@@ -147,7 +148,7 @@ func (r *videoReport) inspect(options *motionOptions, story storyChecks, check f
 		failures = append(failures, err)
 	}
 	// Run every requested check, so one run lists everything to fix.
-	return joinFailures(append(failures, r.storyReports.run(r.File, file, probe, stream, story)...))
+	return joinFailures(append(failures, r.storyReports.run(r.File, file, probe, stream, r.Duration, story)...))
 }
 
 type videoMotionInput struct {

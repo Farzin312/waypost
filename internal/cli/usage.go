@@ -40,7 +40,7 @@ Usage:
   waypost skills baseline --write [--offline] [--dir .]
   waypost guard   [--ref REF] [--base REF] [--offline] [--format text|json] [--check] [--dir .]
   waypost guard baseline --write [--offline] [--dir .]
-  waypost video check <file> [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--check-audio-transitions] [--audio-file PATH] [--allow-silence-hit START-END:REASON]... [--check-cuts] [--max-polarity-flips N] [--allow-cut-jump SECONDS:REASON]... [--voice-manifest PATH] [--max-wpm N] [--min-gap-sec SECONDS] [--max-pitch-jump-hz HZ] [--format text|json] [--json]
+  waypost video check <file> [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--check-audio-transitions] [--audio-file PATH] [--allow-silence-hit START-END:REASON]... [--check-cuts] [--max-polarity-flips N] [--allow-cut-jump SECONDS:REASON]... [--voice-manifest PATH] [--max-wpm N] [--min-gap-sec SECONDS] [--max-pitch-jump-hz HZ] [--contact-sheet PATH] [--sheet-fps N] [--sheet-range START-END] [--format text|json] [--json]
   waypost ui ensure [--bundled] [--offline] [--format text|json|path]
   waypost ui [--offline] init|static|sync|proto|probe|sheet|upgrade [arguments...]
   waypost sync    [--apply | --check] [--ref <ref>] [--offline] [--format text|json] [--dir .]

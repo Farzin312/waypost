@@ -234,6 +234,55 @@ func TestReviewSurfacesSelectVisualAndMediaSkills(t *testing.T) {
 	}
 }
 
+// A film can ship from anywhere, and a diff shows none of it.
+func TestReviewWatchesChangedFilms(t *testing.T) {
+	dir := reviewFixture(t)
+	mustWriteFile(t, filepath.Join(dir, "native/Content/Media/old.mp4"), "old")
+	mustWriteFile(t, filepath.Join(dir, "native/Content/Media/kept.mp4"), "old")
+	commit := func() {
+		mustGit(t, dir, "add", "-A")
+		mustGit(t, dir, "commit", "-qm", "state")
+	}
+	commit()
+	reasons := func(rel string) []string {
+		t.Helper()
+		mustWriteFile(t, filepath.Join(dir, rel), "new")
+		out := reviewJSON(t, dir)
+		mustGit(t, dir, "checkout", "-q", "--", ".")
+		mustGit(t, dir, "clean", "-qfd")
+		if media := slices.Contains(codes(out), "media_surface"); media != slices.Contains(ids(out.Skills), "scene-cut") {
+			t.Errorf("%s: %v selects %v", rel, codes(out), ids(out.Skills))
+		}
+		return slices.DeleteFunc(codes(out), func(code string) bool { return !strings.HasSuffix(code, "_surface") })
+	}
+	check := func(rel string, want ...string) {
+		t.Helper()
+		if got := reasons(rel); !slices.Equal(got, want) {
+			t.Errorf("%s gives %v, want %v", rel, got, want)
+		}
+	}
+	for _, rel := range []string{"native/Content/Media/kept.mp4", "native/Content/Media/new.MOV", "web/public/film.webm", "assets/film.m4v", "episodes/one/cut.mp4"} {
+		check(rel, "media_surface")
+	}
+	for _, rel := range []string{"web/tests/clip.mp4", "native/Tests/clip.mp4", "pkg/testdata/clip.mp4", "web/fixtures/clip.webm", "docs/demo.mp4", "evidence/run.mov", "scratch/try.mp4", "tmp/try.mp4", "api/api.go", "native/Content/Media/plate.png"} {
+		check(rel)
+	}
+	if err := os.Remove(filepath.Join(dir, "native/Content/Media/old.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if got := codes(reviewJSON(t, dir)); slices.Contains(got, "media_surface") {
+		t.Errorf("a removed film gives %v", got)
+	}
+	mustGit(t, dir, "checkout", "-q", "--", ".")
+
+	// Under a UI contract the page that shows the film is checked as well.
+	mustWriteFile(t, filepath.Join(dir, "web/ui/contract.v1.yaml"), "schema_version: \"1\"\n")
+	commit()
+	check("web/public/film.mp4", "media_surface", "picture_surface")
+	check("web/public/a.webp", "picture_surface")
+	check("native/Content/Media/kept.mp4", "media_surface")
+}
+
 func TestReviewDeepTriggers(t *testing.T) {
 	const sink = "const run = (x) => eval(x)\n"
 	t.Run("guard", func(t *testing.T) {

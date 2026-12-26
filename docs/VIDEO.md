@@ -142,10 +142,13 @@ one flip, the nearest within 0.75 s. The JSON report adds `audio_transitions`,
   over a quiet bed is a sudden rise, and rain can hide a hole in the score. Without
   `--audio-file` the check uses the film's own sound. A struck note after a rest can
   trip it too. Listen, then declare it.
-- **The cut check only knows brightness.** A cut time is within half a second, and a
-  very fast edit can be missed. Slow changes count as flips. Mid tones, fades
-  through black and flashes under a second do not. It cannot see a jump in place,
-  weather or meaning.
+- **The cut check fails on brightness only.** Slow changes count as flips. Mid tones,
+  fades through black and flashes under a second do not. It cannot see a jump in
+  place, weather or meaning.
+- **It also lists `hard_cuts_seconds` and `likely_dissolves_seconds`** for you to
+  watch. A shot under a quarter of a second, or a cut hidden by a flash or a whip pan,
+  is missed. Lightning that stays lit can read as a cut, and a fade through a dark
+  picture as a dissolve. Whether a dissolve is good is for you to see.
 - **The voice manifest** is a JSON list of `{"file", "text", "startSec", "speaker"}`,
   or a manifest with `clips` or `videos` whose entry for this film has `storyLines`
   and `voiceCues`, directly or under `audio`. A cue takes a missing text or speaker
@@ -155,6 +158,19 @@ one flip, the nearest within 0.75 s. The JSON report adds `audio_transitions`,
   repository root. Absolute paths, `..` and symlinks are refused. Length comes from
   the decoded sound. Lines under four words get no pace limit, and a line with too
   little voice counts as `pitch_not_measured`.
+
+### See it in one picture
+
+```sh
+waypost video check prologue.mp4 --contact-sheet sheet.jpg
+waypost video check prologue.mp4 --contact-sheet fight.png --sheet-fps 4 --sheet-range 19-25
+```
+
+The sheet shows one frame a second, six in a row, with its time in seconds above it.
+It holds 96 frames, so a longer stretch is spaced out and the report says so. The
+path must end in `.jpg`, `.jpeg` or `.png`, in a folder that exists. A file already
+there is replaced. A link is refused. A sheet shows order, framing and continuity,
+not timing or sound, so still play the film.
 
 ## Catch it, fix it, check again
 
