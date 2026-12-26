@@ -32,6 +32,10 @@ func runSkills(args []string, stdout, stderr io.Writer) int {
 			run, args = runSkillRetire, args[1:]
 		case "mirror":
 			run, args = runSkillsMirror, args[1:]
+		case "new":
+			run, args = runSkillNew, args[1:]
+		case "route":
+			run, args = runSkillRoute, args[1:]
 		}
 	}
 	exit, err := run(args, stdout)

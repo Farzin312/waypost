@@ -31,8 +31,9 @@ type Inventory struct {
 	stack       *stack
 	unmirrored  []Mirror
 	pages       []page
-	unread      string // the first guidance page left out of pages
-	skillPages  int    // supporting pages read so far
+	aliases     map[string][]string // instruction loading paths by page
+	unread      string              // the first guidance page left out of pages
+	skillPages  int                 // supporting pages read so far
 	// codexSandbox lists the Codex agent files that set sandbox_mode.
 	codexSandbox []string
 	// deadLinks and instructions stay apart from findings, which decide whether
@@ -120,6 +121,7 @@ func Scan(view *repoview.View) *Inventory {
 	i.scanInstructions()
 	i.scanHarness()
 	i.scanSkillPages()
+	i.scanNestedInstructions()
 	i.scanLinks()
 	return i
 }
@@ -399,6 +401,10 @@ func (i *Inventory) validateMirror(rel, expected string, exists bool) {
 }
 
 func (i *Inventory) matchesLink(rel, target, expected string) bool {
+	return i.linkLeadsTo(rel, target, expected) && i.view.Files[expected].Mode != "120000"
+}
+
+func (i *Inventory) linkLeadsTo(rel, target, expected string) bool {
 	if target == "" || !utf8.ValidString(target) || path.IsAbs(target) || strings.ContainsAny(target, "\\:\x00\r\n") {
 		return false
 	}
@@ -420,7 +426,7 @@ func (i *Inventory) matchesLink(rel, target, expected string) bool {
 			}
 		}
 	}
-	return current == expected && i.view.Files[current].Mode != "120000"
+	return current == expected
 }
 
 func foldPath(p string) string {

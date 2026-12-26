@@ -1,6 +1,7 @@
 package agentgov
 
 import (
+	"cmp"
 	"encoding/json"
 	"path"
 	"regexp"
@@ -47,7 +48,7 @@ type stack struct {
 	compositions map[string]bool // package directories that only supply video
 	htmlFilms    map[string]bool // compositions written as HTML pages
 	found        map[string]bool
-	complete     bool
+	unread       string // the first manifest that could not be read
 }
 
 func UIPackages(view *repoview.View) []Package {
@@ -102,7 +103,7 @@ func packageScope(view *repoview.View, dirs func(*stack) map[string]bool) func(r
 }
 
 func scanStack(view *repoview.View, paths []string, remaining int) *stack {
-	s := &stack{complete: true, found: make(map[string]bool), compositions: make(map[string]bool), htmlFilms: make(map[string]bool)}
+	s := &stack{found: make(map[string]bool), compositions: make(map[string]bool), htmlFilms: make(map[string]bool)}
 	packages := make(map[string]Package)
 	var libraries []string
 	page := false
@@ -140,12 +141,12 @@ func scanStack(view *repoview.View, paths []string, remaining int) *stack {
 		}
 		size := view.Files[rel].Size
 		if size > int64(min(remaining, maxPackageBytes)) || remaining <= 0 {
-			s.complete = false
+			s.unread = cmp.Or(s.unread, rel)
 			continue
 		}
 		raw, err := view.Read(rel, min(remaining, maxPackageBytes))
 		if err != nil {
-			s.complete = false
+			s.unread = cmp.Or(s.unread, rel)
 			continue
 		}
 		remaining -= len(raw)
@@ -157,7 +158,7 @@ func scanStack(view *repoview.View, paths []string, remaining int) *stack {
 			Scripts              map[string]string
 		}
 		if json.Unmarshal(raw, &p) != nil {
-			s.complete = false
+			s.unread = cmp.Or(s.unread, rel)
 			continue
 		}
 		has := func(dep string) bool {
@@ -265,12 +266,13 @@ func (i *Inventory) stackFindings(r *Report, cfg *config.Config, registered map[
 	}
 }
 
-var mediaSkills = []string{"kling", "happy-wan", "happywan", "seedance", "lyria", "ffmpeg", "video-", "audio-", "claude-video"}
+// mediaSkills are generic: a product name says nothing that a repository shows.
+var mediaSkills = []string{"ffmpeg", "video-", "audio-"}
 
 func (i *Inventory) checkStack(r *Report, cfg *config.Config, id string) {
 	var family string
 	switch {
-	case id == "frontend-ui" || id == "impeccable" || id == "frontend-design",
+	case id == "frontend-ui" || id == "frontend-design",
 		strings.HasPrefix(id, "tailwind") || strings.HasPrefix(id, "react") || strings.HasPrefix(id, "nextjs"):
 		family = "UI"
 	case strings.HasPrefix(id, "supabase") || strings.HasPrefix(id, "postgres"):
@@ -279,8 +281,7 @@ func (i *Inventory) checkStack(r *Report, cfg *config.Config, id string) {
 		family = "Remotion"
 	case strings.HasPrefix(id, "hyperframes"):
 		family = "HyperFrames"
-	case id == "motion-doctrine" || id == "seam-craft" ||
-		slices.ContainsFunc(mediaSkills, func(prefix string) bool { return strings.HasPrefix(id, prefix) }):
+	case slices.ContainsFunc(mediaSkills, func(prefix string) bool { return strings.HasPrefix(id, prefix) }):
 		family = "Video/Media"
 	case strings.HasPrefix(id, "threejs") || strings.HasPrefix(id, "r3f"):
 		family = "Three.js"
@@ -298,11 +299,15 @@ func (i *Inventory) checkStack(r *Report, cfg *config.Config, id string) {
 		i.stack = scanStack(i.view, i.paths, i.remaining)
 	}
 	s := i.stack
-	if !s.complete {
-		r.incomplete("package.json")
-		return
-	}
-	if !s.found[family] {
+	switch {
+	case s.found[family]:
+	case s.unread != "":
+		// This is advice about fit. It says nothing about the definitions, so it
+		// must not stop them from being used.
+		if !slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Code == "stack_unread" }) {
+			r.add("stack_unread", s.unread, "", "this manifest could not be read, so skills were not compared with the project's stack", 1, true)
+		}
+	default:
 		r.add("possible_stack_mismatch", key("skill", id), "", "no "+family+" project detected; review skill compatibility", 1, true)
 	}
 }

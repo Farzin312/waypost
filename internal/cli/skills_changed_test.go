@@ -44,7 +44,7 @@ func TestGuidanceGrowthIsNamed(t *testing.T) {
 }
 
 func TestSkillsPointerIsRefreshedOnlyWhenGenerated(t *testing.T) {
-	for name, line := range map[string]string{"generated": previousSkillsPointer, "custom": "- Ask Ada before changing a skill."} {
+	for name, line := range map[string]string{"generated": previousSkillsPointers[0], "generated earlier": previousSkillsPointers[1], "custom": "- Ask Ada before changing a skill."} {
 		dir := t.TempDir()
 		mustWriteFile(t, filepath.Join(dir, "AGENTS.md"), agentsBeginMarker+"\n"+preparationPointer+"\n"+line+"\n"+agentsEndMarker+"\n")
 		_, changes, err := planAgentsPointer(dir, true)
@@ -52,7 +52,7 @@ func TestSkillsPointerIsRefreshedOnlyWhenGenerated(t *testing.T) {
 			t.Fatalf("%s: %v %v", name, changes, err)
 		}
 		text := string(changes[0].New)
-		if strings.Contains(text, line) != (name == "custom") || strings.Contains(text, skillsPointer) != (name == "generated") {
+		if strings.Contains(text, line) != (name == "custom") || strings.Contains(text, skillsPointer) != (name != "custom") {
 			t.Fatalf("%s: %s", name, text)
 		}
 	}

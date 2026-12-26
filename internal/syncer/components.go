@@ -37,11 +37,14 @@ func (s *inspection) inspectComponents(cfg *config.Config, cm *compmap.Map) erro
 	dirs := make(map[string]string)
 	ignoreGlobs := compmap.CompileGlobs(ignore)
 	for rel, file := range s.view.Files {
-		language := archgraph.SourceLanguage(rel)
+		language := archgraph.UnownedSource(cm, rel)
 		if !file.Regular() || language == "" || compmap.MatchCompiled(ignoreGlobs, rel) || len(cm.OwnersOf(rel)) > 0 {
 			continue
 		}
 		dir := path.Dir(rel)
+		if archgraph.SourceLanguage(rel) == "" {
+			dir = moduleRoot(dir)
+		}
 		if dirs[dir] == "" || language == "typescript" || dirs[dir] != "typescript" && language < dirs[dir] {
 			dirs[dir] = language
 		}
@@ -103,8 +106,8 @@ func (s *inspection) inspectMissingRoots(cfg *config.Config, cm *compmap.Map) er
 			continue
 		}
 		hint := applyHint
-		if componentReferenced(cfg, c.ID) {
-			hint = "update references to the component or restore its root"
+		if consumers := componentConsumers(cfg, c.ID); len(consumers) > 0 {
+			hint = "still used by " + strings.Join(consumers, ", ") + "; update references to the component or restore its root"
 		}
 		s.add("stale_component", c.ID, detail, hint)
 	}
@@ -130,38 +133,6 @@ func componentID(rel string, used map[string]bool) string {
 	}
 	used[id] = true
 	return id
-}
-
-func componentReferenced(cfg *config.Config, id string) bool {
-	for _, check := range cfg.Checks {
-		if slices.Contains(check.Components, id) {
-			return true
-		}
-	}
-	for _, c := range cfg.Components {
-		if slices.Contains(c.DependsOn, id) {
-			return true
-		}
-	}
-	for _, pin := range cfg.Pins {
-		if pin.Consumer == id || pin.ConsumerComponent == id {
-			return true
-		}
-	}
-	if cfg.Boundaries != nil {
-		for _, rule := range cfg.Boundaries.Rules {
-			patterns := append([]string{rule.From, rule.Target}, rule.DenyDependsOn...)
-			if rule.AllowDependsOn != nil {
-				patterns = append(patterns, (*rule.AllowDependsOn)...)
-			}
-			for _, p := range patterns {
-				if archgraph.MatchesComponentPattern(p, id) {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 func inferDependencies(view *repoview.View, cfg config.Config, additions map[string]config.ComponentConfig) error {

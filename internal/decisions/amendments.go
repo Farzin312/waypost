@@ -73,7 +73,7 @@ var guardName = regexp.MustCompile(`^[A-Za-z0-9_][^\s,;()]*$`)
 // note and a web address is somewhere else, so neither is looked up.
 func (x *Index) MissingGuards(known func(id string) bool) []Finding {
 	var out []Finding
-	files := guardFiles{view: x.view, globs: make(map[string]bool)}
+	files := newGuardFiles(x.view)
 	for _, r := range x.records {
 		if r.Superseded() {
 			continue
@@ -109,6 +109,15 @@ type guardFiles struct {
 	dirs  map[string]bool
 	globs map[string]bool
 }
+
+func newGuardFiles(view *repoview.View) *guardFiles {
+	return &guardFiles{view: view, globs: make(map[string]bool)}
+}
+
+// LookupFiles returns the lookup that guards use, for other references to files:
+// a file, a folder or a glob, from the root or from dir. Past its limit of
+// different globs it finds everything, so it never invents a missing file.
+func LookupFiles(view *repoview.View) func(ref, dir string) bool { return newGuardFiles(view).exist }
 
 // exist accepts a file, a folder or a glob, from the root or from the folder of
 // the record, with an optional test name after "#" or "::".

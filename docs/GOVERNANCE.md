@@ -39,9 +39,15 @@ The defaults allow eight skills, four agents, four automatic entries in total, a
 
 Leave `model` out of the frontmatter, or set it to `inherit`. Any other value is a blocking `pinned_model` finding, because a named model goes stale when a newer one ships. Describe what the job needs and let routing pick the latest model.
 
+## Start a skill and test where it fires
+
+`waypost skills new ID` previews a canonical skill at `.agents/skills/ID/SKILL.md` with valid frontmatter and a short scaffold, along with its `.waypost.yaml` registration. Add `--apply` to write the file, register it, and refresh `.waypost.lock` in one transaction (`--agent` creates `.agents/agents/ID.md`, `--claude-mirror` adds the relative `.claude/` symlink, and `--kind crutch --review-after YYYY-MM-DD` registers a dated workaround). It starts `on-demand`, so nothing loads it automatically until you add `--trigger auto` with `--paths` or `--components` and explicit `Use when` / `Skip when` bounds.
+
+`waypost skills route PATH...` prints the skills and agents that `context --changed` would surface for those paths, along with why each other definition was left out (on-demand, scope miss, blocking finding, or budget omission). Pass `--expect ID`, `--forbid ID`, or `--from fixture.yaml` (cases of `name`, `paths`, `expect`, and `forbid`) to fail with exit code 1 on a mismatch and run it directly as a deterministic CI check. It tests Waypost's own selection logic rather than guessing how a model would pick a skill from a prompt, because that would test a tokenizer, not your harness.
+
 ## Keep the reading short
 
-A line can hold a whole page, so `waypost skills` also counts words. It separates what every session loads (`AGENTS.md`, `CLAUDE.md` and descriptions) from what a skill loads when used and what an agent opens on demand. Every Markdown file inside a skill counts, in any folder. These findings are advice and never block:
+A line can hold a whole page, so `waypost skills` also counts words. It separates what every session loads (instruction files and descriptions) from what a skill loads when used and what an agent opens on demand. Every Markdown file inside a skill counts, in any folder. In a monorepo, nested `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` files count along the deepest chain a session can load at once, not all added together. These findings are advice and never block:
 
 - `reading_size` names a skill above 2,000 words or a reference above 2,500.
 - `unlinked_reference` names a page that no skill, agent or `AGENTS.md` mentions. A path is resolved from the page that holds it and then from its skill, so `references/audit.md` in one skill never stands for the file of another.
@@ -127,8 +133,12 @@ relative links and `--apply` creates them. Existing files stay in place.
 ## Hidden text and shared permissions
 
 `hidden_text` reports bidirectional embeddings, overrides and isolates,
-zero-width spaces, NUL bytes and Unicode tag characters in `AGENTS.md`, `CLAUDE.md`,
-an agent or any Markdown page inside a skill. An agent reads them and a reviewer
+zero-width spaces, NUL bytes and Unicode tag characters in every instruction file
+an agent can load: root and nested `AGENTS.md`, `CLAUDE.md` and `GEMINI.md`,
+`.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`,
+`.cursor/rules/*.md` and `*.mdc`, every agent and
+every Markdown page inside a skill. Scanning, trust-path escalation, `review` and
+retirements all read this same list. An agent reads these characters and a reviewer
 cannot see them. Emoji, joiners and the direction marks of Arabic
 and Hebrew text are allowed. The finding cannot enter a baseline.
 
@@ -144,8 +154,10 @@ Four findings are advice and never block, in any mode:
   `Edit(./secrets/**)` instead.
 - `codex_dead_agent_setting`: Codex ignores `sandbox_mode` in
   `.codex/agents/*.toml`. Start the parent session with the sandbox you need.
-- `agent_tools_format`: write `tools` as a YAML list, which Antigravity and
-  Claude Code both accept.
+- `agent_tools_format`: write `tools` as a YAML list, such as
+  `tools: [Read, Grep, Glob]`. Every harness that reads agent frontmatter as YAML
+  then gets a list, while a comma-separated string is read differently from one
+  harness to the next.
 - `skill_arg_placeholder`: Claude Code replaces `$0` to `$9` in a skill with its
   arguments, so `awk '{print $1}'` can change. Write `\$1`, reword it, or declare
   `argument-hint` when the skill does take arguments.
@@ -186,7 +198,8 @@ A retirement has these fields:
 - `match.paths` are globs of files that should be gone. They apply to the whole
   repository, including lockfiles, whatever `scopes` says.
 - `scopes` are globs of files to search for literals. The default is the guidance
-  files. `allow` exempts files from both.
+  files: every instruction file listed under [hidden text](#hidden-text-and-shared-permissions),
+  plus skills and agents. `allow` exempts files from both.
 - `decision` is the ID or path of the record behind the change.
 
 Some text is never searched for literals: decision records, changelogs, `archive/`
@@ -258,15 +271,25 @@ waypost outcomes across ../shop ../admin
 - `context --changed` and `review` show up to three open or active entries that
   match the change. A closed entry costs no reading.
 - `across` reads the named repositories and changes none. A pattern in two of them
-  suggests a personal skill. One in three that a check already holds somewhere
+  suggests a shared or user-level skill. One in three that a check already holds somewhere
   suggests a check for Waypost.
 - Closing as `mechanized` with a `--remedy-ref` also sets `remedy_kind: check`,
   unless it already names a machine or you give `--remedy-kind`. `add` and `close`
   refuse a file with YAML aliases or merge keys.
 
-`sync` gives advice: `recurring_outcome` when two failures share a pattern and no
-machine holds the remedy, `outcome_review_due`, `outcome_bloat` above 30 open
-entries and `outcomes_unreadable`. `outdated` lists entries that are due and those
+`sync` gives advice:
+
+| Code | Meaning |
+| --- | --- |
+| `recurring_outcome` | Two failures share a pattern and no machine holds the remedy yet. An open entry that only plans `remedy_kind: check` does not silence it. |
+| `outcome_remedy_missing` | A `mechanized` or `active` entry's `remedy_ref` names a check, rule, boundary, retirement, skill, agent or file that is missing or disabled (prose, URLs, issue numbers and commit hashes are left alone). |
+| `outcome_regressed` | A failure came back after its pattern was closed as `mechanized`. |
+| `outcome_scope_unmatched` | An entry's `scope` matches no component and no file. |
+| `outcome_review_due` | The entry's `review_after` date has passed. |
+| `outcome_bloat` | More than 30 entries are open. |
+| `outcomes_unreadable` | The file could not be read. |
+
+`outdated` lists entries that are due and those
 marked `portability: shared`. The file is evidence. Waypost never runs or enforces
 what it says, and a damaged one blocks nothing.
 

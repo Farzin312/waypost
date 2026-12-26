@@ -150,7 +150,7 @@ export function runProtoNew(name: string, opts: ProtoNewOptions): number {
   fs.writeFileSync(outAbs, protoHtml(name, href, fixture));
   process.stdout.write(
     `✔ wrote ${path.relative(root, outAbs)}${href ? ` (linked to ${href})` : " (standalone variables)"}${fixture ? ` with fixture ${fixture.source}` : ""}\n` +
-      `  preview: open it in a browser / T3 html_render, then: waypost-ui proto shoot ${path.relative(process.cwd(), outAbs)}\n`,
+      `  preview: open it in a browser, then: waypost-ui proto shoot ${path.relative(process.cwd(), outAbs)}\n`,
   );
   return 0;
 }

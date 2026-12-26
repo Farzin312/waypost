@@ -18,7 +18,7 @@ beside an app. A video renderer that Waypost finds in the project earns render a
 
 - **Waypost** measures the finished file. It names no tool or supplier, and it
   cannot approve a script, a film or its rights.
-- **Your own skills** hold tools, prices and prompting, because those change.
+- **User-level or team skills** hold tools, prices and prompting, because those change.
 - **The project** holds its story, its look, its source log and its pipeline checks.
 
 ## Decide still or motion for every shot

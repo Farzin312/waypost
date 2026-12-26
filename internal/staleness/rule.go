@@ -18,7 +18,7 @@ type rule struct {
 }
 
 func compile(r config.Retirement) rule {
-	out := rule{Retirement: r, scopes: compmap.CompileGlobs(r.ScopeGlobs()), allow: compmap.CompileGlobs(r.Allow),
+	out := rule{Retirement: r, scopes: compmap.CompileGlobs(r.Scopes), allow: compmap.CompileGlobs(r.Allow),
 		paths: compmap.CompileGlobs(r.Match.Paths), replacement: r.Match.Normal(r.ReplacedBy)}
 	for _, literal := range r.Match.Literals {
 		out.literals = append(out.literals, r.Match.Normal(literal))
@@ -27,7 +27,11 @@ func compile(r config.Retirement) rule {
 }
 
 func (r rule) searches(rel string) bool {
-	return len(r.literals) > 0 && compmap.MatchCompiled(r.scopes, rel) && !historical(rel) && !noise(rel) && !compmap.MatchCompiled(r.allow, rel)
+	inScope := compmap.MatchCompiled(r.scopes, rel)
+	if len(r.Scopes) == 0 {
+		inScope = config.IsGuidance(rel)
+	}
+	return len(r.literals) > 0 && inScope && !historical(rel) && !noise(rel) && !compmap.MatchCompiled(r.allow, rel)
 }
 
 // forbids matches a path that should be gone. Scopes limit the text search only.

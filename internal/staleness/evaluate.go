@@ -111,31 +111,7 @@ func MissingGuards(index *decisions.Index, cfg *config.Config) []decisions.Findi
 	if cfg == nil {
 		return nil
 	}
-	names := make(map[string]bool)
-	add := func(kind, id string) { names[id], names[kind+":"+id] = true, true }
-	// A built-in check guards something only while the policy turns it on.
-	add("check", config.StalenessCheckID)
-	if cfg.GuardPolicy != nil {
-		add("check", config.GuardCheckID)
-	}
-	if cfg.AgentsPolicy != nil {
-		add("check", "agent-governance")
-	}
-	for _, c := range cfg.Checks {
-		add("check", c.ID)
-	}
-	for _, r := range cfg.Rules {
-		add("rule", r.ID)
-	}
-	if cfg.Boundaries.IsEnabled() {
-		add("check", "waypost-boundaries")
-		for _, r := range cfg.Boundaries.Rules {
-			add("boundary", r.ID)
-		}
-	}
-	for _, r := range cfg.Retirements {
-		add("retirement", r.ID)
-	}
+	names := activeGuards(cfg)
 	return index.MissingGuards(func(id string) bool { return names[id] })
 }
 

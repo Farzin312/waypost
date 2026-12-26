@@ -87,28 +87,35 @@ esac
 		t.Fatal("incomplete setup")
 	}
 	currentUI := read(starterWorkflowPath)
-	for _, pair := range []struct{ pin, ui, mismatch string }{
-		{"0.6.0", "0.3.0", "0.3.1"},
-		{"0.6.1", "0.3.0", "0.3.1"},
-		{"0.6.2", "0.3.1", "0.3.0"},
-		{"0.6.3", "0.3.1", "0.3.0"},
-		{"0.7.0", "0.3.1", "0.3.0"},
-		{"0.8.0", "0.3.1", "0.3.0"},
-		{"0.9.0", "0.3.1", "0.3.0"},
-		{"0.10.0", "0.3.1", "0.3.0"},
-		{"0.11.0", "0.3.1", "0.3.0"},
-		{"0.12.0", "0.3.1", "0.3.0"},
-		{"0.13.0", "0.4.0", "0.3.1"},
-		{"0.14.0", "0.4.0", "0.3.1"},
-		{"0.15.0", "0.4.0", "0.3.1"},
+	for _, pair := range []struct{ pin, ui string }{
+		{"0.6.0", "0.3.0"},
+		{"0.6.1", "0.3.0"},
+		{"0.6.2", "0.3.1"},
+		{"0.6.3", "0.3.1"},
+		{"0.7.0", "0.3.1"},
+		{"0.8.0", "0.3.1"},
+		{"0.9.0", "0.3.1"},
+		{"0.10.0", "0.3.1"},
+		{"0.11.0", "0.3.1"},
+		{"0.12.0", "0.3.1"},
+		{"0.13.0", "0.4.0"},
+		{"0.14.0", "0.4.0"},
+		{"0.15.0", "0.4.0"},
+		{"0.16.0", "0.4.0"},
+		{"0.16.1", "0.4.0"},
+		{"0.17.0", "0.4.0"},
+		{"0.23.4", "0.9.12"},
+		{"2.0.0", "1.0.0"},
 	} {
 		pin := pair.pin
 		previous := strings.Replace(currentUI, "waypost@v"+version.CLIVersion, "waypost@v"+pin, 1)
 		withUI := func(ui string) string {
 			return strings.Replace(previous, `= "`+uiprovision.PinnedVersion+`"`, `= "`+ui+`"`, 1)
 		}
-		if sameStarter([]byte(withUI(pair.mismatch)), []byte(currentUI)) {
-			t.Fatalf("accepted a mismatched UI version for %s", pin)
+		for _, broken := range []string{"latest", "0.4", "", "0.4.0-rc.1", "0.04.0"} {
+			if sameStarter([]byte(withUI(broken)), []byte(currentUI)) {
+				t.Fatalf("accepted the UI pin %q for %s", broken, pin)
+			}
 		}
 		previous = withUI(pair.ui)
 		if !sameStarter([]byte(previous), []byte(currentUI)) || sameStarter([]byte(previous+"# custom\n"), []byte(currentUI)) {
@@ -433,6 +440,36 @@ func TestPrepareRefreshesOnlyExactGeneratedAdvice(t *testing.T) {
 		content = strings.Replace(content, agentsEndMarker, councilPointer+"\n"+reviewPointer+"\n"+agentsEndMarker, 1)
 		if got, err := os.ReadFile(file); err != nil || string(got) != content {
 			t.Fatalf("entry point: %s, %v", got, err)
+		}
+	}
+}
+
+func TestPrepareUpgradesLegacyWorkspaceInstall(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-b", "main")
+	for rel, raw := range map[string]string{
+		"package.json": `{"workspaces":["packages/*"]}`, "package-lock.json": "{}",
+		"packages/member/package.json": "{}", "site/package.json": "{}",
+	} {
+		mustWriteFile(t, filepath.Join(dir, rel), raw)
+	}
+	args := []string{"prepare", "--apply", "--offline", "--ui", "off", "--ci", "--dir", dir}
+	command(t, 0, args...)
+	current := readTestFile(t, dir, starterWorkflowPath)
+	const install = "      - run: npm install --no-package-lock\n        working-directory: \"site\"\n"
+	if !strings.Contains(current, install) {
+		t.Fatalf("missing standalone install:\n%s", current)
+	}
+	old := strings.Replace(strings.Replace(current, install, "", 1), "waypost@v"+version.CLIVersion, "waypost@v0.16.1", 1)
+	for _, custom := range []string{"# custom\n", ""} {
+		mustWriteFile(t, filepath.Join(dir, starterWorkflowPath), old+custom)
+		command(t, 0, args...)
+		want := current
+		if custom != "" {
+			want = old + custom
+		}
+		if got := readTestFile(t, dir, starterWorkflowPath); got != want {
+			t.Fatalf("custom %q: got workflow:\n%s", custom, got)
 		}
 	}
 }

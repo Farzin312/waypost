@@ -54,11 +54,6 @@ func (r Retirement) EffectiveMode() string {
 // Blocks reports whether a finding can fail verification.
 func (r Retirement) Blocks() bool { return r.EffectiveMode() != "warn" }
 
-var guidanceGlobs = []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md", ".agents/**/*.md"}
-
-// GuidanceGlobs lists the files that tell agents what to do.
-func GuidanceGlobs() []string { return slices.Clone(guidanceGlobs) }
-
 // ScopeGlobs are the files searched for literals.
 func (r Retirement) ScopeGlobs() []string {
 	if len(r.Scopes) == 0 {

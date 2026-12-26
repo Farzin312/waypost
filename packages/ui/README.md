@@ -292,6 +292,8 @@ Dry-run by default (prints a reviewable plan, writes nothing); `--apply` execute
 
 This repo also ships `.github/dependabot.yml` (weekly grouped minor/patch PRs for npm and GitHub Actions).
 
+<a id="static"></a>
+
 ### Static finding codes
 
 `css_raw_color`, `css_strict_value`, `css_gradient`, `html_inline_style_color`, `tsx_inline_style_color`, `rn_stylesheet_color`,
@@ -378,21 +380,18 @@ checks:
 rather than a findings report; its growth signals reach Waypost receipts through the `static`
 advisories above. Gate drift in CI with an extra step: `waypost-ui sync --check`.
 
-## Agent workflow (with `agent-browser` / T3 preview)
+## Browser and agent workflow
 
-waypost-ui is the deterministic half of a visual loop; an interactive browser agent is the exploratory half.
-
-1. **Explore** — `waypost-ui proto new checkout --fixture fixtures/checkout.json` → edit `design/explore/checkout.html` (tokens linked live).
-   Preview it in T3 `html_render`, or open it with `agent-browser open file://$PWD/design/explore/checkout.html`.
-2. **Shoot** — `waypost-ui proto shoot design/explore/checkout.html` → desktop + mobile PNGs, overflow and
-   contrast findings, and one contact sheet to hand a reviewer or vision model.
-3. **Build** — implement in product code; `waypost-ui static` keeps tokens, shells and Tailwind honest.
-4. **Probe** — with the dev server running: `waypost-ui probe --url http://localhost:3000 --sheet .waypost-ui/sheet.png`.
-   Read the report first, then look at the single sheet image instead of N screenshots.
-5. **Drill in** — use `agent-browser` (or Playwright MCP) only for what the report can't settle: reproduce an
-   interaction (`agent-browser open <url>`, `agent-browser snapshot -i`, `agent-browser click @e3`), then re-run
-   `probe` to confirm the fix deterministically. `.waypost-ui/probe/*.aria.yml` gives the agent an ARIA map
-   without spending tokens on a fresh snapshot.
+1. **Explore** — Run `waypost-ui proto new checkout`. If you have sample data, add `--fixture fixtures/checkout.json`.
+   Edit `design/explore/checkout.html` and open it in a browser or ask a browser agent to preview it.
+2. **Capture** — Run `waypost-ui proto shoot design/explore/checkout.html` to check overflow and contrast
+   and get desktop and mobile screenshots on one contact sheet.
+3. **Build** — Implement the design in your app. Run `waypost-ui static` to check tokens, shells and Tailwind classes.
+4. **Probe** — Start your dev server and run `waypost-ui probe --url http://localhost:3000 --sheet .waypost-ui/sheet.png`
+   with your app's URL. Read the report, then review the contact sheet.
+5. **Check interactions** — Try interactions the report doesn't cover, such as opening a menu or submitting a form.
+   A browser agent can use the ARIA snapshots in `.waypost-ui/probe/*.aria.yml` to locate controls.
+   After a fix, repeat the interaction and run `probe` again.
 
 ## Built on
 
@@ -405,8 +404,11 @@ waypost-ui is the deterministic half of a visual loop; an interactive browser ag
 
 ## Development
 
+From `packages/ui` in the Waypost repository, run
+
 ```sh
-npm install
+npm ci
+npx playwright install chromium
 npm run typecheck && npm test && npm run build
 ```
 

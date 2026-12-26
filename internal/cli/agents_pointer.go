@@ -14,9 +14,13 @@ const preparationPointer = "- In this project only, infer flags from the brief a
 // Refresh this exact generated line only inside the managed block.
 const previousPreparationPointer = "- In this project only, choose flags from the brief and run `waypost prepare --apply` once before a new build, major phase, first UI or tooling change. Use `--ui on` for a planned interface, `--story` for narrative, `--episode slug` for video and `--ci` for new GitHub CI. Review tools, skills and checks with `waypost doctor`. Skip setup for routine fixes, questions and planning."
 
-const skillsPointer = "- When a mistake recurs, let a type, test or check catch it. If only judgement can, correct the line in the skill or agent that allowed it instead of adding one. Run `waypost skills --changed` before and after."
+const skillsPointer = "- When a mistake recurs, record it in `waypost outcomes` until a type, test or check catches it. If only judgement can, correct the line in the skill or agent that allowed it instead of adding one. Run `waypost skills --changed` before and after."
 
-const previousSkillsPointer = "- Run `waypost skills` before creating or changing skills or repo agents."
+// Lines that earlier releases generated. Only these exact ones are refreshed.
+var previousSkillsPointers = []string{
+	"- When a mistake recurs, let a type, test or check catch it. If only judgement can, correct the line in the skill or agent that allowed it instead of adding one. Run `waypost skills --changed` before and after.",
+	"- Run `waypost skills` before creating or changing skills or repo agents.",
+}
 
 const councilPointer = "- On consequential multi-option forks (architecture, UX, story, strategy), weigh independent perspectives before committing and record rejected options."
 
@@ -73,7 +77,9 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 			}
 			body += preparationPointer + eol
 		}
-		body = strings.Replace(body, eol+previousSkillsPointer+eol, eol+skillsPointer+eol, 1)
+		for _, old := range previousSkillsPointers {
+			body = strings.Replace(body, eol+old+eol, eol+skillsPointer+eol, 1)
+		}
 		updated = text[:start] + withReviewPointer(withCouncilPointer(body)) + text[end:]
 	default:
 		updated = text[:start] + block + text[end+len(agentsEndMarker):]

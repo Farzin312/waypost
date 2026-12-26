@@ -106,6 +106,14 @@ func checkArchitecture(target, head *project.Snapshot, enforce bool, baseline *a
 		check.OutputExcerpt = RedactAndTrim(strings.Join(diagnostics, "\n"), maxExcerptBytes)
 	} else if report != nil {
 		check.Reason = fmt.Sprintf("0 violations (%d files, %d imports, %d edges)", report.FilesScanned, report.ImportsScanned, len(report.Edges))
+		if gap := boundaryGap(target, head, baseReport, headReport); gap != "" {
+			check.Status = StatusWarn
+			check.OutputExcerpt = RedactAndTrim(gap, maxExcerptBytes)
+			check.Reason += "; " + gap
+		}
+	}
+	if report != nil && report.UnparsedFiles > 0 {
+		check.Reason += "; " + report.CoverageNote()
 	}
 	if report != nil && report.BoundariesMode == "ratchet" {
 		check.Reason += fmt.Sprintf("; %d grandfathered, %d resolved", report.GrandfatheredCount, report.ResolvedBaselineCount)

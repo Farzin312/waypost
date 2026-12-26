@@ -32,14 +32,13 @@ type Report struct {
 	// Due holds the live outcomes past their review date, Portable the live ones
 	// marked as useful to other repositories.
 	Due, Portable []Outcome
-	Crutches      []agentgov.InlineCrutch // expired markers inside pages
-	Legacy        []config.ComponentConfig
+	// Broken holds the notes about outcomes whose remedy or scope no longer holds.
+	Broken   []Finding
+	Crutches []agentgov.InlineCrutch // expired markers inside pages
+	Legacy   []config.ComponentConfig
 }
 
-const (
-	outcomesHint = "run: waypost outcomes list --open"
-	cleanupHint  = "run waypost cleanup"
-)
+const cleanupHint = "run waypost cleanup"
 
 // Decisions covers the links between records and the recorded outcomes. They
 // need no policy, so cfg can be nil.
@@ -57,12 +56,13 @@ func Decisions(view *repoview.View, cfg *config.Config, now time.Time) Report {
 		r.Findings = append(r.Findings, Finding{Code: f.Code, Subject: f.Subject, Path: f.Path, Message: "decision " + f.Subject + " " + f.Message, Hint: "edit " + f.Path})
 	}
 	log := decisions.ReadOutcomes(view)
-	for _, f := range log.Findings(today) {
-		hint := outcomesHint
-		if f.Code == "outcomes_unreadable" {
-			hint = "repair " + f.Path
+	for _, f := range staleness.Outcomes(view, cfg, log, now) {
+		note := Finding{Code: f.Code, Subject: f.Subject, Path: f.Path, Message: f.Subject + " " + f.Message, Hint: staleness.NextRemedy(f)}
+		r.Findings = append(r.Findings, note)
+		switch f.Code {
+		case "outcome_remedy_missing", "outcome_regressed", "outcome_scope_unmatched":
+			r.Broken = append(r.Broken, note)
 		}
-		r.Findings = append(r.Findings, Finding{Code: f.Code, Subject: f.Subject, Path: f.Path, Message: f.Subject + " " + f.Message, Hint: hint})
 	}
 	for _, o := range log.Outcomes {
 		if o.ReviewDue(today) {

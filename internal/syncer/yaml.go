@@ -144,22 +144,31 @@ func (d configDocument) graduate() bool {
 // RegisterSkill edits only the skill entry, retaining comments and unrelated
 // settings. Resolve and lock the returned document before publishing it.
 func RegisterSkill(raw []byte, skill config.SkillRef) ([]byte, error) {
+	return registerDefinition(raw, "skill", skill.ID, skill)
+}
+
+// RegisterAgent does the same for an agent entry.
+func RegisterAgent(raw []byte, agent config.RepoAgent) ([]byte, error) {
+	return registerDefinition(raw, "agent", agent.ID, agent)
+}
+
+func registerDefinition(raw []byte, category, id string, entry any) ([]byte, error) {
 	doc, err := parseDocument(raw)
 	if err != nil {
 		return nil, err
 	}
-	seq, ok := doc.sequence("skills")
+	seq, ok := doc.sequence(category + "s")
 	if !ok {
-		return nil, errors.New("skills must be an editable list")
+		return nil, fmt.Errorf("%ss must be an editable list", category)
 	}
 	var node yaml.Node
-	if err := node.Encode(skill); err != nil {
+	if err := node.Encode(entry); err != nil {
 		return nil, err
 	}
 	for i, item := range seq.Content {
-		if field := findField(item, "id"); field != nil && field.Value == skill.ID {
+		if field := findField(item, "id"); field != nil && field.Value == id {
 			if item.Anchor != "" {
-				return nil, errors.New("cannot replace an anchored skill")
+				return nil, fmt.Errorf("cannot replace an anchored %s", category)
 			}
 			seq.Content[i] = &node
 			return doc.marshal()

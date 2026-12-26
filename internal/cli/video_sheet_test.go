@@ -14,6 +14,22 @@ import (
 	"testing"
 )
 
+// The layout a reader of the sheet relies on, written out again so that a change
+// to the drawing shows here.
+const (
+	sheetTile    = 320
+	sheetColumns = 6
+	sheetGap     = 4
+	sheetDot     = 3
+	sheetDigit   = 4 * sheetDot
+	sheetLabel   = 5*sheetDot + 2*sheetGap
+)
+
+var sheetDigits = map[rune]int{
+	'0': 0o75557, '1': 0o26227, '2': 0o71747, '3': 0o71717, '4': 0o55711,
+	'5': 0o74717, '6': 0o74757, '7': 0o71111, '8': 0o75757, '9': 0o75717, '.': 0o00002,
+}
+
 func readSheet(t *testing.T, path, format string) image.Image {
 	t.Helper()
 	file, err := os.Open(path)
@@ -322,17 +338,5 @@ func TestContactSheetNeverFollowsALink(t *testing.T) {
 				t.Errorf("the film changed: %v", err)
 			}
 		})
-	}
-}
-
-// The digits are drawn by hand, so check that each one is there and its own.
-func TestSheetDigits(t *testing.T) {
-	seen := map[int]rune{}
-	for _, digit := range "0123456789." {
-		dots := sheetDigits[digit]
-		if other, taken := seen[dots]; taken || dots == 0 {
-			t.Errorf("%q looks like %q", digit, other)
-		}
-		seen[dots] = digit
 	}
 }

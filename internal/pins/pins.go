@@ -5,18 +5,12 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"crypto/sha1"
 	"crypto/sha256"
-	"crypto/sha512"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"path"
-	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/Farzin312/waypost/internal/config"
@@ -246,56 +240,6 @@ func dependency(m *Manifest, name string) (string, error) {
 	return value, nil
 }
 
-func lockIntegrity(view *repoview.View, manifest, pkg, expected string) (string, error) {
-	type entry struct{ Version, Integrity, Resolved string }
-	var doc struct {
-		Packages     map[string]entry `json:"packages"`
-		Dependencies map[string]entry `json:"dependencies"`
-	}
-	dir := path.Dir(manifest)
-	for parent := dir; ; parent = path.Dir(parent) {
-		rel := path.Join(parent, "package-lock.json")
-		raw, exists, err := view.Lookup(rel, 8<<20)
-		if err != nil {
-			return "", err
-		}
-		if exists {
-			if err := json.Unmarshal(raw, &doc); err != nil {
-				return "", fmt.Errorf("%s: %w", rel, err)
-			}
-			workspace := strings.TrimPrefix(strings.TrimPrefix(dir, parent), "/")
-			if parent == "." && dir != "." {
-				workspace = dir
-			}
-			locked, found := doc.Packages[path.Join(workspace, "node_modules", pkg)]
-			if !found {
-				locked, found = doc.Packages["node_modules/"+pkg]
-			}
-			if !found {
-				locked, found = doc.Dependencies[pkg]
-			}
-			if !found {
-				return "", fmt.Errorf("%s has no lock entry for %q", rel, pkg)
-			}
-			lockedVersion := locked.Version
-			if lockedVersion == "" {
-				lockedVersion = resolvedDependencyVersion(locked.Resolved)
-			}
-			if lockedVersion != expected && DependencyVersion(lockedVersion) != expected {
-				return "", fmt.Errorf("%s locks %q at %q, expected %s", rel, pkg, locked.Version, expected)
-			}
-			if locked.Integrity != "" && !validIntegrity(locked.Integrity) {
-				return "", fmt.Errorf("%s has invalid integrity for %q", rel, pkg)
-			}
-			return locked.Integrity, nil
-		}
-		if parent == "." {
-			break
-		}
-	}
-	return "", nil
-}
-
 func inspectArtifact(view *repoview.View, o *Observation, rel, name, integrity string) error {
 	raw, err := view.Read(rel, maxArtifactBytes)
 	if err != nil {
@@ -342,135 +286,6 @@ func inspectArtifact(view *repoview.View, o *Observation, rel, name, integrity s
 		}
 		return nil
 	}
-}
-
-func integrityParts(spec string) (int, [][]byte) {
-	var strongest int
-	var digests [][]byte
-	for _, part := range strings.Fields(spec) {
-		kind, encoded, _ := strings.Cut(part, "-")
-		size := map[string]int{"sha512": 64, "sha384": 48, "sha256": 32, "sha1": 20}[kind]
-		decoded, err := base64.StdEncoding.DecodeString(encoded)
-		if size == 0 || err != nil || len(decoded) != size || size < strongest {
-			continue
-		}
-		if size > strongest {
-			strongest = size
-			digests = nil
-		}
-		digests = append(digests, decoded)
-	}
-	return strongest, digests
-}
-
-func validIntegrity(spec string) bool { size, _ := integrityParts(spec); return size > 0 }
-func matchIntegrity(raw []byte, spec string) bool {
-	size, expected := integrityParts(spec)
-	var digest []byte
-	switch size {
-	case 64:
-		x := sha512.Sum512(raw)
-		digest = x[:]
-	case 48:
-		x := sha512.Sum384(raw)
-		digest = x[:]
-	case 32:
-		x := sha256.Sum256(raw)
-		digest = x[:]
-	case 20:
-		x := sha1.Sum(raw)
-		digest = x[:]
-	}
-	return slices.ContainsFunc(expected, func(want []byte) bool { return bytes.Equal(digest, want) })
-}
-
-const semver = `(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?`
-
-var exactVersion = regexp.MustCompile(`^` + semver + `$`)
-var vendoredVersion = regexp.MustCompile(`^file:(?:[^/]+/)*[^/]+?-(` + semver + `)\.tgz$`)
-
-func resolvedDependencyVersion(resolved string) string {
-	if version := DependencyVersion(resolved); version != "" {
-		return version
-	}
-	u, err := url.Parse(resolved)
-	if err == nil && (u.Scheme == "https" || u.Scheme == "http") {
-		return DependencyVersion("file:" + path.Base(u.Path))
-	}
-	return ""
-}
-
-func DependencyVersion(spec string) string {
-	if exactVersion.MatchString(spec) {
-		return spec
-	}
-	if m := vendoredVersion.FindStringSubmatch(spec); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
-func LegacyVersion(pin config.CrossRepoPin, root, contracts *Manifest) string {
-	if root != nil {
-		for _, name := range []string{pin.Artifact, pin.ID} {
-			if value, err := dependency(root, name); err == nil {
-				if version := DependencyVersion(value); version != "" {
-					return version
-				}
-				break
-			}
-		}
-	}
-	artifact := strings.TrimPrefix(pin.Artifact, "./")
-	if contracts != nil && (pin.ID == "contracts" || artifact == "contracts" || strings.HasPrefix(artifact, "contracts/") ||
-		(contracts.Name != "" && (contracts.Name == pin.Artifact || contracts.Name == pin.ID))) && exactVersion.MatchString(contracts.Version) {
-		return contracts.Version
-	}
-	return ""
-}
-
-func CompareVersion(a, b string) int {
-	if !exactVersion.MatchString(a) || !exactVersion.MatchString(b) {
-		return strings.Compare(a, b)
-	}
-	a, _, _ = strings.Cut(a, "+")
-	b, _, _ = strings.Cut(b, "+")
-	a, ap, apre := strings.Cut(a, "-")
-	b, bp, bpre := strings.Cut(b, "-")
-	cmp := slices.CompareFunc(strings.Split(a, "."), strings.Split(b, "."), compareNumber)
-	if cmp != 0 {
-		return cmp
-	}
-	if apre != bpre {
-		if apre {
-			return -1
-		}
-		return 1
-	}
-	return slices.CompareFunc(strings.Split(ap, "."), strings.Split(bp, "."), func(a, b string) int {
-		an, bn := numeric(a), numeric(b)
-		if an && bn {
-			return compareNumber(a, b)
-		}
-		if an != bn {
-			if an {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a, b)
-	})
-}
-
-func compareNumber(a, b string) int {
-	if len(a) != len(b) {
-		return len(a) - len(b)
-	}
-	return strings.Compare(a, b)
-}
-
-func numeric(value string) bool {
-	return value != "" && strings.Trim(value, "0123456789") == ""
 }
 
 // InputPaths discovers repository-local artifacts whose edits trigger the pin.

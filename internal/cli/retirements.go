@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/decisions"
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/staleness"
 )
@@ -123,5 +124,23 @@ func (r *doctorReport) checkStaleness(p *project.Snapshot, now time.Time) {
 			status = "FAIL"
 		}
 		r.add(status, f.Code, f.Place()+" "+f.Message)
+	}
+}
+
+// checkOutcomes warns about recorded lessons that no longer hold. The rest of
+// the list is routine and belongs to waypost outcomes and sync.
+func (r *doctorReport) checkOutcomes(p *project.Snapshot, now time.Time) {
+	shown := 0
+	for _, f := range staleness.Outcomes(p.View, p.Config(), decisions.ReadOutcomes(p.View), now) {
+		switch f.Code {
+		case "outcomes_unreadable", "outcome_remedy_missing", "outcome_regressed", "outcome_scope_unmatched":
+		default:
+			continue
+		}
+		if shown++; shown > maxStaleItems {
+			r.add("WARN", f.Code, "more outcomes need attention, run waypost sync")
+			return
+		}
+		r.add("WARN", f.Code, f.Subject+" "+f.Message+"; "+staleness.NextRemedy(f))
 	}
 }

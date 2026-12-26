@@ -1,5 +1,52 @@
 # Growing With Newer AI Models & Agents
 
+## v0.17.0
+
+Waypost now reads the same instruction files everywhere, reports what it could not
+check, and holds itself to its own rules.
+[Decision 0004](decisions/0004-open-source-universality-and-coverage-honesty.md)
+has the reasoning and the options we rejected.
+
+- **Preset 1.7.0.** `consequential-fork-council` is worded for any team and names no
+  model or vendor. The `app-ui` escalation rules are consolidated into one, and trust
+  paths cover every instruction file. Presets 1.0.0 to 1.6.0 stay byte-immutable.
+- **One list of instruction files.** Hidden-text scanning, trust-path escalation,
+  `review` and retirements all read root and nested `AGENTS.md`, `CLAUDE.md` and
+  `GEMINI.md`, `.github/copilot-instructions.md`,
+  `.github/instructions/*.instructions.md` and `.cursor/rules/*.md(c)`, plus
+  skills and agents. In a monorepo, always-loaded words count along the deepest
+  chain of nested files.
+- **`waypost skills new`** previews a canonical skill or agent with valid
+  frontmatter (`--apply` writes, registers in `.waypost.yaml`, and refreshes the
+  lock).
+- **`waypost skills route`** shows which skills and agents Waypost would surface for
+  given paths and supports `--expect`, `--forbid`, and `--from` fixtures for CI. It
+  tests Waypost's own selection logic, not a simulated prompt router.
+- **Outcomes.** An open entry that only plans `remedy_kind: check` no longer silences
+  `recurring_outcome`. `sync` adds `outcome_remedy_missing`, `outcome_regressed` and
+  `outcome_scope_unmatched`.
+- **Honest boundaries.** `waypost-boundaries` warns about source in languages it
+  cannot parse instead of passing it with zero violations.
+- **Starter workflows.** `prepare` derives which generated CI workflows it
+  recognizes instead of keeping a hand-written table, and CI generation handles
+  workspaces correctly.
+- **`internal/video`.** The video checks moved out of `internal/cli` into their own
+  package. `waypost video check` behaves as before.
+- **Self-compliance.** Waypost runs `guard_policy: enforce` with no baseline and zero
+  guard findings. Oversized Go and TypeScript files were split along responsibility
+  seams, and `.waypost.guard-baseline.json` is gone.
+- **Corpus suite.** A zero-token multi-archetype corpus measures false positives,
+  seeded-fault recall, context word budgets, latency and lock compatibility across
+  differently shaped repositories.
+
+After the upgrade, a repository that was silent can see new findings:
+- A hidden character in a nested `AGENTS.md`, `GEMINI.md`, Copilot file or Cursor rule now fails.
+- Repositories with unowned Java, Kotlin, C++ or other non-parsed source directories will fail `sync --check` until they run `sync --apply`.
+- Mixed-language repositories whose boundary rules cover unparsed languages move from `PASS` to `WARN` (`verify` still exits 0).
+- Guidance word counts now include nested, Gemini, Copilot and Cursor instruction files, so repositories with configured word ceilings may see higher totals.
+
+Schemas and resolver version 1 are unchanged, so existing locks stay valid.
+
 ## v0.16.1
 
 - `review` gives `media_surface` when an `.mp4`, `.mov`, `.webm` or `.m4v` is added
@@ -373,7 +420,9 @@ Waypost targets open, durable discovery conventions rather than locking into a s
 | --- | --- | --- |
 | Claude Code | `AGENTS.md` / `CLAUDE.md` pointer | Runs `waypost context --changed` & `waypost verify` via shell |
 | OpenAI Codex | `AGENTS.md`, `.agents/skills/` | Reads bounded context & attaches `receipt.v1.json` |
-| Gemini / Antigravity | `AGENTS.md`, skills | Consumes `--format json` context & receipt outputs |
-| OpenCode / Cursor / Pi / Future Agents | `AGENTS.md` + standard CLI | Zero vendor plugins required; standard CLI + JSON schemas |
+| Gemini / Antigravity | `AGENTS.md`, `GEMINI.md`, skills | Consumes `--format json` context & receipt outputs |
+| GitHub Copilot | `AGENTS.md`, `.github/copilot-instructions.md` | Runs the CLI from its agent mode; instructions are scanned for hidden text |
+| Cursor | `AGENTS.md`, `.cursor/rules/` | Runs the CLI from its terminal; rules are scanned for hidden text |
+| OpenCode / Pi / Future Agents | `AGENTS.md` + standard CLI | Zero vendor plugins required; standard CLI + JSON schemas |
 
 Because the contract is plain YAML, JSON Schema, and a static CLI binary, **future agents that do not exist yet** can immediately read `AGENTS.md`, run `waypost context --format json`, and verify via `waypost verify --format json`.

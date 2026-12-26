@@ -34,18 +34,20 @@ type Finding struct {
 }
 
 type Report struct {
-	Mode          string    `json:"mode"`
-	Skills        int       `json:"skills"`
-	Agents        int       `json:"agents"`
-	Auto          int       `json:"auto"`
-	Incomplete    bool      `json:"incomplete"`
-	Findings      []Finding `json:"findings"`
-	Grandfathered int       `json:"grandfathered"`
-	Resolved      int       `json:"resolved"`
-	Blocking      int       `json:"blocking"`
-	Reading       Reading   `json:"reading"`
-	entries       []Entry
-	proofs        []string // the checks and rules that guidance can name
+	Mode           string    `json:"mode"`
+	Skills         int       `json:"skills"`
+	Agents         int       `json:"agents"`
+	Auto           int       `json:"auto"`
+	Incomplete     bool      `json:"incomplete"`
+	Findings       []Finding `json:"findings"`
+	Grandfathered  int       `json:"grandfathered"`
+	Resolved       int       `json:"resolved"`
+	Blocking       int       `json:"blocking"`
+	Reading        Reading   `json:"reading"`
+	policyDisabled bool
+	entries        []Entry
+	considered     []candidate // every definition and registration, for Route
+	proofs         []string    // the checks and rules that guidance can name
 }
 
 type metadata struct {
@@ -216,7 +218,8 @@ func (i *Inventory) Evaluate(cfg *config.Config, cm *compmap.Map, now time.Time,
 			bad[f.Subject] = true
 		}
 	}
-	if !r.Incomplete {
+	r.policyDisabled = cfg == nil || cfg.AgentsPolicy == nil
+	if !r.Incomplete && !r.policyDisabled {
 		for _, tr := range triggers {
 			name := key(tr.Category, tr.ID)
 			if autoEligible[name] && !bad[name] && !bad[tr.Path] {
@@ -224,6 +227,7 @@ func (i *Inventory) Evaluate(cfg *config.Config, cm *compmap.Map, now time.Time,
 			}
 		}
 	}
+	r.considered = i.candidates(registered)
 	r.finalize(nil)
 	return r
 }
@@ -370,7 +374,7 @@ func (r *Report) checkDefinition(name string, d definition, m metadata, managed 
 	}
 	if d.Category == "agent" && d.err == "" {
 		if d.toolsString {
-			r.add("agent_tools_format", name, "", d.Path+" gives tools as a string; use a YAML list such as tools: [Read, Grep, Glob], which both Antigravity and Claude Code accept", 1, true)
+			r.add("agent_tools_format", name, "", d.Path+" gives tools as a string; use a YAML list such as tools: [Read, Grep, Glob], which YAML-compliant agent harnesses (such as Claude Code and Antigravity) accept", 1, true)
 		}
 		if m.purpose == "tool-restriction" && len(d.tools) == 0 {
 			r.add("agent_tools", name, "empty", "tool-restriction agents require an explicit non-empty tools allowlist", 1, false)
@@ -393,17 +397,21 @@ func (r Report) Eligible(paths, components []string, limit int) []Entry {
 		if len(out) >= limit {
 			break
 		}
-		globs := compmap.CompileGlobs(e.Paths)
-		if !slices.ContainsFunc(paths, func(p string) bool { return compmap.MatchCompiled(globs, p) }) &&
-			!slices.ContainsFunc(components, func(c string) bool { return slices.Contains(e.Components, c) }) {
+		if !e.applies(paths, components) {
 			continue
 		}
 		// Scope is used for matching and need not be repeated in the context.
 		e.Paths, e.Components = nil, nil
 		data, _ := json.Marshal(append(out, e))
-		if len(data) <= 1600 {
+		if len(data) <= maxContextEntryBytes {
 			out = append(out, e)
 		}
 	}
 	return out
+}
+
+func (e Entry) applies(paths, components []string) bool {
+	globs := compmap.CompileGlobs(e.Paths)
+	return slices.ContainsFunc(paths, func(p string) bool { return compmap.MatchCompiled(globs, p) }) ||
+		slices.ContainsFunc(components, func(c string) bool { return slices.Contains(e.Components, c) })
 }

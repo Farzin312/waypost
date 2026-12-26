@@ -5,7 +5,7 @@ status: accepted
 date: 2026-12-25
 lens: architecture
 scope: [agentgov]
-reopen_when: Every owned repository is clean on v0.14, or a harness changes one of the four behaviours.
+reopen_when: Every repository in the 15-repository evaluation corpus is clean on v0.14, or a harness changes one of the four behaviours.
 ---
 
 # Inherited harness-conformance checks start as advice

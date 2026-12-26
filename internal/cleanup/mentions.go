@@ -33,16 +33,16 @@ func (e *evaluation) coverage(t *target) {
 	}
 }
 
-// unseenExtensions are languages whose imports the graph does not read, and
-// Unreal assets and build files, which load each other by name. Tests count too:
-// what a test folder holds is just as invisible.
+// unseenExtensions add to the graph's unparsed languages the build scripts and
+// formats that it does not count as source, and Unreal assets and build files,
+// which load each other by name. Tests count too: what a test folder holds is
+// just as invisible.
 var unseenExtensions = []string{
-	".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".inl", ".m", ".mm", ".java", ".kt", ".kts", ".swift", ".rb", ".php", ".cs", ".vue", ".svelte",
-	".scala", ".dart", ".ex", ".exs", ".lua", ".zig", ".sql", ".proto", ".graphql", ".uasset", ".umap", ".uproject", ".uplugin", ".ush", ".usf",
+	".inl", ".m", ".mm", ".kts", ".swift", ".exs", ".zig", ".vue", ".svelte", ".sql", ".proto", ".graphql", ".uasset", ".umap", ".uproject", ".uplugin", ".ush", ".usf",
 }
 
 func unseenCode(rel string) bool {
-	return slices.Contains(unseenExtensions, strings.ToLower(path.Ext(rel))) && !archgraph.IsSupportedSource(rel)
+	return archgraph.UnparsedLanguage(rel) != "" || slices.Contains(unseenExtensions, strings.ToLower(path.Ext(rel)))
 }
 
 // uncommitted looks at the last commit, the index and the disk. A staged edit or

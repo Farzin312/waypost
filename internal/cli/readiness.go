@@ -117,7 +117,7 @@ func (r *preparation) inspect(p *project.Snapshot, offline bool) error {
 		}
 		if r.UI && !strings.Contains(s, "waypost-ui") && !strings.Contains(s, "waypost ui ensure") && !strings.Contains(s, "bundled-ui:") {
 			r.Warnings = append(r.Warnings, clip(rel, 160)+" has no visible UI install. Check custom tooling before frozen verification.")
-		} else if r.UI && strings.Contains(s, "github.com/Farzin312/waypost-ui.git") {
+		} else if r.UI && strings.Contains(s, "/waypost-ui.git") {
 			r.Warnings = append(r.Warnings, clip(rel, 160)+" still fetches the legacy UI repo. Use waypost ui ensure --bundled.")
 		}
 	}

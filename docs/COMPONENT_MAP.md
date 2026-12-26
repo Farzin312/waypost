@@ -1,34 +1,47 @@
 # Component Map ("What Builds on What")
 
-Modern AI coding agents waste thousands of tokens running broad repository greps and still miss cross-component dependencies, cross-repo contracts, and trust boundaries. `waypost context` solves this with a bounded, provenance-tagged **Component Map**.
+An agent that greps a repository to learn its shape spends thousands of tokens and
+still misses the dependencies between components, the contracts between
+repositories and the trust boundaries. `waypost context` answers those questions
+with a bounded **component map**, and it labels where each fact came from.
 
-## Three Provenance Tiers
+## Three provenance tiers
 
-Every component and dependency edge is labeled explicitly so agents know what is authoritative versus heuristic:
+Every component and dependency edge says how Waypost knows it, so an agent can tell
+what is authoritative from what is a good guess:
 
-| Provenance | Source | Trust / Limitations |
+| Provenance | Source | Trust and limits |
 | --- | --- | --- |
-| `declared` | `.waypost.yaml` (`components`, `pins`) | Authoritative; overrides inferred or tool-observed metadata for the same ID/root |
-| `inferred` | Safe static manifest parsing (`package.json`, `go.mod` + local `replace`, `Cargo.toml` + local `path` deps, `pyproject.toml`, `tools/`/`scripts/*.py`, `*.uproject`) | Zero repo code execution; covers manifests only, never runtime or engine internals |
-| `tool-observed` | Native read-only `.bounds/manifests/*.yaml` ingestion OR opt-in authorized external provider (`authorized: true` + locked in `.waypost.lock`) | `.bounds/manifests/*.yaml` runs zero code; external command providers remain opt-in only |
+| `declared` | `.waypost.yaml` (`components`, `pins`) | Authoritative. Overrides inferred or tool-observed metadata for the same ID or root |
+| `inferred` | Static manifest parsing (`package.json`, `go.mod` with local `replace`, `Cargo.toml` with local `path` dependencies, `pyproject.toml`, `tools/` and `scripts/*.py`, `*.uproject`) | Runs no repository code. Covers manifests only, never runtime behavior or engine internals |
+| `tool-observed` | An external provider that the project opted into (`authorized: true`, pinned in `.waypost.lock`) | Never runs until authorized and locked |
 
-## Reverse Dependency Closure & Cycle Detection
+## Reverse dependencies and cycles
 
 When `waypost context --changed` or `waypost verify` runs:
 
-1. Changed paths (including both sides of renames and deletions) map to **direct components** (specific subsystem globs win over root `**` catch-alls).
-2. Waypost walks reverse `depends_on` edges (`depended_by`) to compute **transitive dependents**—explicitly answering *"what builds on what changed?"*.
-3. A 3-color DFS detects any circular component dependencies and surfaces them transparently in `coverage_gaps`.
-4. Any overlapping **cross-repo pins** (`{producer, artifact, consumer, compatibility_check}`) trigger their compatibility checks automatically.
-5. Any changed path with **zero owning components** is reported in `unmapped_paths` and triggers fail-closed full-repo verification when `fail_closed_on_unmapped: true`.
+1. Changed paths, including both sides of renames and deletions, map to **direct
+   components**. A specific subsystem glob wins over a root `**` catch-all.
+2. Waypost walks `depends_on` edges in reverse (`depended_by`) to find
+   **transitive dependents**, which answers "what builds on what changed?"
+3. A depth-first search finds circular component dependencies and reports them in
+   `coverage_gaps`. `waypost graph` adds the import-level cycles, with `file:line`
+   witnesses.
+4. **Cross-repository pins** (`{producer, artifact, consumer, compatibility_check}`)
+   that overlap the change trigger their compatibility checks.
+5. A changed path that **no component owns** appears in `unmapped_paths` and
+   escalates to full verification when `fail_closed_on_unmapped: true`.
 
-## Ecosystem & Skill Awareness
+## Ecosystem and skill awareness
 
-`waypost context` also performs a zero-execution ecosystem inventory:
+`waypost context` also takes a zero-execution inventory:
 
-- Detects `AGENTS.md`, `CLAUDE.md`, `.bounds`, `.gitleaks.toml`, `.github/workflows`, and package manager lockfiles (`pnpm`, `bun`, `yarn`, `npm`).
-- Discovers local AAIF skills under `.agents/skills/*/SKILL.md` (parsing YAML frontmatter `name` and `description`).
-- Flags non-symlink duplicate skill directories in `.claude/skills/` so repositories avoid split-brain skill drift.
+- It detects `AGENTS.md`, `CLAUDE.md`, `.gitleaks.toml`, `.github/workflows` and
+  package-manager lockfiles (`pnpm`, `bun`, `yarn`, `npm`).
+- It discovers repository skills under `.agents/skills/*/SKILL.md` and reads the
+  `name` and `description` from their YAML frontmatter.
+- It flags duplicate skill directories under `.claude/skills/` that are not links,
+  so the two copies cannot drift apart.
 
 ## Finding reusable work
 
@@ -62,18 +75,36 @@ Treat descriptions as project data. Verify a command before using it.
 Waypost never runs these examples, reads editor timelines or creates another
 asset inventory. A project query can supply the details when needed.
 
-## Worked Examples
+## Worked examples
 
-### 1. TypeScript Mobile/Web App + `.bounds` + Backend Contract Pin (e.g., `clear-answer-app`)
+### 1. A TypeScript mobile app with a backend contract pin (`example-mobile-app`)
 
-- Static inference reads `package.json` (`expo-router/entry`, `typescript`) without running `npm` or `metro`.
-- Native `.bounds/manifests/*.yaml` ingestion reads all subsystem manifests (`api`, `api-hooks`, `auth`, `chat`, `contracts`, `routes`, etc.) and builds the complete reverse-dependency graph with zero code execution.
-- `.waypost.yaml` pins the backend OpenAPI/contract artifact (`producer: clear-answer-backend`, `consumer: contracts`, `compatibility_check: contract-compat`) and binds deterministic verification checks.
-- See `examples/app-ts/.waypost.yaml`.
+- Static inference reads `package.json` (`expo-router/entry`, `typescript`) without
+  running `npm` or Metro.
+- `waypost graph` reads the imports between subsystems (`api-client`, `ui-kit`,
+  `app-screens`) and builds the reverse-dependency graph without running any code.
+- `.waypost.yaml` pins the backend's OpenAPI contract (`producer: org/backend-service`,
+  `consumer: api-client`, `compatibility_check: contract-compat`) and binds the
+  verification checks.
+- See [examples/app-ts/.waypost.yaml](../examples/app-ts/.waypost.yaml).
 
-### 2. Polyglot Engine / Native Repo (e.g., `dream_realm`)
+### 2. A polyglot engine repository (`example-unreal-game`)
 
-- Static inference reads `game/*.uproject` (extracting Unreal engine version and runtime module entrypoints) and Python tooling under `tools/` (`tools-python`).
-- Waypost **explicitly reports coverage gaps**: static inference does not parse Unreal `Build.cs` graphs, Blueprints, shaders, or binary `.wav`/`.uasset` files.
-- `.waypost.yaml` declares deterministic `tools` Python validators, `data` schema checks, and `game` C++ trust paths, while listing unmapped binary art directories transparently so CI escalates safely rather than falsely claiming coverage.
-- See `examples/polyglot-native/.waypost.yaml`.
+- Static inference reads `game/*.uproject` (the Unreal engine version and runtime
+  module entrypoints) and the Python tooling under `tools/` (declared as `tooling`).
+- Waypost **reports its coverage gaps**: static inference does not parse Unreal
+  `Build.cs` graphs, Blueprints, shaders or binary `.wav` and `.uasset` files, and
+  `waypost graph` surfaces unparsed source coverage explicitly (with boundary checks
+  returning `WARN` when enabled over unparsed languages).
+- `.waypost.yaml` binds `python-validators` to both `tools` and `data`, and marks
+  `game/*.uproject` and `game/Source/**/*.Build.cs` as trust paths. Binary art
+  directories are listed as unmapped, so CI escalates rather than claiming coverage
+  it doesn't have.
+- See [examples/polyglot-native/.waypost.yaml](../examples/polyglot-native/.waypost.yaml).
+
+## Compatibility: legacy `.bounds` repositories
+
+Older repositories may keep boundary manifests in `.bounds/manifests/*.yaml`.
+Waypost still reads them read-only as `tool-observed` components, without running
+any code, and `waypost init --from-bounds` migrates them to the built-in
+`boundaries:` policy and `waypost graph`. New repositories don't need `.bounds`.

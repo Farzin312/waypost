@@ -14,6 +14,7 @@ describe("waypost-ui proto", () => {
     });
     const created = runCli(["proto", "new", "Pricing Page", "--dir", dir]);
     expect(created.status, created.stderr).toBe(0);
+    expect(created.stdout).toContain("open it in a browser, then: waypost-ui proto shoot ");
     const html = path.join(dir, "design/explore/pricing-page.html");
     const text = fs.readFileSync(html, "utf8");
     expect(text).toContain('<link rel="stylesheet" href="../../src/styles/tokens.css" />');

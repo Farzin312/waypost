@@ -219,3 +219,53 @@ func TestInitWorkflowSelectsPinnedRuntimeAndBranches(t *testing.T) {
 		})
 	}
 }
+
+// Every package that no workspace installs needs a step of its own, or CI runs
+// its checks without its dependencies.
+func TestInitWorkflowInstallsPackagesOutsideTheWorkspace(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  []string
+	}{
+		"workspace globs": {map[string]string{
+			"package.json": `{"workspaces":["packages/*","!packages/alone"]}`, "package-lock.json": "{}",
+			"packages/member/package.json": "{}", "packages/alone/package.json": "{}", "tools/site/package.json": "{}", "packages/locked/package.json": "{}", "packages/locked/package-lock.json": "{}",
+		}, []string{".", "packages/alone", "packages/locked", "tools/site"}},
+		"pnpm": {map[string]string{
+			"package.json": "{}", "pnpm-lock.yaml": "", "pnpm-workspace.yaml": "packages: [apps/*]\n", "apps/web/package.json": "{}", "scripts/package.json": "{}",
+		}, []string{".", "scripts"}},
+		"lock without a workspace": {map[string]string{"package.json": "{}", "package-lock.json": "{}", "site/package.json": "{}"}, []string{".", "site"}},
+		"no root lock":             {map[string]string{"package.json": `{"workspaces":["packages/*"]}`, "packages/a/package.json": "{}"}, []string{".", "packages/a"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for rel, body := range tc.files {
+				mustWriteFile(t, filepath.Join(dir, rel), body)
+			}
+			view, err := repoview.Working(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var workflow struct {
+				Jobs map[string]struct {
+					Steps []struct {
+						Run string
+						Dir string `yaml:"working-directory"`
+					}
+				}
+			}
+			if err := yaml.Unmarshal(starterWorkflow(view, nil), &workflow); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, step := range workflow.Jobs["verify"].Steps {
+				if strings.HasPrefix(step.Run, "npm ") || strings.HasPrefix(step.Run, "pnpm ") {
+					got = append(got, filepath.ToSlash(filepath.Join(".", step.Dir)))
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("installs in %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -129,7 +129,7 @@ export function contractFromDetection(d: Detection): Contract {
   });
 }
 
-const HEADER = `# waypost-ui contract (schema_version "1") — https://github.com/Farzin312/waypost-ui
+const HEADER = `# waypost-ui contract (schema_version "1") — https://github.com/Farzin312/waypost/tree/main/packages/ui
 # Deterministic UI policy for this repo. Nothing here mandates a palette, layout, or
 # component library: raw colors are only checked outside tokens.sources and art_slots.
 #   art_slots: path globs, directories, or component names where bespoke visuals stay 100% free.

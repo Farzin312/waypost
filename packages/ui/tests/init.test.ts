@@ -63,6 +63,7 @@ describe("waypost-ui init", () => {
     const file = path.join(dir, "ui/contract.v1.yaml");
     const text = fs.readFileSync(file, "utf8");
     expect(text).toContain('schema_version: "1"');
+    expect(text).toContain("https://github.com/Farzin312/waypost/tree/main/packages/ui");
     const contract = parseContract(text);
     expect(contract.framework).toBe("nextjs");
     expect(contract.tokens.sources).toContain("src/styles/tokens.css");

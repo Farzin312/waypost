@@ -53,6 +53,9 @@ func runOutdated(args []string, stdout io.Writer) error {
 	for _, c := range report.ExpiredInlineCrutches {
 		fmt.Fprintf(&output, "  inline crutch %s review date passed (%s) at %s:%d, drop it when %s\n", c.ID, c.ReviewAfter, safeText(c.Path, false), c.Line, safeText(c.DropWhen, false))
 	}
+	for _, o := range report.BrokenOutcomes {
+		fmt.Fprintf(&output, "  %s %s %s\n", o.Code, safeText(o.Path, false), safeText(o.Message, false))
+	}
 	for _, o := range report.ExpiredOutcomeReviews {
 		fmt.Fprintf(&output, "  outcome %s review date passed (%s), run waypost outcomes list --open\n", o.ID, o.ReviewAfter)
 	}
@@ -77,7 +80,7 @@ func runOutdated(args []string, stdout io.Writer) error {
 		fmt.Fprintf(&output, "  %s: %s\n", note.Tool, note.Detail)
 	}
 	if err == nil && len(report.StalePresets)+len(report.ExpiredCrutches)+len(report.ExpiringCrutches)+len(report.SupersededDefinitions)+len(report.StaleReferences)+
-		len(report.ExpiredInlineCrutches)+len(report.ExpiredOutcomeReviews)+len(report.PortableOutcomes)+len(report.LegacyReviews)+
+		len(report.ExpiredInlineCrutches)+len(report.ExpiredOutcomeReviews)+len(report.PortableOutcomes)+len(report.BrokenOutcomes)+len(report.LegacyReviews)+
 		len(report.OutdatedPackages)+len(report.PinNotes)+len(report.ToolNotes) == 0 {
 		output.WriteString("  No findings.\n")
 	}

@@ -40,13 +40,14 @@ func (i *Inventory) scanLinks() {
 	have := make(map[string]bool)
 	for _, p := range i.pages {
 		have[p.path] = true
-		if !sampleGuidance(p.path) {
+		// Folder and harness files keep their own conventions for paths.
+		if !sampleGuidance(p.path) && (!p.extra || p.path == "GEMINI.md") {
 			pages = append(pages, p)
 		}
 	}
 	for _, rel := range i.paths {
-		if have[rel] || sampleGuidance(rel) || rel != "GEMINI.md" && (!markdownFile(rel) ||
-			!strings.HasPrefix(rel, ".agents/skills/") && !strings.HasPrefix(rel, ".agents/agents/")) {
+		if have[rel] || sampleGuidance(rel) || !markdownFile(rel) ||
+			!strings.HasPrefix(rel, ".agents/skills/") && !strings.HasPrefix(rel, ".agents/agents/") {
 			continue
 		}
 		file := i.view.Files[rel]

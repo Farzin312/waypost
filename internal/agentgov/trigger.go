@@ -15,6 +15,7 @@ import (
 type triggerEntry struct {
 	Entry
 	tokens map[string]bool
+	use    map[string]bool // what it is for, comparable across triggers
 	files  []int
 }
 
@@ -45,7 +46,7 @@ func positiveClause(text string) (map[string]bool, bool) {
 }
 
 func (r *Report) analyzeTrigger(e Entry, paths []string, cm *compmap.Map, work *int) (triggerEntry, bool) {
-	tr := triggerEntry{Entry: e}
+	tr := triggerEntry{Entry: e, use: descriptionTokens(e.Description)}
 	name := key(e.Category, e.ID)
 	if e.Trigger == "auto" {
 		var bounded bool
@@ -95,15 +96,18 @@ func (r *Report) compareTriggers(entries []triggerEntry, work *int) {
 				return
 			}
 			auto := a.Trigger == "auto" && b.Trigger == "auto"
-			if !auto && (a.Trigger == "auto" || b.Trigger == "auto") {
-				continue
+			mixed := !auto && (a.Trigger == "auto" || b.Trigger == "auto")
+			common := 0
+			if mixed {
+				common = triggerOverlap(a.use, b.use, false)
+			} else {
+				common = triggerOverlap(a.tokens, b.tokens, auto)
 			}
-			common := triggerOverlap(a.tokens, b.tokens, auto)
 			if common == 0 {
 				continue
 			}
 			first, second := key(a.Category, a.ID), key(b.Category, b.ID)
-			if auto {
+			if auto || mixed {
 				if !overlapping(a, b, work) {
 					if *work < 0 {
 						r.incomplete("triggers")
@@ -111,9 +115,14 @@ func (r *Report) compareTriggers(entries []triggerEntry, work *int) {
 					}
 					continue
 				}
+			}
+			switch {
+			case mixed:
+				r.add("trigger_collision", first, second, fmt.Sprintf("answers the same request as %s, but only one of them is automatic; merge them, or give each its own Use when and Skip when", second), common, true)
+			case auto:
 				r.add("trigger_collision", first, second, fmt.Sprintf("auto trigger overlaps %s; narrow the scope or rewrite Use when", second), common, false)
 				r.add("trigger_collision", second, first, fmt.Sprintf("auto trigger overlaps %s; narrow the scope or rewrite Use when", first), common, false)
-			} else {
+			default:
 				r.add("trigger_collision", first, second, "consider consolidating the similar description in "+second, common, true)
 			}
 		}

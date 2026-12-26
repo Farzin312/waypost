@@ -1,458 +1,360 @@
-# waypost
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/waypost-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/waypost-logo-light.svg">
+    <img alt="Waypost" src="docs/assets/waypost-logo-light.svg" width="244">
+  </picture>
+</p>
 
-**Give an AI agent just enough project context to choose a next step and verify its work.**
+<p align="center">
+  <b>A single pure-Go binary that gives AI coding agents the exact map, rules, and history of your repository, then verifies their work with a receipt showing what passed, what failed, what warned, and what never ran.</b>
+</p>
 
-One repository ships the Go CLI and the [optional UI tools](packages/ui).
-A backend can use the CLI without Node. Writers can plan an episode without
-installing a renderer. Teams keep their own frameworks, workflows and design decisions.
+<p align="center">
+  <a href="go.mod"><img alt="Go: pure binary" src="https://img.shields.io/badge/Go-pure%20binary-00ADD8?logo=go&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="https://github.com/Farzin312/waypost/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/Farzin312/waypost?label=release"></a>
+  <img alt="CGO_ENABLED=0" src="https://img.shields.io/badge/CGO-zero-2ea44f">
+</p>
 
-Waypost keeps repository policy in `.waypost.yaml` and pins inherited inputs in
-`.waypost.lock`. Agents use the same component map and check scopes as verification.
-Git supplies the history, and local verification state lives in Git metadata.
-
-## Architecture
-
-```mermaid
-flowchart LR
-    Preset["Shared Preset (builtin:, github:owner/repo/path@ref, https://, or local)"] -->|"single-parent extends"| Config[".waypost.yaml"]
-    Config -->|"waypost upgrade --apply"| Lock[".waypost.lock (SHA-256 pinned)"]
-    Config --> Context["waypost context --changed"]
-    Manifests["Static Manifests (package.json, go.mod, Cargo.toml, pyproject.toml, tools/*.py, *.uproject)"] -->|"inferred (zero code exec)"| Context
-    Bounds[".bounds/manifests/*.yaml + .agents/skills/*/SKILL.md"] -->|"tool-observed (read-only)"| Context
-    Decisions["Decision records (docs/decisions/*.md, adr/*.md, design/decisions.md)"] -->|"optional, read-only"| Context
-    Context -->|"Components, Reverse Deps, Pins, Skills, Decisions, Coverage Gaps"| Agent["Any AI Agent (AGENTS.md)"]
-    Agent -.->|"records a choice worth keeping"| Decisions
-    Lock --> Verify["waypost verify --mode ci --frozen --offline"]
-    Base["git show base:.waypost.yaml + base:.waypost.lock (Policy Floor)"] --> Verify
-    Verify --> Receipt["receipt.v1.json + PR Markdown"]
-```
+<p align="center">
+  <a href="#an-ai-starts-every-session-as-a-stranger-to-your-codebase">Why</a> ·
+  <a href="#peek-inside">Peek inside</a> ·
+  <a href="#60-second-quickstart">Quickstart</a> ·
+  <a href="#how-it-fits-together">How it works</a> ·
+  <a href="#what-each-command-handles">Commands</a> ·
+  <a href="#documentation">Docs</a>
+</p>
 
 ---
 
-## 60-Second Quickstart
+## An AI starts every session as a stranger to your codebase
 
-### Install
+Open a new session and the agent knows nothing about your project. It doesn't know
+that the mobile app imports types from the backend, that you moved from Jest to
+Vitest in the spring, or which of the twelve scripts in `package.json` CI actually
+enforces. So it greps, guesses, and sometimes guesses wrong with complete confidence.
+
+The usual cure is a longer `AGENTS.md`, which holds up until the repo moves on. Then it
+names the old test runner, lists rules nobody enforces and grows past the point
+where any agent reads it closely. Tests help, but a green suite only speaks for the
+code it covers. It can't tell the agent who depends on the file it just edited,
+which boundary it crossed, or which decision it quietly reopened.
+
+Waypost swaps the wall of prose for things a program can check. The component map
+comes from your manifests and imports. Policy lives in `.waypost.yaml`, pinned by
+`.waypost.lock`. Decisions live in short Markdown records that appear only when a
+change touches their scope. Then `waypost verify` runs your checks and writes a
+receipt that says what passed, what failed, what only warned and what never ran.
+
+It runs no daemon, installs no hooks, and reads your repository without executing
+its code until you ask it to verify. It wraps your existing test commands and
+leaves your stack, linters, and design choices untouched.
+
+## Peek inside
+
+Click through. Each sample uses the real output format, trimmed, on an invented project.
+
+<details>
+<summary><b>1. The honest receipt: <code>PASS · FAIL · WARN · SKIP</code></b></summary>
+
+Most CI pages have two colours. Waypost has four, because "it didn't run" and "it
+passed" are different facts. Here is a pull request where seven checks pass, one
+warns and one times out:
+
+> ## Waypost Verification Receipt — `FAIL`
+> - **Authority:** `ci` | **CLI:** `waypost 0.17.0` (schema `1`, resolver `1`)
+> - **Escalation:** trust_boundary=`false`, policy_floor=`false`, full_repo=`false`
+> - **Totals:** 7 PASS · 1 FAIL · 1 WARN · 0 SKIP
+>
+> | Check | Status | Required | Exit | Duration | Reason |
+> | --- | --- | --- | ---: | ---: | --- |
+> | typecheck | **PASS** | true | 0 | 8412ms | |
+> | lint | **PASS** | true | 0 | 3120ms | |
+> | unit-tests | **PASS** | true | 0 | 21877ms | |
+> | contract-compat | **PASS** | true | 0 | 1904ms | |
+> | e2e-smoke | **FAIL** | true | -1 | 300000ms | timed out after 5m0s |
+> | waypost-boundaries | **PASS** | true | 0 | 41ms | 0 violations (412 files, 1980 imports, 23 edges) |
+> | waypost-guard | **PASS** | true | 0 | 96ms | |
+> | waypost-staleness | **PASS** | true | 0 | 8ms | |
+> | agent-governance | **WARN** | false | 0 | 12ms | reading_budget: 2,310 words load in every session |
+
+The run fails because a check that timed out did not prove the change works, so it
+fails. The warning stays a warning: it doesn't block the merge, and it doesn't
+get rounded up to `PASS` either. Had `e2e-smoke` been unable to run because its
+browser was missing, it would still read `FAIL`, because `SKIP` never counts as
+`PASS` for a required check. Output is capped at 64 KiB (head and tail, so the stack
+trace survives) and scrubbed for common secrets. Local receipts record a worktree
+fingerprint, so an old green result goes stale the moment you edit a file.
+
+</details>
+
+<details>
+<summary><b>2. Blast radius: <code>waypost graph</code></b></summary>
+
+`waypost graph` reads imports in TypeScript and JavaScript (including `tsconfig`
+paths and npm, pnpm, yarn and bun workspaces), Go, Python and Rust. It needs no
+cache database and runs in milliseconds.
+
+```console
+$ waypost graph --changed --check-boundaries
+Waypost Architecture Graph (files=412, imports=1980, edges=23, cycles=1, violations=1, boundaries=enforce)
+  high_fan_in_hubs: shared, api-client
+
+Live Import Cycles (1):
+  - auth, billing (witness: auth -> billing -> auth)
+      at src/auth/session.ts:9 ("@app/billing/plan" -> src/billing/plan.ts)
+      at src/billing/invoice.ts:14 ("@app/auth/session" -> src/auth/session.ts)
+
+Boundary Violations (1):
+  - [error/cycle] no-cycles: circular component import cycle: auth -> billing -> auth (cyclic components: auth, billing)
+
+Blast Radius (--changed):
+  changed_files:        2
+  direct_importers:     9
+  transitive_files:     37
+  direct_components:    auth
+  transitive_dependents: billing, web, mobile
+```
+
+The `at file:line` witnesses are the imports to fix. Boundary rules (`no_cycles`,
+`allow_depends_on`, `deny_depends_on`, `public_entrypoints` and friends) run in
+`waypost verify` as `waypost-boundaries`, and `ratchet` mode lets a repository with
+old debt fail only on new violations. Code in a language the graph can't parse yet
+gets a warning, not a clean pass it never earned. `--mermaid` draws the graph.
+
+</details>
+
+<details>
+<summary><b>3. What an agent actually sees: <code>waypost context --changed</code></b></summary>
+
+This is the first command an agent runs. It's short on purpose, because every line
+costs reading.
+
+```console
+$ waypost context --changed
+Waypost change context · base 9d03be1a44c2 · dirty true
+Touched components auth
+Reverse impact billing, web, mobile
+Selected checks typecheck, unit-tests, contract-compat, waypost-boundaries
+- trust-boundary-escalation Edits to policy, lockfiles, workflows, or trust paths escalate to full repository verification.
+- sessions-server-side Session tokens never reach browser storage.
+Decision 0007 Keep sessions on the server (accepted) docs/decisions/0007-sessions.md
+  reopen when: Sign-in moves to an external provider
+Retired Jest (use Vitest)
+Learned failure stale-session (high impact): Users stayed signed in after a password reset. [skill_edit]
+Untested changes auth
+Review tier focused, run waypost review before reporting completion
+```
+
+In a dozen lines the agent learns what it touched, who depends on it, which checks
+will judge it, which decision not to undo, what the project retired, and which
+mistake the team already paid for. A project without decision or outcome files
+simply sees fewer lines.
+
+</details>
+
+<details>
+<summary><b>4. Learning from mistakes without rule bloat</b></summary>
+
+Most projects learn by adding a sentence to `AGENTS.md`. Waypost wants each lesson
+to end in a check, so the guidance can shrink again. The **first time** a stale
+cache ships, fix it and keep a regression test. The **second time**, write it down
+where the next session will see it:
 
 ```bash
-go install github.com/Farzin312/waypost/cmd/waypost@latest
+waypost outcomes add --kind failure --pattern stale-cache --scope "src/api/**" \
+  --summary "Prices stayed old for a day after a deploy." --impact high \
+  --remedy-kind check
 ```
 
-Or build from source (pure Go, zero CGO):
+`waypost sync` reports `recurring_outcome` once two failures share that pattern and
+nothing mechanical holds the remedy. **Graduate it** when a test owns the lesson,
+and the entry stops costing reading time:
 
 ```bash
-git clone https://github.com/Farzin312/waypost.git
-cd waypost
-CGO_ENABLED=0 go build -o waypost ./cmd/waypost
+waypost outcomes close stale-cache-2026-12-25 --status mechanized --remedy-ref cache-ttl-test
 ```
 
-### Prepare before building
+`sync` checks that `cache-ttl-test` really exists (`outcome_remedy_missing`), that the
+scope still matches something (`outcome_scope_unmatched`), and whether the same
+failure came back after you mechanized it (`outcome_regressed`).
 
-Tell your agent “Create this project with Waypost” and describe what you want
-to make. In an adopted project, a plain brief is enough for an agent that loads
-the local instructions and can run commands. For example, “Start a silent
-stop-motion series and draft the first episode” calls for one episode page.
-A request to discuss ideas alone leaves files untouched.
-
-The generated `AGENTS.md` asks the agent to choose flags, run setup before the
-first build or a major phase, and repeat it when manifests or test scripts
-arrive. Routine fixes start with `waypost context --changed`. Nothing watches
-prompts or installs global settings, background processes or hooks. Run
-`waypost doctor` to check whether project instructions reach the agent. If a
-separate root `CLAUDE.md` or `GEMINI.md` is in use, a line containing
-`@AGENTS.md` can import them. [Agent setup](docs/PACKAGING.md) explains the
-limits.
-
-```sh
-waypost prepare                        # read-only plan, also supports --format json
-waypost prepare --apply --ci           # new GitHub project, detect its stack
-waypost prepare --apply --ui on        # planned interface before any manifest
-waypost prepare --apply --story        # narrative, no browser required
-waypost prepare --apply --ui on --story # interactive story
-waypost prepare --apply --episode tide # one video script and paper edit
-waypost doctor
-waypost verify
-```
-
-`--apply` creates missing policy and checks the lock before updating an existing
-project. It preserves custom instructions and workflows. A matching starter
-workflow can gain the setup steps for new checks. Generate GitHub workflows
-only at the Git root. Review any commands and the project code they invoke
-before running verification.
-
-On a generated starter, `prepare --apply` can add standard checks as the project
-grows. Until then, `doctor` and `verify` warn about missing runners. The receipt
-separates the number of configured project checks from built-ins. A clean
-repository scan alone cannot establish that the app works. See
-[starter ownership and opt-outs](docs/PACKAGING.md#starter-checks).
-
-Use `--ui off` to skip UI setup. Initialization records that choice. Adding a
-first UI with no check and no opt-out fails verification with a repair command.
-Existing unwired interfaces get advice through preparation and sync.
-
-The plan inventories check tools, skill and agent findings, sync drift and GitHub workflow signals.
-Use the brief to prove the riskiest requirement, check the fit of existing packages, and review the
-hardest user journey before wiring services. Skills and agents stay scoped to the work. CI detection is
-a static hint, so review custom jobs and the actual verification receipt.
-
-For [YouTube and film](docs/VIDEO.md), use `--video` or `--episode slug`. The
-[stop-motion example](examples/one-lump.md) shows a timed script and a practical
-first test. `waypost video check cut.mp4` is an optional local metadata check. Add
-`--require-motion` to fail frozen frames and Ken Burns slideshows,
-`--check-audio-transitions` for music that cuts in or out, `--check-cuts` for
-unexplained day and night flips, `--contact-sheet` for timed frames in one picture, and `--voice-manifest` for rushed or uneven narration.
-
-For UI, Waypost builds [the bundled module](packages/ui) on demand and creates
-`ui/contract.v1.yaml` and `design/shape.md`. With `--story` it adds `design/story.md`. Existing briefs
-are preserved. Use `waypost ui proto new`, `waypost ui proto shoot`, `waypost ui sync` and
-`waypost ui probe --url <running-app> --sheet <file.png>` through the same CLI. Browser checks need
-Chromium. Review the results with a human or an agent. Verification runs static checks and does not
-launch an app, choose a visual style or grade a story. See [packaging](docs/PACKAGING.md).
-
-### Initialize a repository
-
-```bash
-waypost init
-# Optional GitHub Actions, Dependabot, and CLAUDE.md pointer
-waypost init --ci --claude-md
-```
-
-`waypost init` inspects your manifests, lockfiles (`pnpm`/`bun`/`yarn`/`npm`), `package.json` scripts, `.bounds/manifests/`, and `.agents/skills/` statically. It selects an exact 1.6.0 preset (`base`, `app-ts`, `app-ui`, or `polyglot-native`), writes `.waypost.yaml` and `.waypost.lock`, and inserts a compact pointer block into `AGENTS.md` (preserving your existing instructions).
-Starter checks use declared package scripts, Go and Cargo manifests, and Python
-test and Ruff configuration. A complete source scan seeds `enforce` when clean
-or `ratchet` with a tracked baseline when it finds existing violations.
-`--ci` generates a read-only workflow with detected branch filters and runtime
-setup. It installs Waypost once (SHA-256 verified before `doctor --offline` and
-frozen verification), runs `sync --check --offline --ref HEAD` before dependency
-installation, and provisions the UI bundled with that release when UI checks are wired.
-Existing workflows are preserved unless you supply `--force`.
-It also configures weekly Dependabot updates for detected manifests and GitHub
-Actions. Dependabot groups minor and patch updates and opens separate PRs for
-major updates. Existing Dependabot or Renovate configuration is respected unless
-`--force` is supplied. Use `--no-dependabot` to skip generation.
-
-### Check readiness
-
-Run `waypost doctor --offline` before coding. It checks the canonical config,
-lock, required tools, UI contracts, governance and guards without installing
-anything or running repository checks. Use `--format json` for automation.
-`PASS` and `WARN` exit 0. A blocking `FAIL` exits 1.
-
-### Orient any AI agent ("what builds on what") & enforce architecture boundaries
-
-```bash
-waypost context --changed
-waypost graph --changed --check-boundaries
-waypost graph --mermaid
-waypost spec --component api --history
-waypost history --trust-only --format markdown
-```
-
-`waypost graph` replaces legacy external boundary tools (like `.bounds` + SQLite cache DBs + generated symbol manifests) with a **built-in, pure-Go polyglot static import engine** (TypeScript/JS with `tsconfig.json` `paths` & `baseUrl` and npm, pnpm, yarn & bun workspace packages, Go `go/parser` AST, Python, and Rust):
-
-- Computes **live observed component edges**, **high-fan-in hubs**, **file-level + component-level blast radius**, and **circular import cycles with exact `file:line` witnesses** — in milliseconds, with zero cache DBs and zero manifest churn.
-- Enforces declarative `boundaries:` rules (`no_cycles`, `enforce_declared_deps`, `allow_depends_on`, `deny_depends_on`, `public_entrypoints`, `ignore_paths`) inside `waypost verify` as a built-in `waypost-boundaries` check protected by the CI base-branch policy floor.
-- Migrates legacy `.bounds/` repositories cleanly in one command: `waypost init --from-bounds`.
-
-For an existing repository with boundary debt, enable `boundaries.enabled: true` and set
-`boundaries.mode: ratchet`. Run `waypost graph --update-baseline` to seed and review
-`.waypost.baseline.json`, or set `boundaries.baseline` to a custom repository-relative path.
-CI fails on new violations and uses the base branch's baseline to reject PRs that expand it.
-Fingerprints survive line-number changes. Use `waypost sync --apply` after fixing old
-violations to shrink the baseline or switch to `enforce` after a complete clean
-scan. A smaller cycle can retain the allowance of a single old cycle if every
-member and directed edge is already covered.
-
-For active work, `context --changed`, `prepare` and `spec --component ID` can
-[point to existing project sources](docs/COMPONENT_MAP.md#finding-reusable-work)
-before you build something similar. Reuse is a choice.
-
-Changed context shows touched components, reverse impact, applicable invariants,
-selected checks, and recent commit subjects. Use `--recent 0` to omit history.
-Local verification records its outcome and exact worktree fingerprint in
-`$(git rev-parse --git-dir)/waypost/last-receipt-<prefixhash>.json`.
-Freshness includes the worktree, Git index, comparison base, selected checks, Waypost
-build and crutch review dates.
-Changed context also reports which production components lack touched tests.
-
-`spec` distinguishes executable entrypoints, public imports, declared dependencies,
-observed imports, and discovered tests. Add `reason` and `verified_by` to connect an
-invariant to checks and tracked test files. Use `--ref` to read a committed snapshot.
-`history` follows first parents by default. Use `--all-parents` for side branches,
-`--limit 0` for the full stream, or `--cursor` to continue a page. Both commands
-read static inputs and can emit text, Markdown, or JSON. History comparisons
-include bounded samples and omitted counts. `--component` scopes the comparison
-to that component. `spec --history` requires a positive limit.
-
-### Record & inherit project decisions (`waypost decisions`)
-
-A new project needs no decision files, and Waypost never creates them. When a
-choice is worth keeping, add one Markdown file. Later sessions inherit it
-through the commands they already run.
-
-```mermaid
-flowchart LR
-    Day1["Day 1: no files, no extra output"] --> Choice["A choice worth keeping"]
-    Choice --> File["docs/decisions/0001-sessions.md"]
-    File --> Changed["context --changed: matching scope, then project-wide"]
-    File --> Full["context: all active records"]
-    Changed --> Next["The next session starts with the reason"]
-    Full --> Next
-```
-
-```markdown
----
-id: D-0001
-title: Keep sessions on the server
-status: accepted
-date: 2026-12-20
-lens: security
-scope: [api, internal/auth/**]
-reopen_when: Sign-in moves to an external provider
-learned: Tokens in browser storage leaked into logs
----
-# Keep sessions on the server
-```
-
-```bash
-waypost decisions                  # active records
-waypost decisions --lens security  # one point of view
-waypost decisions --all --ref HEAD # committed records, including superseded
-```
-
-Every field is optional. `scope` takes component IDs, paths or globs, and a
-record without one applies to the whole project. Waypost reads
-`docs/decisions/*.md`, `adr/*.md` and `design/decisions.md`, skipping `README.md`,
-`template.md` and `_template.md`.
-In `design/decisions.md`, each `##` or `###` section can be a record with
-`key: value` lines directly below its heading.
-
-A file without metadata appears as a pointer with no recorded status. Waypost
-never assumes it was accepted. Superseded records stay in the files and appear
-only with `--all`. Malformed or oversized files become coverage gaps and do not
-fail the command. Changed context shows up to eight records and counts the rest.
-
-`supersedes` takes one record or a list. Waypost warns when a record in force
-supersedes one that is still plainly accepted or does not exist. Add a few words,
-as in `"0004: the page layout"`, when only part of the older decision is replaced.
-Use `amends` when the older decision still holds, and `guard` for the check or test
-that enforces it.
-
-### Remember what worked and what failed
-
-`waypost outcomes add` keeps a short list of wins and failures in
-`docs/decisions/outcomes.yaml`. `context` and `review` show up to three that match a
-change, until a check owns the lesson. The file is optional.
-[Keep a short list of outcomes](docs/GOVERNANCE.md#keep-a-short-list-of-outcomes)
-has the fields.
-
-### Retire what the project replaced
-
-When a project replaces a tool, a name or a file, old guidance can bring it back.
-Say so once in `.waypost.yaml`:
+**Retire** what the project replaced, so old guidance can't bring it back:
 
 ```yaml
 retirements:
   - id: jest
     retired: Jest
     replaced_by: Vitest
-    decision: "0007"               # optional
-    match:
-      literals: ["jest"]           # whole words, any case, across line breaks
-      paths: ["**/jest.config.*"]  # files that should be gone
-    mode: ratchet                  # warn (default), ratchet or enforce
-    review_after: "2027-06-01"     # optional
+    match: { literals: ["jest"], paths: ["**/jest.config.*"] }
+    mode: ratchet   # fail when a file gains new mentions
 ```
 
-`context` and `review` then tell each session what not to use. `verify` searches
-AGENTS.md, CLAUDE.md, GEMINI.md and `.agents/**/*.md`, or the globs in `scopes`.
-`ratchet` fails when a file gains mentions against the base branch, and `enforce`
-fails on any. A paragraph that also names the replacement is fine. Mark any other
-deliberate mention with `<!-- waypost:retired jest -->`. If the names differ only
-in capitals, set `case_sensitive: true` under `match`. Decision records, changelogs
-and archives are never searched.
-
-See [Keep guidance current](docs/GOVERNANCE.md#keep-guidance-current) for the rules.
-
-### Keep the repository contract current
+**Check the routing.** When only judgement can catch a mistake, fix the line in the
+skill that allowed it, then confirm the right skill still fires for the right files:
 
 ```bash
-waypost sync               # Preview drift
-waypost sync --check       # Fail on actionable drift
-waypost sync --check --offline --ref HEAD  # Inspect committed inputs in CI
-waypost sync --apply       # Apply safe updates and refresh the frozen lock
+waypost skills route src/api/cache.ts   # which skills and agents this path would surface
+waypost skills --changed                # how many words this change added
 ```
 
-Sync discovers unowned source directories, stale components, changed package pins,
-and missing check scripts. Apply preserves YAML comments and updates the contract
-and baseline in one recoverable publication. Broken proof links and unsafe
-baseline files block sync. Unwired scripts and expired `crutch` rules are
-advisory. Sync resolves workspace-qualified npm commands without running them. Review
-authorization changes with `waypost upgrade` and publish them explicitly with
-`waypost upgrade --apply`.
+</details>
 
-`waypost pins` checks typed npm manifest sources and relevant lock or vendored
-artifact integrity offline. Compare explicitly supplied snapshots with
-`waypost pins --repo ../producer@main --repo .@HEAD`. A consumer that matches its
-declared release can report `behind` when a newer producer is available.
+<details>
+<summary><b>5. The CI policy floor</b></summary>
 
-### Verify deterministically (local or CI)
+A pull request can edit `.waypost.yaml`, the lock, the check scripts and the CI
+workflow. So in CI, Waypost reads the policy from the target branch and treats it
+as the floor. Suppose a pull request deletes a required check, raises a blocking
+budget, and sneaks invisible characters into instruction files:
+
+```console
+$ waypost verify --mode ci --frozen --base "$BASE_SHA"   # abridged
+- required base check "e2e-smoke" was removed or disabled
+- PR raises agents_policy.max_always_words from 1800 to 4000
+- FAIL [hidden_text] packages/web/AGENTS.md:12 hides U+202E, which an agent reads and a reviewer cannot see
+- FAIL [hidden_text] .cursor/rules/review.mdc:3 hides U+200B, which an agent reads and a reviewer cannot see
+```
+
+Deleting a required check or loosening a blocking budget fails preflight before
+external commands run (when a pull request instead modifies a required check's
+command, Waypost runs both the base and candidate commands). The invisible
+characters fail because an agent reads them and a reviewer can't, and they can
+never be baselined. Waypost looks for them in root and nested `AGENTS.md`,
+`CLAUDE.md` and `GEMINI.md`, `.github/copilot-instructions.md`,
+`.github/instructions/*.instructions.md`, `.cursor/rules/`, and every skill and
+agent page. `.waypost.local.yaml` helps on your laptop and is ignored in CI.
+
+</details>
+
+## 60-Second Quickstart
+
+### Install
+
+**Prebuilt binary.** Each [GitHub Release](https://github.com/Farzin312/waypost/releases)
+ships `darwin` (arm64, amd64), `linux` (amd64, arm64) and `windows` (amd64) binaries
+with a `SHA256SUMS.txt`:
 
 ```bash
-# Developer / agent pre-claim check
-waypost verify
-
-# Authoritative CI gate with base-branch policy floor & SHA-256-verified frozen lockfile
-waypost verify --mode ci --frozen --base "$EVENT_BASE_SHA" \
-  --receipt .waypost/receipt.v1.json \
-  --markdown .waypost/receipt.md
-
-# Air-gapped / pre-warmed cache CI (after restoring ~/.cache/waypost/presets)
-waypost verify --mode ci --frozen --offline --base "$EVENT_BASE_SHA"
+# Pick your platform: waypost-darwin-arm64, waypost-linux-amd64, waypost-windows-amd64.exe, ...
+BIN=waypost-darwin-arm64
+curl -fsSLO "https://github.com/Farzin312/waypost/releases/latest/download/$BIN"
+curl -fsSLO "https://github.com/Farzin312/waypost/releases/latest/download/SHA256SUMS.txt"
+grep " $BIN\$" SHA256SUMS.txt | shasum -a 256 -c -   # or sha256sum -c - on Linux
+chmod +x "$BIN" && sudo mv "$BIN" /usr/local/bin/waypost
 ```
 
-CI requires a verified event base even with `--all`. Set it from the pull
-request base SHA or the push's previous SHA. The target tip supplies the policy
-floor and the merge base supplies change attribution. Verification runs both
-definitions when a required command changes. CI and escalated runs use
-`command`. Scoped local verification can use `local_command` with a private
-NUL-delimited `WAYPOST_CHANGED_FILES_FILE`. For production edits, explicit
-`node --test <files>` and `npm run <jest-script> -- --runTestsByPath <files>`
-commands with existing test paths are eligible for the local lane. Other
-selectors use the full command for production edits. A local selector can
-exit with `WAYPOST_NO_TESTS_EXIT_CODE` (5) to request full verification. The
-receipt records the final command and lane. Set `serial: false` on independent
-checks to allow concurrency and use `--jobs 1` to run serially.
+**With Go:** `go install github.com/Farzin312/waypost/cmd/waypost@latest`
 
-### Inherit & upgrade shared presets across all repositories
-
-Builtins have exact versions. Frozen floating references keep the versions
-recorded in their locks. CI and historical reads resolve file parents inside
-the selected repository snapshot.
+**From source** (pure Go, no C toolchain):
 
 ```bash
-waypost upgrade --to builtin:app-ts@1.6.0 --dry-run
-waypost upgrade --to builtin:app-ts@1.6.0 --apply
+git clone https://github.com/Farzin312/waypost.git && cd waypost
+CGO_ENABLED=0 go build -o waypost ./cmd/waypost
 ```
 
-Remote presets are cached content-addressed under `$WAYPOST_CACHE_DIR` (or `~/.cache/waypost/presets/<sha256>.yaml`), strictly verified against `.waypost.lock` in `--mode ci`, `--frozen`, or `--offline`, and prohibited from extending local filesystem paths.
-
-`waypost sync` reports an advisory when an exact built-in preset has a newer
-release. Use `waypost upgrade --dry-run` to review policy and permission changes
-before applying a target.
-
-### Inspect dependency and policy freshness
+### Day one
 
 ```bash
-waypost outdated
-waypost outdated --offline --format json
+waypost prepare --apply    # detect the stack, write .waypost.yaml, .waypost.lock and an AGENTS.md block
+waypost doctor             # check that the setup reaches your agent, without running project code
+waypost context --changed  # see what the next change touches
+waypost verify             # run the checks and write the receipt
 ```
 
-`outdated` reports stale built-in presets, rule, skill, and agent crutches that
-have expired or are due within 14 days, retirements due for review, text that relies
-on something retired or superseded, outcomes and archived components due for
-review, superseded skills and agents, and locally observable pin alignment. Its online mode asks Go, npm,
-and pip about available updates for ecosystems detected at the repository root.
-Pip reports from the Python environment currently in use. `--offline` skips
-package tools. Findings exit successfully and operational errors exit with code 1.
+Without `--apply`, `prepare` prints the plan and changes nothing. Add `--ci` for a
+GitHub workflow, `--ui on` for a planned interface, `--story` for narrative work or
+`--episode slug` for a video script. Custom lines in `AGENTS.md` and existing CI
+jobs stay untouched.
+Or tell your agent "set this project up with Waypost" and describe what you're
+building: the managed `AGENTS.md` block tells it which flags to pick and when.
 
-### See what could go
+## How it fits together
 
-```bash
-waypost cleanup                     # archived parts and rules past their review date
-waypost cleanup --id web-game       # one component
-waypost cleanup --local-dir .next   # a cache outside Git
-waypost cleanup --offline           # do not ask the remote about archive tags
+```mermaid
+flowchart LR
+    subgraph Read["What the agent reads"]
+        Context["context"]
+        Graph["graph"]
+        Decisions["decisions"]
+        Outcomes["outcomes"]
+        Skills["skills"]
+    end
+    Preset["Shared preset (builtin, GitHub or HTTPS)"] -->|single-parent extends| Config[".waypost.yaml"]
+    Config -->|SHA-256 pinned| Lock[".waypost.lock"]
+    Repo["Your repository: manifests, imports, decision records, skills"] --> Read
+    Config --> Read
+    Read --> Agent["Any AI coding agent"]
+    Agent --> Verify["Fail-closed verify"]
+    Lock --> Verify
+    Floor["Target-branch policy floor"] --> Verify
+    Verify --> Receipt["receipt.v1.json + PR Markdown"]
 ```
 
-`cleanup` never deletes anything. It says what to keep, what is safe to remove, what
-to tag first and what only you can answer.
-[Clean up without guessing](docs/GOVERNANCE.md#clean-up-without-guessing) has the
-rules.
+## What each command handles
 
----
+| Command | What it does |
+| --- | --- |
+| **Orientation and architecture** | |
+| `prepare`, `init` | Detect the stack, choose a preset, write policy and the lock |
+| `context` | The component map, and with `--changed`, what a change touches |
+| `graph` | Live import graph, cycles, blast radius and boundary rules |
+| `spec`, `history` | A component's contract and its changes over time, from Git |
+| `pins` | Cross-repository artifact pins and lock integrity |
+| `doctor` | Is the setup complete, and does it reach the agent? |
+| **Memory, learning and keeping guidance small** | |
+| `decisions` | Lists decision records and surfaces them by scope |
+| `outcomes` | A short list of wins and failures, until a check owns each lesson |
+| `retirements` (in `.waypost.yaml`) | Names what the project replaced and flags text that brings it back |
+| `skills new / route / vet / fetch / mirror / retire` | Scaffold, test routing, review, install, link and remove skills and agents |
+| `cleanup` | Says what could go and what to keep. It never deletes anything |
+| `outdated` | Stale presets, expired workarounds and updates due for review |
+| **Fail-closed verification and review** | |
+| `verify` | Runs the checks and writes the four-state receipt |
+| `guard` | Secrets, unsafe SQL and sinks, migration safety, module size |
+| `review` | How much independent review a change deserves: `none`, `focused` or `deep` |
+| `sync` | Finds drift between the code and the policy, and repairs what is safe |
+| `upgrade` | Moves to a newer preset, showing every permission change first |
 
-## Govern skills and agents
+**Optional companions.** They cost nothing until a project uses them.
 
-`waypost skills --check` statically audits registered definitions, Claude mirrors, word counts, automatic trigger overlap, and crutch review dates. `waypost skills --changed` reports how much guidance grew against the base branch, and `waypost review` assesses whether a diff needs a focused or deep independent review (surfacing impacted invariants, matching repo skills/agents, and guidance growth, or skipping cleanly when `tier` is `none`). `waypost context --changed` surfaces eligible automatic entries for changed paths and components. `init --agents-policy auto` selects enforce for an empty inventory and warn when definitions already exist. For CI ratcheting, commit the generated baseline and tighten it with `waypost skills baseline --write`.
+- `waypost ui` builds the [bundled UI module](packages/ui) on demand for static UI
+  checks, prototypes, browser probes and an image sharpness audit. Non-UI projects
+  never need Node.
+- `waypost video check` measures a finished film with `ffprobe` and `ffmpeg`:
+  metadata, real motion versus slideshow pans, audio transitions, day and night cuts,
+  narration pace and contact sheets. See [the video guide](docs/VIDEO.md).
 
-Review a local skill with `waypost skills vet ./candidate --offline`. For GitHub intake, use a full 40-hex commit SHA.
+## Works with any agent
 
-```bash
-waypost skills vet "github:owner/repo/tool/SKILL.md@$SHA"
-waypost skills fetch "github:owner/repo/tool/SKILL.md@$SHA" --register
-waypost skills mirror --apply            # link skills and agents for Claude Code
-waypost skills retire old-skill          # preview
-waypost skills retire old-skill --apply  # files, mirror, registration and lock
-```
-
-`waypost init` detects UI projects, including workspace apps and standalone HTML. Use `--ui on` before adding a manifest or `--ui off` to opt out. For an unwired project, run `waypost prepare --apply`.
-
-`waypost guard --check` applies deterministic security, migration, game asset and module-size rules from `guard_policy`. Init enables enforce mode for clean projects and seeds a ratchet for existing findings. Commit the baseline and use `waypost guard baseline --write` as debt decreases.
-
-`agents_policy` can also limit how many words agents load, with `max_always_words`, `max_guidance_words` and `max_agent_words`.
-
-See [Repository agent governance](docs/GOVERNANCE.md) for the escalation ladder, policy modes, and report format.
-
-## Key Guarantees
-
-- **Fail-Closed Policy Authority (`--mode ci`):** Enforces policy from the verified target commit so a PR cannot silently delete or weaken required checks or spoof remote preset pins. Evaluates **both sides of renames and deletions**, ignores `.waypost.local.yaml` in CI, and escalates unmapped paths or trust-boundary edits to the full repo gate.
-- **Honest 4-State Verification:** Strict `PASS | FAIL | WARN | SKIP`. Unavailable required binaries (`requires_bin`) fail closed as `FAIL`, never `PASS` or `SKIP`. Check output is memory-bounded (64 KiB head+tail capture), preserves trailing failure traces, and scrubs common secrets before writing `receipt.v1.json`.
-- **Inheritable & Composable Without Vendoring:** Single-parent `extends` rejects cycles, duplicate IDs, and remote-to-local escapes. Native read-only ingestion for `.bounds/manifests/*.yaml` and `.agents/skills/*/SKILL.md` works out of the box, while active external providers remain behind an explicit `authorized: true` gate pinned in `.waypost.lock`.
-- **Built to Grow With Newer AI:** Rules and skills distinguish `kind: invariant` from `kind: crutch` so model-era scaffolding can be pruned cleanly across repositories as frontier models improve.
-- **Pure Go Harness, Polyglot Target Apps:** `waypost` itself is 100% pure Go (`CGO_ENABLED=0`) for zero-runtime-friction distribution across macOS, Linux, and Windows (`cmd /C` on Windows, `sh -c` on Unix), while supporting TypeScript, Go, Rust, Python, and Unreal C++/native repositories.
-
----
-
-## Optional companion local tools by project stack
-
-`waypost` is one pure-Go binary with no runtime dependencies. Nothing in this
-table is needed to install it or to run `context`, `decisions`, `graph`, `spec`
-or `guard`. History and change comparison use Git. Add a tool when the project
-itself needs it.
-
-| Project stack | Optional local tools | Used for |
-| --- | --- | --- |
-| Any repository | None | Orientation, policy, decisions and static checks |
-| UI apps | `waypost-ui` (bundled source, built with Node and npm), Chromium | Static UI checks, plus prototypes and browser probes |
-| Video and motion | `ffmpeg` (with `ffprobe`), `hyperframes` | Media metadata checks, editing and code-driven rendering |
-| 3D | `blender` | Modeling and rendering |
-| TypeScript, Go, Rust, Python, native | That language's own toolchain | Running the checks declared in `.waypost.yaml` |
-
-Waypost does not install `ffmpeg`, `blender`, `hyperframes` or a language
-toolchain. A required check whose `requires_bin` is missing reports `FAIL`.
-
----
+Waypost speaks in plain files and a CLI, so any agent that reads files and runs
+shell commands can use it: Claude Code, OpenAI Codex, Gemini and Antigravity,
+GitHub Copilot, Cursor, OpenCode, and whatever ships next year. Every read command
+also takes `--format json`. `waypost doctor` checks that a separate `CLAUDE.md` or
+`GEMINI.md` actually imports `AGENTS.md`, because a Markdown link alone loads nothing.
 
 ## GitHub Action
 
-Pin `Farzin312/waypost/action` to the full release commit SHA. Use a full
-checkout with persisted credentials disabled. The composite Action builds
-its own source using the Go version pinned in `go.mod` and runs offline sync
-before verification. It derives the base from the GitHub event and publishes
-the receipt path and failing stage under the runner's temporary directory.
-Use `allow-bootstrap: "true"` for an explicitly authorized first adoption
-whose target has no Waypost policy. An explicit base alias on a PR or push
-must resolve to the event SHA. The verifier toolchain is selected for the
-Action build without changing the caller's PATH.
+Pin `Farzin312/waypost/action` to a full release commit SHA and check out with full
+history. The Action builds Waypost from its own source, runs offline sync, derives
+the base from the event and publishes the receipt. `waypost init --ci` can write the
+workflow for you, with Dependabot settings for the manifests it finds.
 
-When changing required checks on adoption or upgrade, provision dependencies
-and services for both the old and new commands in the same workflow change.
-Run committed preflight before installs that execute lifecycle scripts.
-Provision any database services and subproject dependencies used by new
-required checks. Run installs such as `npm ci` after committed preflight so
-lifecycle scripts such as `prepare` run after policy validation.
+## Documentation
 
----
+- [Architecture and threat model](docs/ARCHITECTURE.md)
+- [Component map and reusable work](docs/COMPONENT_MAP.md)
+- [Agent governance: skills, guidance budgets, outcomes, retirements, cleanup](docs/GOVERNANCE.md)
+- [Release notes and the `invariant` versus `crutch` model](docs/EVOLUTION.md)
+- [Composing external tools, starter checks and the UI bundle](docs/PACKAGING.md)
+- [Making a video with Waypost](docs/VIDEO.md)
+- [Decision records](docs/decisions/)
+- JSON schemas: [waypost.v1](schemas/waypost.v1.schema.json) · [lock.v1](schemas/lock.v1.schema.json) · [receipt.v1](schemas/receipt.v1.schema.json) · [spec.v1](schemas/spec.v1.schema.json) · [history.v1](schemas/history.v1.schema.json) · [pins.v1](schemas/pins.v1.schema.json)
+- Examples: [TypeScript app](examples/app-ts/.waypost.yaml) · [Unreal C++ and Python](examples/polyglot-native/.waypost.yaml) · [a 52-second stop-motion paper edit](examples/one-lump.md)
 
-## Documentation & Schemas
+## Contributing, security and license
 
-- [Architecture & Threat Model](docs/ARCHITECTURE.md)
-- [Component Map & Real-World Examples](docs/COMPONENT_MAP.md)
-- [Growing With Newer AI (`invariant` vs `crutch`)](docs/EVOLUTION.md)
-- [Packaging External Tools & Skills](docs/PACKAGING.md)
-- JSON Schemas: [waypost.v1](schemas/waypost.v1.schema.json) · [lock.v1](schemas/lock.v1.schema.json) · [receipt.v1](schemas/receipt.v1.schema.json) · [spec.v1](schemas/spec.v1.schema.json) · [history.v1](schemas/history.v1.schema.json) · [pins.v1](schemas/pins.v1.schema.json)
-- Worked Examples: [TypeScript Mobile App](examples/app-ts/.waypost.yaml) · [Unreal C++ / Python Polyglot](examples/polyglot-native/.waypost.yaml)
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request: Waypost holds
+itself to its own checks. Report vulnerabilities privately as described in
+[SECURITY.md](SECURITY.md). Waypost is MIT licensed; see [LICENSE](LICENSE).

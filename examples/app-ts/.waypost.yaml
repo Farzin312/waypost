@@ -1,7 +1,7 @@
 schema_version: "1"
 name: example-mobile-app
-extends: "builtin:app-ts@1.0.0"
-description: "Worked example of a TypeScript Expo/React Native app with a backend OpenAPI contract pin and optional bounds provider."
+extends: "builtin:app-ts@1.7.0"
+description: "Worked example of a TypeScript Expo/React Native app with a backend OpenAPI contract pin and native architecture boundaries."
 policy:
   fail_closed_on_unmapped: true
   require_frozen_lock_in_ci: true
@@ -9,6 +9,7 @@ policy:
   trust_paths:
     - "app.config.ts"
     - "src/auth/**"
+boundaries: { enabled: true, mode: enforce, no_cycles: true }
 components:
   - id: api-client
     root: src/api
@@ -51,9 +52,3 @@ checks:
     requires_bin: "gitleaks"
     timeout_seconds: 60
     description: "Fail-closed secret scan"
-providers:
-  - id: bounds-arch
-    tool: bounds
-    command: "bounds report --json"
-    authorized: false
-    description: "Set authorized: true and run `waypost upgrade --apply` when bounds is installed"

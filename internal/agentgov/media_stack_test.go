@@ -1,6 +1,7 @@
 package agentgov
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -105,9 +106,11 @@ func TestHyperFramesRootPage(t *testing.T) {
 }
 
 func TestMediaSkillsFollowProjectStack(t *testing.T) {
-	media := []string{"kling-4-prompting", "happy-wan", "happywan-shots", "seedance-pro", "lyria-loops", "ffmpeg-cookbook", "video-sound", "audio-mix", "claude-video", "motion-doctrine", "seam-craft"}
+	media := []string{"ffmpeg-cookbook", "video-sound", "audio-mix"}
+	// A product or a house style is not something that a repository shows.
+	named := []string{"kling-4-prompting", "happy-wan", "happywan-shots", "seedance-pro", "lyria-loops", "claude-video", "motion-doctrine", "seam-craft", "impeccable"}
 	cfg := &config.Config{}
-	for _, id := range append([]string{"hyperframes-cli", "videographer"}, media...) {
+	for _, id := range slices.Concat([]string{"hyperframes-cli", "videographer"}, media, named) {
 		cfg.Skills = append(cfg.Skills, config.SkillRef{ID: id, Source: "example"})
 	}
 	for _, tc := range []struct {
@@ -132,6 +135,11 @@ func TestMediaSkillsFollowProjectStack(t *testing.T) {
 			for _, id := range media {
 				if has(r, "possible_stack_mismatch", "skill:"+id) == tc.media {
 					t.Errorf("%s: media %t", id, tc.media)
+				}
+			}
+			for _, id := range named {
+				if has(r, "possible_stack_mismatch", "skill:"+id) {
+					t.Errorf("guessed a stack from the name %s", id)
 				}
 			}
 			if has(r, "possible_stack_mismatch", "skill:hyperframes-cli") == tc.hyperFrames || has(r, "possible_stack_mismatch", "skill:videographer") {

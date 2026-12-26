@@ -6,22 +6,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/Farzin312/waypost/internal/agentgov"
 	"github.com/Farzin312/waypost/internal/config"
-	"github.com/Farzin312/waypost/internal/gitdiff"
 	"github.com/Farzin312/waypost/internal/lockfile"
 	"github.com/Farzin312/waypost/internal/project"
-	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/repowrite"
 	"github.com/Farzin312/waypost/internal/spec"
 	"github.com/Farzin312/waypost/internal/syncer"
 	"github.com/Farzin312/waypost/internal/uiprovision"
-	"github.com/Farzin312/waypost/internal/version"
 )
 
 // A plan is advice for the current phase, not proof of product readiness.
@@ -338,106 +333,6 @@ func (r *preparation) workflow(p *project.Snapshot, create bool, previousChecks 
 	}
 	defer close()
 	return tx.Commit(repowrite.Mutation{Path: starterWorkflowPath, Old: old, New: next})
-}
-
-// Compare complete workflows, including the exact CLI/UI pair shipped by
-// each compatible release. Keep a working pin until the setup itself changes.
-func sameStarter(old, current []byte) bool {
-	if bytes.Equal(old, current) {
-		return true
-	}
-	const source = "github.com/Farzin312/waypost/cmd/waypost@v"
-	for _, previous := range []struct{ cli, ui string }{
-		{"0.6.0", "0.3.0"},
-		{"0.6.1", "0.3.0"},
-		{"0.6.2", "0.3.1"},
-		{"0.6.3", "0.3.1"},
-		{"0.7.0", "0.3.1"},
-		{"0.8.0", "0.3.1"},
-		{"0.9.0", "0.3.1"},
-		{"0.10.0", "0.3.1"},
-		{"0.11.0", "0.3.1"},
-		{"0.12.0", "0.3.1"},
-		{"0.13.0", "0.4.0"},
-		{"0.14.0", "0.4.0"},
-		{"0.15.0", "0.4.0"},
-	} {
-		pin := []byte(source + previous.cli + "\n")
-		if !bytes.Contains(old, pin) {
-			continue
-		}
-		prior := bytes.Replace(current, []byte(source+version.CLIVersion+"\n"), pin, 1)
-		prior = bytes.Replace(prior, []byte(`--version)" = "`+uiprovision.PinnedVersion+`"`), []byte(`--version)" = "`+previous.ui+`"`), 1)
-		return bytes.Equal(old, prior)
-	}
-	return false
-}
-
-// Compare whole rendered files. A new manifest can change every installation
-// step, even when the user has never edited their original workflow.
-func matchesStarter(old []byte, view *repoview.View, checks, without []config.Check) bool {
-	if sameStarter(old, starterWorkflow(view, without)) || sameStarter(old, starterWorkflow(view, checks)) {
-		return true
-	}
-	if view.GitDir != "" {
-		store := repoview.NewStore(view.Repo)
-		defer store.Close()
-		refs := []string{"HEAD"}
-		if last, err := gitdiff.Git(view.Repo, "rev-list", "-1", "HEAD", "--", starterWorkflowPath); err == nil {
-			if sha := strings.TrimSpace(string(last)); gitdiff.ValidSHA(sha) && sha != view.SHA {
-				refs = append(refs, sha)
-			}
-		}
-		for _, ref := range refs {
-			head, err := store.Commit(ref)
-			if err != nil {
-				continue
-			}
-			head.GitDir = view.GitDir
-			if sameStarter(old, starterWorkflow(head, checks)) || sameStarter(old, starterWorkflow(head, without)) {
-				return true
-			}
-		}
-	}
-	empty := &repoview.View{Repo: view.Repo, GitDir: view.GitDir}
-	return sameStarter(old, starterWorkflow(empty, without)) || sameStarter(old, starterWorkflow(empty, checks))
-}
-
-// Project instructions belong to the chosen workspace. Do not turn a home
-// directory into a global instruction file or fork an existing parent policy.
-func checkPreparationRoot(dir string) error {
-	root, err := filepath.Abs(dir)
-	if err != nil {
-		return err
-	}
-	root, err = filepath.EvalSymlinks(root)
-	if err != nil {
-		return err
-	}
-	if root == filepath.Dir(root) {
-		return errors.New("prepare in a project directory, not a filesystem root")
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		homeInfo, e1 := os.Stat(home)
-		rootInfo, e2 := os.Stat(root)
-		if e1 == nil && e2 == nil && os.SameFile(homeInfo, rootInfo) {
-			return errors.New("choose a project directory under your home before preparing")
-		}
-	}
-	for current := root; ; current = filepath.Dir(current) {
-		if _, err := os.Lstat(filepath.Join(current, config.ConfigFileName)); err == nil {
-			if current != root {
-				return fmt.Errorf("parent project already uses Waypost. Run prepare --dir %q", current)
-			}
-			break
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if _, err := os.Lstat(filepath.Join(current, ".git")); err == nil || current == filepath.Dir(current) {
-			break
-		}
-	}
-	return nil
 }
 
 func listOrNone(items []string) string {

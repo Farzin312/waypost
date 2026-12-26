@@ -394,7 +394,7 @@ func TestMirrorIgnoresHelperDirectoriesWithoutSkillDefinitions(t *testing.T) {
 func TestStackFamilies(t *testing.T) {
 	root := t.TempDir()
 	cfg := &config.Config{}
-	for _, id := range []string{"frontend-ui", "frontend-design", "impeccable", "tailwind-css", "react-native", "nextjs-router", "supabase-auth", "postgres-index", "threejs-scene", "r3f-ui", "blender-materials", "unreal-build", "hyperframes-cli", "kling-4-prompting", "ffmpeg-cookbook", "video-sound"} {
+	for _, id := range []string{"frontend-ui", "frontend-design", "tailwind-css", "react-native", "nextjs-router", "supabase-auth", "postgres-index", "threejs-scene", "r3f-ui", "blender-materials", "unreal-build", "hyperframes-cli", "ffmpeg-cookbook", "video-sound"} {
 		cfg.Skills = append(cfg.Skills, config.SkillRef{ID: id, Source: "example"})
 	}
 	before, _ := Inspect(worktree(t, root), cfg, nil, time.Now())

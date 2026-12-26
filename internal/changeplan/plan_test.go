@@ -55,7 +55,8 @@ func TestStructuredReportChangesTheExecutionObligation(t *testing.T) {
 }
 
 func TestAgentEntryPointsEscalateWithGovernance(t *testing.T) {
-	paths := []string{"AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "apps/web/GEMINI.md", ".gemini/settings.json"}
+	paths := []string{"AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "apps/web/GEMINI.md", ".gemini/settings.json",
+		"apps/web/AGENTS.md", ".github/copilot-instructions.md", ".github/instructions/go.instructions.md", ".cursor/rules/a.mdc", ".cursor/rules/b.md"}
 	cfg := &config.Config{}
 	if got := GovernanceTrustPaths(cfg, paths); len(got) != 0 {
 		t.Fatalf("governance disabled: %v", got)

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Farzin312/waypost/internal/video"
 )
 
 func TestVideoInputs(t *testing.T) {
@@ -70,7 +72,7 @@ printf "%s" "$PROBE"
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	const video = `{"codec_type":"video","codec_name":"h264","width":64,"height":48,"avg_frame_rate":"30000/1001","duration":"1.001000"}`
+	const picture = `{"codec_type":"video","codec_name":"h264","width":64,"height":48,"avg_frame_rate":"30000/1001","duration":"1.001000"}`
 	const cover = `{"codec_type":"video","codec_name":"png","disposition":{"attached_pic":1}}`
 	const audio = `{"codec_type":"audio","codec_name":"aac"}`
 	check := func(streams, flags, failure string) {
@@ -78,7 +80,7 @@ printf "%s" "$PROBE"
 		t.Setenv("PROBE", `{"streams":[`+streams+`],"format":{"duration":"2.0"}}`)
 		var out bytes.Buffer
 		err := runVideo(append([]string{"check", file, "--format=json"}, strings.Fields(flags)...), &out)
-		var r videoReport
+		var r video.Report
 		if json.Unmarshal(out.Bytes(), &r) != nil {
 			t.Fatal(out.String(), err)
 		}
@@ -90,19 +92,19 @@ printf "%s" "$PROBE"
 			t.Fatal(out.String(), err)
 		}
 	}
-	check(cover+","+video+","+audio, "--size 64x48 --fps 60000/2002 --duration 1.001 --require-audio", "")
-	check(strings.Replace(video, "1.001000", "N/A", 1)+","+audio, "--duration 2", "")
-	check(video, "--size 65x48", "65x48")
-	check(video, "--fps 29.97", "29.97")
-	check(video, "--duration 1.00100000000000001", "1.00100000000000001")
-	check(video, "--require-audio", "audio")
+	check(cover+","+picture+","+audio, "--size 64x48 --fps 60000/2002 --duration 1.001 --require-audio", "")
+	check(strings.Replace(picture, "1.001000", "N/A", 1)+","+audio, "--duration 2", "")
+	check(picture, "--size 65x48", "65x48")
+	check(picture, "--fps 29.97", "29.97")
+	check(picture, "--duration 1.00100000000000001", "1.00100000000000001")
+	check(picture, "--require-audio", "audio")
 	check(cover+","+audio, "", "no video")
 	check(audio, "", "no video")
-	check(strings.Replace(video, "30000/1001", "0/0", 1), "", "frame rate")
-	check(strings.Replace(video, "1.001000", "0", 1), "", "duration")
-	check(strings.Replace(video, `"width":64`, `"width":0`, 1), "", "size")
+	check(strings.Replace(picture, "30000/1001", "0/0", 1), "", "frame rate")
+	check(strings.Replace(picture, "1.001000", "0", 1), "", "duration")
+	check(strings.Replace(picture, `"width":64`, `"width":0`, 1), "", "size")
 	for _, field := range []string{`"nb_frames":"1"`, `"disposition":{"still_image":1}`, `"disposition":{"timed_thumbnails":1}`} {
-		check("{"+field+","+video[1:], "", "no video")
+		check("{"+field+","+picture[1:], "", "no video")
 	}
 	t.Setenv("PROBE", "garbage")
 	if err := runVideo([]string{"check", file}, io.Discard); err == nil {
@@ -227,25 +229,25 @@ func TestVideoMotionRealMedia(t *testing.T) {
 	frozen := media("frozen.mp4", append(still, "-vf", "scale=640:360")...)
 	tests := []struct {
 		name, path, flags, failure string
-		check                      func(*motionReport) bool
+		check                      func(*video.MotionReport) bool
 	}{
 		{"frozen still", frozen, "--require-motion", "still image",
-			func(r *motionReport) bool { return r.Frozen >= 5 && r.CameraOnly == 0 && r.Animated == 0 }},
+			func(r *video.MotionReport) bool { return r.Frozen >= 5 && r.CameraOnly == 0 && r.Animated == 0 }},
 		{"ken burns zoom and pan", media("zoom.mp4", zoompan("1+on*0.002", "(iw-iw/zoom)*on/144", "(ih-ih/zoom)/2")...), "--require-motion", "still image",
-			func(r *motionReport) bool { return r.CameraOnly >= 5 && r.Animated == 0 }},
+			func(r *video.MotionReport) bool { return r.CameraOnly >= 5 && r.Animated == 0 }},
 		{"quick pan over a still", media("pan.mp4", zoompan("2", "on*4", "ih/4")...), "--motion-mode documentary --max-still-sec 5", "still image",
-			func(r *motionReport) bool { return r.CameraOnly >= 5 && r.Animated == 0 }},
+			func(r *video.MotionReport) bool { return r.CameraOnly >= 5 && r.Animated == 0 }},
 		{"stills cut every two seconds", media("cuts.mp4", append(still, "-vf", "crop=640:360:x='floor(t/2)*300':y=100")...), "--require-motion", "moves independently",
-			func(r *motionReport) bool { return r.MaxStaticRun < 3 && r.Frozen >= 4 }},
+			func(r *video.MotionReport) bool { return r.MaxStaticRun < 3 && r.Frozen >= 4 }},
 		{"independent motion", media("animated.mp4", append(still, "-loop", "1", "-framerate", "24", "-t", "6", "-i", tile, "-filter_complex",
 			"[0]scale=640:360[b];[1]split=3[p][q][r];[b][p]overlay=x=40+60*t:y=30[c];[c][q]overlay=x=480-60*t:y=210[d];[d][r]overlay=x=260:y=220-30*t")...), "--require-motion", "",
-			func(r *motionReport) bool { return r.AnimatedRatio >= 0.85 }},
+			func(r *video.MotionReport) bool { return r.AnimatedRatio >= 0.85 }},
 		{"declared hold", frozen, "--require-motion --allow-hold", "",
-			func(r *motionReport) bool {
+			func(r *video.MotionReport) bool {
 				return r.DeclaredHold >= 5 && r.Measurable == 0 && r.Holds[0].Reason == "archival map study"
 			}},
 		{"plain fade", media("fade.mp4", "-f", "lavfi", "-i", "color=gray:size=320x180:rate=24:duration=6", "-vf", "fade=out:0:96"), "--require-motion", "nothing measurable",
-			func(r *motionReport) bool { return r.Unknown >= 5 && r.Frozen == 0 && r.Animated == 0 }},
+			func(r *video.MotionReport) bool { return r.Unknown >= 5 && r.Frozen == 0 && r.Animated == 0 }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -256,7 +258,7 @@ func TestVideoMotionRealMedia(t *testing.T) {
 			}
 			var out bytes.Buffer
 			err := runVideo(args, &out)
-			var r videoReport
+			var r video.Report
 			if json.Unmarshal(out.Bytes(), &r) != nil || r.Motion == nil || !r.MotionChecked {
 				t.Fatal(out.String(), err)
 			}
@@ -325,30 +327,5 @@ read -r input
 	shim("ffprobe", `echo '{"streams":[{"codec_type":"video","codec_name":"h264","width":64,"height":48,"avg_frame_rate":"24/1","duration":"2"}]}'`)
 	if err := runVideo([]string{"check", file, "--require-motion"}, io.Discard); err == nil || !strings.Contains(err.Error(), "requires local ffmpeg") {
 		t.Errorf("missing ffmpeg got %v", err)
-	}
-}
-
-func TestMotionSummary(t *testing.T) {
-	options := motionOptions{mode: "animated", minRatio: 0.5, maxStill: 1}
-	F, C, A, U, H := motionFrozen, motionCameraOnly, motionAnimated, motionLowTexture, motionHeld
-	for _, test := range []struct {
-		classes []motionClass
-		run     float64
-		failure string
-	}{
-		{[]motionClass{F, C, A, A}, 1, ""},             // exactly at both limits
-		{[]motionClass{A, A, A, F, C, F}, 1.5, "1.5s"}, // frozen and camera-only join into one still
-		{[]motionClass{A, F, F, H, F, F, A, A, A}, 1, ""},
-		{[]motionClass{A, F, F, A, F}, 1, "40.0%"},
-		{[]motionClass{A, U, U}, 0, "could not judge most"}, // black never counts as motion
-		{[]motionClass{H, U}, 0, "nothing measurable"},
-		{[]motionClass{H, H}, 0, ""},
-		{nil, 0, "nothing measurable"},
-	} {
-		r := summariseMotion(test.classes, options)
-		err := r.judge()
-		if r.MaxStaticRun != test.run || (err == nil) != (test.failure == "") || err != nil && !strings.Contains(err.Error(), test.failure) {
-			t.Errorf("%v got %s, %v", test.classes, r, err)
-		}
 	}
 }

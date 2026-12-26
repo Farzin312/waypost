@@ -450,3 +450,21 @@ func TestGuidanceCannotHideFromABlockingRule(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultRetirementUsesInstructionDiscovery(t *testing.T) {
+	view := tree(t, map[string]string{"apps/web/agents.md": "Old Tool", ".agents/notes.md": "Old Tool", ".agents/skills/build/run.sh": "Old Tool"})
+	r := retired("Old Tool")
+	r.Mode = "enforce"
+	check := func(want ...string) {
+		t.Helper()
+		got := codes(Inspect(Input{View: view, Retirements: []config.Retirement{r}, Now: today}))
+		if !slices.Equal(got, want) {
+			t.Errorf("scope %q: got %q, want %q", r.Scopes, got, want)
+		}
+	}
+	check("retired_reference! .agents/notes.md", "retired_reference! apps/web/agents.md")
+	r.Scopes = []string{"**/AGENTS.md"}
+	check()
+	r.Scopes = []string{"**/agents.md"}
+	check("retired_reference! apps/web/agents.md")
+}

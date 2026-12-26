@@ -1,7 +1,7 @@
 # Waypost v1 repository contract — dogfooding waypost (including native architecture boundaries) on itself.
 schema_version: "1"
 name: waypost
-extends: "builtin:base@1.6.0"
+extends: "builtin:base@1.7.0"
 description: "Agent-first repository orientation, native architecture boundaries, inheritable policy, and deterministic verification CLI."
 policy:
   fail_closed_on_unmapped: true
@@ -20,7 +20,26 @@ policy:
     - "packages/ui/package-lock.json"
     - "packages/ui/scripts/**"
 agents_policy: {mode: enforce}
-guard_policy: {mode: ratchet}
+guard_policy: {mode: enforce}
+retirements:
+  - id: stale-companion-url
+    retired: "Standalone waypost-ui repository URL"
+    replaced_by: "https://github.com/Farzin312/waypost/tree/main/packages/ui"
+    decision: "0004"
+    mode: enforce
+    match:
+      literals: ["Farzin312/waypost-ui"]
+    scopes: ["AGENTS.md", "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/**", "examples/**", "packages/ui/README.md", "packages/ui/src/**", "internal/**"]
+    allow: ["**/*_test.go", "packages/ui/tests/**", "examples/polyglot-native/**"]
+  - id: local-machine-references
+    retired: "Hardcoded local home directory paths"
+    replaced_by: "Repository-relative paths"
+    decision: "0004"
+    mode: enforce
+    match:
+      literals: ["/Users/", "/home/"]
+    scopes: ["AGENTS.md", "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/**", "examples/**", "packages/ui/README.md", "packages/ui/src/**", "internal/**"]
+    allow: ["**/*_test.go", "packages/ui/tests/**", "examples/polyglot-native/**"]
 boundaries:
   enabled: true
   mode: enforce
@@ -64,6 +83,27 @@ rules:
     verified_by:
       checks: [go-test-race]
       tests: [internal/cli/schema_conformance_test.go, internal/cli/sync_test.go]
+  - id: open-source-universality
+    kind: invariant
+    summary: "Shipped code, presets, templates and examples work in any repository with any agent harness, and name no private project, machine path or personal skill."
+    reason: "A private name in an open-source tool misleads every other user and leaks its author's setup."
+    verified_by:
+      checks: [go-test-race]
+      tests: [internal/cli/corpus_metrics_test.go]
+  - id: self-architecture-compliance
+    kind: invariant
+    summary: "Waypost passes its own enforced guard and boundary policy without a baseline, an allow marker or a warning."
+    reason: "A tool that excuses itself from its own checks cannot ask others to keep them."
+    verified_by:
+      checks: [go-test-race]
+      tests: [internal/cli/corpus_metrics_test.go]
+  - id: honest-coverage-and-metrics
+    kind: invariant
+    summary: "Report what a scan could not read as WARN, and hold false positives, fault recall, context size and latency to the limits of the corpus suite."
+    reason: "Silence about unread files looks like proof, and growth without a limit goes unnoticed."
+    verified_by:
+      checks: [go-test-race]
+      tests: [internal/cli/corpus_metrics_test.go]
 components:
   - id: cli-entrypoint
     root: cmd/waypost
@@ -77,8 +117,15 @@ components:
     root: internal/cli
     kind: package
     language: go
-    depends_on: ["agentgov", "archgraph", "changeplan", "cleanup", "compmap", "config", "decisions", "gitdiff", "guard", "history", "lockfile", "outdated", "pins", "presets", "project", "remote", "repopath", "repoview", "shellcmd", "spec", "staleness", "syncer", "uiprovision", "upgrade", "verify", "version", "workstate", "repowrite"]
+    depends_on: ["agentgov", "archgraph", "changeplan", "cleanup", "compmap", "config", "decisions", "gitdiff", "guard", "history", "lockfile", "outdated", "pins", "presets", "project", "remote", "repopath", "repoview", "shellcmd", "spec", "staleness", "syncer", "uiprovision", "upgrade", "verify", "version", "video", "workstate", "repowrite"]
     paths: ["internal/cli/**"]
+    checks: ["go-vet", "go-test-race"]
+  - id: video
+    root: internal/video
+    kind: package
+    language: go
+    depends_on: ["repopath"]
+    paths: ["internal/video/**"]
     checks: ["go-vet", "go-test-race"]
   - id: agentgov
     root: internal/agentgov
@@ -210,7 +257,7 @@ components:
     root: docs
     kind: documentation
     language: markdown
-    paths: ["docs/**", "examples/**", "README.md", "AGENTS.md", "LICENSE", ".gitignore", ".github/**", ".waypost.yaml", ".waypost.lock", ".waypost.guard-baseline.json", "go.mod", "go.sum"]
+    paths: ["docs/**", "examples/**", "README.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE", ".gitignore", ".github/**", ".waypost.yaml", ".waypost.lock", "go.mod", "go.sum"]
   - id: syncer
     root: internal/syncer
     language: go

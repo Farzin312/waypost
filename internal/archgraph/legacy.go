@@ -52,8 +52,12 @@ func (r *Report) legacyInbound(cm *compmap.Map) {
 		}
 		for _, dep := range c.DependsOn {
 			if to := byID[dep]; to.Lifecycle.Disposable() && !seen[CycleEdge{c.ID, dep}] {
+				step := "remove it"
+				if !r.readsAllOf(c.ID) {
+					step = "verify it by hand, because Waypost cannot parse every language in " + c.ID
+				}
 				r.Advisories = append(r.Advisories, Advisory{Code: "legacy_inbound_creep", From: c.ID, To: dep,
-					Message: fmt.Sprintf("active component %s declares a dependency on %s (%s) that no import shows; remove it", c.ID, dep, to.Lifecycle.EffectiveStage())})
+					Message: fmt.Sprintf("active component %s declares a dependency on %s (%s) that no import shows; %s", c.ID, dep, to.Lifecycle.EffectiveStage(), step)})
 			}
 		}
 	}

@@ -1,0 +1,31 @@
+schema_version: "1"
+name: builtin-app-ui
+preset_version: "1.7.0"
+extends: "builtin:app-ts@1.7.0"
+description: "Preset for UI applications with explicit data boundaries and a verifiable styling contract."
+policy:
+  trust_paths:
+    - "ui/contract.v1.yaml"
+    - "**/ui/contract.v1.yaml"
+    - ".waypost-ui.baseline.json"
+    - "**/.waypost-ui.baseline.json"
+rules:
+  - id: ui-data-boundary
+    kind: invariant
+    summary: "Keep presentation independent of data access. Route API and persistence through declared client or data components and model loading, empty, success, and failure states."
+  - id: token-only-styling
+    kind: invariant
+    summary: "Use tokens from the UI contract for colors, typography, spacing, and other tokenized styling. Define new tokens in the contract and verify use with the static UI check."
+  - id: automatic-ui-verification
+    kind: invariant
+    summary: "Check UI wiring with waypost doctor. Run waypost-ui sync when routes or tokens change, then waypost verify."
+  - id: prototype-before-wiring
+    kind: crutch
+    summary: "Review a representative interactive prototype with realistic data and state transitions before wiring persistence and services."
+    review_after: "2027-06-01"
+  - id: escalation-ui-discipline
+    kind: invariant
+    summary: "Turn a repeated UI fault into a contract token, a static UI check or an interaction test before adding guidance about it."
+  - id: escalation-isolate-agent
+    kind: invariant
+    summary: "Use a repository agent only for context isolation or tool restriction. Give automatic entries explicit Use when and Skip when bounds."

@@ -151,6 +151,7 @@ func (r *doctorReport) inspect(p *project.Snapshot, now time.Time) {
 		r.add(status, "expired_crutch", item)
 	}
 	r.checkStaleness(p, now)
+	r.checkOutcomes(p, now)
 	if cfg.GuardPolicy != nil {
 		report, _ := guard.Inspect(p.View, cfg.GuardPolicy, nil)
 		r.summary("guard_policy", report.Mode, report.Blocking+len(report.Diagnostics), len(report.Findings)-report.Grandfathered)

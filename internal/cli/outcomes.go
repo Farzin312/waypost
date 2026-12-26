@@ -14,9 +14,11 @@ import (
 
 	"github.com/Farzin312/waypost/internal/decisions"
 	"github.com/Farzin312/waypost/internal/gitdiff"
+	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repopath"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/repowrite"
+	"github.com/Farzin312/waypost/internal/staleness"
 )
 
 // maxShownOutcomes is what context and review add to a session at most.
@@ -182,7 +184,8 @@ func outcomesAdd(args []string, w io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(w, "Added %s to %s\n", o.ID, rel)
-	if o.Live() && !o.Mechanical() && o.ReviewAfter == "" {
+	planned := o.RemedyKind == "check" && o.RemedyRef != "" // it stays open until the check exists
+	if o.Live() && !o.Mechanical() && !planned && o.ReviewAfter == "" {
 		fmt.Fprintln(w, "No machine holds this remedy, so give it a --review-after date or it stays open for good.")
 	}
 	return nil
@@ -270,7 +273,7 @@ type acrossPattern struct {
 }
 
 const (
-	suggestSkill = "Write it once in a personal skill, then close it here as graduated."
+	suggestSkill = "Write it once in a shared or user-level skill, then close it here as graduated."
 	suggestCore  = "A machine already holds it in one of them, so propose the check for Waypost itself."
 )
 
@@ -396,4 +399,23 @@ func (r *ReviewOutput) addOutcomes(c *changeInspection) {
 		r.Omitted["outcomes"] = omitted
 	}
 	c.gaps = append(c.gaps, notes...)
+	r.NextRemedy = nextRemedy(c.project, c.snap.AffectedPaths, r.DirectComponents)
+}
+
+// nextRemedy names the first thing to repair among the outcomes that this change
+// touches. Closed ones count, because their check can be the thing that is gone.
+func nextRemedy(p *project.Snapshot, paths, components []string) string {
+	log := decisions.ReadOutcomes(p.View)
+	touched := make(map[string]bool)
+	for _, o := range log.Outcomes {
+		if o.Covers(paths, components) {
+			touched[o.ID], touched[o.Pattern] = true, true
+		}
+	}
+	for _, f := range staleness.Outcomes(p.View, p.Config(), log, time.Now()) {
+		if touched[f.Subject] {
+			return clip(f.Subject+" "+f.Message+". Next: "+staleness.NextRemedy(f), 400)
+		}
+	}
+	return ""
 }

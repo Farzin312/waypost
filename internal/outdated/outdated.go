@@ -32,10 +32,12 @@ type Report struct {
 	ExpiredInlineCrutches []InlineCrutch `json:"expired_inline_crutches,omitempty"`
 	ExpiredOutcomeReviews []OutcomeNote  `json:"expired_outcome_reviews,omitempty"`
 	PortableOutcomes      []OutcomeNote  `json:"portable_outcomes,omitempty"`
-	LegacyReviews         []LegacyReview `json:"legacy_reviews_due,omitempty"`
-	PinNotes              []PinNote      `json:"pin_notes,omitempty"`
-	OutdatedPackages      []Package      `json:"outdated_packages"`
-	ToolNotes             []ToolNote     `json:"tool_notes"`
+	// Outcomes whose remedy is gone, whose failure came back or whose scope matches nothing.
+	BrokenOutcomes   []StaleReference `json:"broken_outcomes,omitempty"`
+	LegacyReviews    []LegacyReview   `json:"legacy_reviews_due,omitempty"`
+	PinNotes         []PinNote        `json:"pin_notes,omitempty"`
+	OutdatedPackages []Package        `json:"outdated_packages"`
+	ToolNotes        []ToolNote       `json:"tool_notes"`
 }
 
 type StalePreset struct {
@@ -200,6 +202,9 @@ func (r *Report) inspectAdvice(view *repoview.View, cfg *config.Config, now time
 	}
 	for _, o := range notes.Portable {
 		r.PortableOutcomes = append(r.PortableOutcomes, OutcomeNote{o.ID, o.Pattern, o.Summary, o.ReviewAfter})
+	}
+	for _, f := range notes.Broken {
+		r.BrokenOutcomes = append(r.BrokenOutcomes, StaleReference{Code: f.Code, Subject: f.Subject, Path: f.Path, Message: f.Message + "; " + f.Hint})
 	}
 	for _, c := range notes.Legacy {
 		r.LegacyReviews = append(r.LegacyReviews, LegacyReview{c.ID, c.Lifecycle.EffectiveStage(), c.Lifecycle.ReviewAfter})

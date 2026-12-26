@@ -142,7 +142,7 @@ func ValidateProofs(view *repoview.View, cfg *config.Config) error {
 	return errors.Join(failures...)
 }
 
-var sourceExtensions = []string{".go", ".py", ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".c", ".cpp", ".h", ".hpp", ".java", ".kt", ".swift", ".rb", ".php", ".cs", ".vue", ".svelte"}
+var componentMarkup = []string{".vue", ".svelte"}
 
 func TestFile(rel string) bool {
 	name := strings.ToLower(rel)
@@ -153,10 +153,19 @@ func TestFile(rel string) bool {
 	base := parts[len(parts)-1]
 	return strings.HasSuffix(base, "_test.go") || (strings.HasSuffix(base, ".py") && (strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py"))) ||
 		strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") ||
-		slices.Contains(parts[:len(parts)-1], "__tests__") || slices.Contains(parts[:len(parts)-1], "tests")
+		slices.Contains(parts[:len(parts)-1], "__tests__") || slices.Contains(parts[:len(parts)-1], "tests") ||
+		archgraph.UnparsedLanguage(name) != "" && (slices.Contains(parts[:len(parts)-1], "test") || testStem(rel))
+}
+
+// testStem matches the usual names of tests in the languages the graph does not
+// parse, such as LakeTest.java, LakeTests.swift, lake_test.dart and lake_spec.rb.
+func testStem(rel string) bool {
+	stem := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+	return slices.ContainsFunc([]string{"Test", "Tests", "_test", "_spec"}, func(suffix string) bool { return strings.HasSuffix(stem, suffix) })
 }
 
 func ProductionFile(rel string) bool {
+	original := rel
 	rel = strings.ToLower(rel)
 	base := path.Base(rel)
 	for _, dir := range strings.Split(path.Dir(rel), "/") {
@@ -164,11 +173,11 @@ func ProductionFile(rel string) bool {
 			return false
 		}
 	}
-	return supportedSource(rel) && !TestFile(rel) && !strings.Contains(base, ".config.") && base != "conftest.py"
+	return supportedSource(rel) && !TestFile(original) && !strings.Contains(base, ".config.") && base != "conftest.py"
 }
 
 func supportedSource(rel string) bool {
-	return archgraph.IsSupportedSource(rel) || slices.Contains(sourceExtensions, path.Ext(rel))
+	return archgraph.IsSupportedSource(rel) || archgraph.UnparsedLanguage(rel) != "" || slices.Contains(componentMarkup, path.Ext(rel))
 }
 
 func (p *Snapshot) RecordedBaseline() (*archgraph.BaselineFile, error) {

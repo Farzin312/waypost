@@ -34,7 +34,7 @@ Skill intake downloads only the pinned `SKILL.md` and directly linked
 It never runs scripts or hooks. The optional `sha256` pins the installed
 `SKILL.md`, and `version` records the source repository and short commit ID.
 
-Waypost 0.13.0 to 0.16.1 carry the UI 0.4.0 source and npm lockfile from
+Waypost 0.13.0 to 0.17.0 carry the UI 0.4.0 source and npm lockfile from
 [`packages/ui`](../packages/ui) in the Go binary. It excludes npm dependencies,
 tests, browsers and built assets. A fresh UI setup needs npm and a compatible
 Node release (22.22.2+, 24.15+ or 26+). The installer builds in isolation with
@@ -66,7 +66,7 @@ installation. An explicit browser probe can still reach the specified app.
 
 `waypost prepare` reads local inputs without executing project code. `--apply`
 can install the bundled UI and add reviewed kinds of checks to starter policy.
-It never installs skills, changes personal settings or baselines UI findings.
+It never installs skills, changes user-level settings or baselines UI findings.
 An agent must read the project's instructions to follow them. `doctor` and
 `prepare` check for the setup instruction and common Claude and Gemini imports
 within the project. They flag missing links without changing those files.

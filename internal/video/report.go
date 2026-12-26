@@ -1,0 +1,149 @@
+// Package video inspects one local video: its metadata, motion, sound, cuts,
+// narration and contact sheet. It decodes with ffprobe and ffmpeg.
+package video
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+)
+
+// Report is what one check found, in the shape the command prints as JSON.
+type Report struct {
+	File           string  `json:"file"`
+	Status         string  `json:"status"`
+	Width          int     `json:"width,omitempty"`
+	Height         int     `json:"height,omitempty"`
+	FPS            float64 `json:"fps,omitempty"`
+	Average        string  `json:"avg_frame_rate,omitempty"`
+	Duration       float64 `json:"duration_seconds,omitempty"`
+	DurationSource string  `json:"duration_source,omitempty"`
+	Audio          bool    `json:"audio"`
+	MotionChecked  bool    `json:"motion_checked"`
+	Error          string  `json:"error,omitempty"`
+
+	Motion *MotionReport `json:"motion,omitempty"`
+	StoryReports
+}
+
+// Expectation is the metadata the caller requires. A zero field accepts any value.
+type Expectation struct {
+	Width, Height int
+	FPS, Duration string // exact, in a form ExactNumber reads
+	RequireAudio  bool
+}
+
+// Inspect judges one local file. The report is complete even when the error says
+// what failed.
+func Inspect(path string, want Expectation, checks Checks) (Report, error) {
+	r := Report{File: path, Status: "PASS"}
+	err := r.inspect(want, checks)
+	if err != nil {
+		r.Status, r.Error = "FAIL", err.Error()
+	}
+	return r, err
+}
+
+// inspect opens the input once, so the metadata and the decoded picture come
+// from the same file even if the path is replaced meanwhile.
+func (r *Report) inspect(want Expectation, checks Checks) error {
+	file, err := openVideo(r.File)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	probe, err := probeVideo(file)
+	if err != nil {
+		return err
+	}
+	stream, err := r.check(probe, want)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	if checks.Motion != nil {
+		r.Motion, err = analyseMotion(file, stream, *checks.Motion)
+		r.MotionChecked = r.Motion != nil
+		failures = append(failures, err)
+	}
+	// Run every requested check, so one run lists everything to fix.
+	return joinFailures(append(failures, r.StoryReports.run(r.File, file, probe, stream, r.Duration, checks)...))
+}
+
+// Checks holds the opt-in checks; a nil one does not run. Motion asks whether the
+// picture moves. The others look at the assembled cut: how the sound moves, how
+// the light moves from shot to shot, and how the narrator speaks. They catch
+// breaks a list of good stills and good stems cannot show, and they do not judge
+// taste.
+type Checks struct {
+	Motion *MotionOptions
+	Audio  *AudioOptions
+	Cuts   *CutOptions
+	Voice  *VoiceOptions
+	Sheet  *SheetOptions
+}
+
+// StoryReports holds the result of each story check that ran.
+type StoryReports struct {
+	AudioTransitions *AudioReport `json:"audio_transitions,omitempty"`
+	Cuts             *CutReport   `json:"cuts,omitempty"`
+	Voice            *VoiceReport `json:"voice,omitempty"`
+	Sheet            *SheetReport `json:"contact_sheet,omitempty"`
+}
+
+func (r *StoryReports) run(path string, file *os.File, probe videoProbe, stream int, duration float64, checks Checks) (failures []error) {
+	var err error
+	if checks.Audio != nil {
+		r.AudioTransitions, err = checkAudioTransitions(path, file, probe, *checks.Audio)
+		failures = append(failures, err)
+	}
+	if checks.Cuts != nil {
+		r.Cuts, err = checkCuts(file, stream, *checks.Cuts)
+		failures = append(failures, err)
+	}
+	if checks.Voice != nil {
+		r.Voice, err = checkVoice(path, *checks.Voice)
+		failures = append(failures, err)
+	}
+	if checks.Sheet != nil {
+		r.Sheet, err = writeSheet(file, stream, duration, *checks.Sheet)
+		failures = append(failures, err)
+	}
+	return failures
+}
+
+func storyStatus(problems []string) string {
+	if len(problems) > 0 {
+		return "FAIL"
+	}
+	return "PASS"
+}
+
+// storyFailure keeps the one-line error short; the report lists each problem.
+func storyFailure(name string, problems []string) error {
+	switch len(problems) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("%s: %s", name, problems[0])
+	}
+	return fmt.Errorf("%s: %d problems, first: %s", name, len(problems), problems[0])
+}
+
+func joinFailures(failures []error) error {
+	var kept []error
+	var text []string
+	for _, err := range failures {
+		if err != nil {
+			kept, text = append(kept, err), append(text, err.Error())
+		}
+	}
+	switch len(kept) {
+	case 0:
+		return nil
+	case 1:
+		return kept[0]
+	}
+	return errors.New(strings.Join(text, "; "))
+}

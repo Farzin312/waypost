@@ -2,7 +2,6 @@ package decisions
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -60,10 +59,9 @@ var (
 // Live reports an outcome that still depends on somebody remembering it.
 func (o Outcome) Live() bool { return o.Status == "open" || o.Status == "active" }
 
-// Mechanical reports a remedy that a machine enforces.
-func (o Outcome) Mechanical() bool {
-	return o.Status == "mechanized" || mechanicalKind(o.RemedyKind)
-}
+// Mechanical reports a remedy that a machine enforces now. A planned check is
+// still a plan: until the outcome is closed as mechanized, nothing prevents it.
+func (o Outcome) Mechanical() bool { return o.Status == "mechanized" }
 
 func mechanicalKind(kind string) bool {
 	return kind == "check" || kind == "boundary" || kind == "retirement"
@@ -244,58 +242,6 @@ func validScope(scope string) bool {
 func validDate(value string) bool {
 	date, err := time.Parse(time.DateOnly, value)
 	return err == nil && date.Format(time.DateOnly) == value
-}
-
-// SelectOutcomes returns the live outcomes whose scope covers the change, the
-// costliest and newest first. Once a check owns a lesson it is not read again.
-func SelectOutcomes(outcomes []Outcome, paths, components []string, limit int) ([]Outcome, int) {
-	var out []Outcome
-	for _, o := range outcomes {
-		if o.Live() && slices.ContainsFunc(o.Scope, func(scope string) bool { return matches(scope, paths, components) }) {
-			out = append(out, o)
-		}
-	}
-	slices.SortStableFunc(out, func(a, b Outcome) int {
-		return cmp.Or(cmp.Compare(slices.Index(OutcomeImpacts, b.Impact), slices.Index(OutcomeImpacts, a.Impact)),
-			cmp.Compare(b.Date, a.Date), cmp.Compare(a.ID, b.ID))
-	})
-	keep := min(len(out), max(0, limit))
-	return out[:keep], len(out) - keep
-}
-
-// Findings is advice about the list itself. today is YYYY-MM-DD.
-func (l OutcomeLog) Findings(today string) []Finding {
-	var out []Finding
-	add := func(code, subject, format string, args ...any) {
-		out = append(out, Finding{Code: code, Path: l.Path, Subject: subject, Message: fmt.Sprintf(format, args...)})
-	}
-	for _, note := range l.Diagnostics {
-		add("outcomes_unreadable", l.Path, "%s", note)
-	}
-	repeats := make(map[string][]string)
-	live := 0
-	for _, o := range l.Outcomes {
-		if o.Live() {
-			live++
-		}
-		if o.Kind == "failure" && !o.Mechanical() && o.Status != "retired" && o.Status != "mechanized" {
-			repeats[o.Pattern] = append(repeats[o.Pattern], o.ID)
-		}
-		if o.ReviewDue(today) {
-			add("outcome_review_due", o.ID, "was due for review on %s; close it, or say what it still teaches", o.ReviewAfter)
-		}
-	}
-	for _, o := range l.Outcomes {
-		if ids := repeats[o.Pattern]; len(ids) > 1 {
-			add("recurring_outcome", o.Pattern, "failed %d times (%s) and no machine prevents it; add a check, boundary or type, then close them as mechanized",
-				len(ids), strings.Join(ids[:min(5, len(ids))], ", "))
-			delete(repeats, o.Pattern)
-		}
-	}
-	if live > MaxOpenOutcomes {
-		add("outcome_bloat", l.Path, "%d outcomes are open or active (advice %d); close what a check owns and retire what no longer applies", live, MaxOpenOutcomes)
-	}
-	return out
 }
 
 // AddOutcome returns raw with o at the end. Comments and order are kept.

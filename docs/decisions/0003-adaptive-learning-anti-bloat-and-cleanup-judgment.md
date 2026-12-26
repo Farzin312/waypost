@@ -5,7 +5,7 @@ status: accepted
 date: 2026-12-25
 lens: architecture
 scope: [config, decisions, agentgov, archgraph, staleness, cleanup, syncer, outdated, verify, cli]
-reopen_when: A check blocks work wrongly or a clean-up recommendation is wrong in two owned repositories, a costly failure returns although its remedy was declared, or guidance trimmed on this advice finds fewer defects in a controlled trial.
+reopen_when: A check blocks work wrongly or a clean-up recommendation is wrong in two independent repositories, a costly failure returns although its remedy was declared, or guidance trimmed on this advice finds fewer defects in a controlled trial.
 ---
 
 # Lessons, reading budgets and clean-up are evidence for a person, not new gates
@@ -16,7 +16,7 @@ Agents learn by adding text. Each mistake leaves another rule, few rules leave
 again, and nobody can say which of them still earns its place. Old parts of a
 project stay for the same reason: nothing says whether they are evidence or waste.
 
-We measured the 15 local repositories that use Waypost. Always-loaded words are
+We measured a 15-repository evaluation corpus of projects that use Waypost. Always-loaded words are
 AGENTS.md, CLAUDE.md and every description. All guidance adds skills, their pages
 and agents, and counts descriptions once.
 
@@ -66,7 +66,7 @@ It names only the reviewers whose subject the change touches, with the evidence
 each one needs, and says nothing about reviewers when no review is needed.
 
 **Media rules have three owners (4A).** Waypost measures files and names no
-supplier. Personal skills own tools, prices and prompting. A project owns its
+supplier. User-level or shared skills own tools, prices and prompting. A project owns its
 story and its pipeline. This release adds no new detector, and the video guide
 shrinks by more than a third.
 

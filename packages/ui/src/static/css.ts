@@ -71,7 +71,7 @@ const ruleFunction = ((primary: unknown, secondary?: RawColorOptions) => {
 }) as unknown as stylelint.Rule;
 ruleFunction.ruleName = RAW_COLOR_RULE;
 ruleFunction.messages = messages;
-ruleFunction.meta = { url: "https://github.com/Farzin312/waypost-ui#static" };
+ruleFunction.meta = { url: "https://github.com/Farzin312/waypost/tree/main/packages/ui#static" };
 
 /**
  * Tailwind v4 token definitions: declarations inside `@theme { … }` (incl. `@theme inline`,

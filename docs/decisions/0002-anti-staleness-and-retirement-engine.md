@@ -5,7 +5,7 @@ status: accepted
 date: 2026-12-25
 lens: architecture
 scope: [config, decisions, agentgov, staleness, verify, cli]
-reopen_when: A declared retirement misses a real return that a literal cannot express, or a check reports false positives in two owned repositories.
+reopen_when: A declared retirement misses a real return that a literal cannot express, or a check reports false positives in two independent repositories.
 ---
 
 # Declared retirements and one-way decision checks keep guidance current
@@ -16,7 +16,7 @@ An agent follows whatever its guidance says. When a project replaces a tool, a
 name or a decision, the old text stays in a skill or in AGENTS.md, and a later
 session brings it back. Nothing in Waypost knew that something had been replaced.
 
-We measured the options on the 15 local repositories that use Waypost:
+We measured the options on a 15-repository evaluation corpus of projects that use Waypost:
 
 | What was searched | Result |
 | --- | --- |

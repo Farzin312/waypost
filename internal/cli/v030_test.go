@@ -27,9 +27,9 @@ func command(t *testing.T, want int, args ...string) []byte {
 
 func TestBuiltinVersionsAndFrozenFloatingRollback(t *testing.T) {
 	for _, name := range presets.Names() {
-		versions := []string{"1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"}
+		versions := []string{"1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"}
 		if name == "app-ui" {
-			versions = []string{"1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"}
+			versions = []string{"1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"}
 		}
 		for _, version := range versions {
 			ref := "builtin:" + name + "@" + version

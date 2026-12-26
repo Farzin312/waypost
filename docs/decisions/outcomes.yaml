@@ -1,0 +1,69 @@
+# Root causes that Waypost fixed in itself, each with the guard that now holds it.
+schema_version: "1"
+outcomes:
+  - id: private-leak-in-oss-repo
+    date: "2026-12-26"
+    kind: failure
+    pattern: private-leak-in-oss-repo
+    scope: [docs-and-examples, waypost-ui, agentgov]
+    impact: high
+    summary: "Private project names, user-specific skill names and a stale repository URL reached the public code and docs."
+    remedy_kind: retirement
+    remedy_ref: "retirement:stale-companion-url, retirement:local-machine-references, internal/cli/corpus_metrics_test.go"
+    portability: repo
+    status: mechanized
+  - id: instruction-scanner-drift
+    date: "2026-12-26"
+    kind: failure
+    pattern: instruction-scanner-drift
+    scope: [agentgov, changeplan, config, syncer]
+    impact: high
+    summary: "Each consumer kept its own list of instruction files, so hidden text in nested and other harness files was never scanned."
+    remedy_kind: check
+    remedy_ref: "internal/agentgov/instructions_test.go"
+    portability: repo
+    status: mechanized
+  - id: unparsed-language-false-pass
+    date: "2026-12-26"
+    kind: failure
+    pattern: unparsed-language-false-pass
+    scope: [archgraph, verify]
+    impact: high
+    summary: "Boundaries passed with zero violations over components whose language the import graph cannot read."
+    remedy_kind: check
+    remedy_ref: "internal/verify/coverage_test.go"
+    portability: repo
+    status: mechanized
+  - id: starter-version-list-drift
+    date: "2026-12-26"
+    kind: failure
+    pattern: starter-version-list-drift
+    scope: [cli]
+    impact: medium
+    summary: "A list of released version pairs fell behind, so an untouched starter workflow looked customised."
+    remedy_kind: check
+    remedy_ref: "internal/cli/prepare_test.go"
+    portability: repo
+    status: mechanized
+  - id: outcome-suppression-on-open-remedy
+    date: "2026-12-26"
+    kind: failure
+    pattern: outcome-suppression-on-open-remedy
+    scope: [decisions, staleness]
+    impact: medium
+    summary: "An open failure with a planned check counted as solved, which hid that it kept coming back."
+    remedy_kind: check
+    remedy_ref: "internal/decisions/recurrence_test.go"
+    portability: repo
+    status: mechanized
+  - id: module-size-bloat
+    date: "2026-12-26"
+    kind: failure
+    pattern: module-size-bloat
+    scope: [cli, guard]
+    impact: medium
+    summary: "Files grew past the advised size behind a ratchet baseline that nobody shrank."
+    remedy_kind: check
+    remedy_ref: "check:waypost-guard"
+    portability: repo
+    status: mechanized

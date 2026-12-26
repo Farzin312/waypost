@@ -94,6 +94,12 @@ func TestNewFindingsNeverBlock(t *testing.T) {
 	for n := range 31 {
 		outcomes += fmt.Sprintf("  - {id: o-%d, date: 2020-01-01, kind: failure, pattern: again, scope: [app], impact: low, summary: S, remedy_kind: none, status: open, review_after: 2020-02-01}\n", n)
 	}
+	for _, o := range []string{
+		"{id: held, date: 2020-01-01, kind: failure, pattern: back, scope: [app], impact: low, summary: S, remedy_kind: check, remedy_ref: 'check:gone', status: mechanized}",
+		"{id: fails, date: 2020-02-01, kind: failure, pattern: back, scope: [srcc/typo], impact: low, summary: S, remedy_kind: none, status: open}",
+	} {
+		outcomes += "  - " + o + "\n"
+	}
 	syncWrite(t, dir, "docs/decisions/outcomes.yaml", outcomes)
 	syncWrite(t, dir, "AGENTS.md", "Follow ADR-0001.\n\n<!-- waypost:crutch id=a review_after=2020-01-01 drop_when=x -->\n<!-- waypost:crutch id=b -->\n")
 	commit("all of it")
@@ -109,6 +115,7 @@ func TestNewFindingsNeverBlock(t *testing.T) {
 		}
 	}
 	for _, kind := range []string{"decision_guard_missing", "decision_amends_missing", "outcomes_unreadable", "recurring_outcome", "outcome_review_due", "outcome_bloat",
+		"outcome_remedy_missing", "outcome_regressed", "outcome_scope_unmatched",
 		"legacy_review_due", "expired_inline_crutch", "invalid_inline_crutch"} {
 		if !seen[kind] {
 			t.Errorf("sync does not report %s: %v", kind, seen)

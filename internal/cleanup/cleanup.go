@@ -6,7 +6,6 @@
 package cleanup
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"path"
@@ -80,19 +79,6 @@ type Candidate struct {
 	Suggested    []string   `json:"suggested,omitempty"` // for a person to run
 	recommended  string
 	removes      func(rel string) bool // the tracked files it would take away
-}
-
-// Question groups the candidates that one answer settles.
-type Question struct {
-	Scope        []string `json:"scope"`
-	Question     string   `json:"question"`
-	Files        int      `json:"files"`
-	Bytes        int64    `json:"bytes"`
-	Active       int      `json:"active_consumers"`
-	TestOnly     int      `json:"test_only_consumers"`
-	Recovery     string   `json:"recovery"`
-	CoverageGaps []string `json:"coverage_gaps,omitempty"`
-	Recommended  string   `json:"recommended"`
 }
 
 // Report is the JSON payload emitted by `waypost cleanup`.
@@ -282,124 +268,6 @@ func (e *evaluation) collect(t *target) {
 	t.Files = len(t.files)
 }
 
-func (c *Candidate) because(code, format string, args ...any) {
-	c.Reasons = append(c.Reasons, Reason{code, fmt.Sprintf(format, args...)})
-}
-
-// weigh walks the table from the strongest veto down. A row that keeps
-// something ends the walk. Doubts are collected, because the owner needs all of
-// them to answer.
-func (e *evaluation) weigh(t *target) {
-	keep := func(code, format string, args ...any) {
-		t.because(code, format, args...)
-		t.Disposition, t.kept = KeepAsEvidence, true
-	}
-	for _, rel := range t.files {
-		switch {
-		case e.index[rel] || recordPath(rel):
-			keep("decision_records", "holds decision records or outcomes (%s), which are never deleted", rel)
-			return
-		case rel == config.ConfigFileName || rel == ".waypost.lock" || strings.HasPrefix(rel, ".waypost/"):
-			keep("policy", "holds the policy of this repository (%s)", rel)
-			return
-		}
-	}
-	e.consumers(t)
-	if n := t.Consumers.Active; n > 0 {
-		keep("active_consumers", "%d active file(s) import it: %s", n, strings.Join(t.Consumers.ActiveFiles, ", "))
-		return
-	}
-	proofs, bindings := e.bindings(t)
-	if len(proofs) > 0 {
-		keep("policy_proof", "an active rule has no other proof: %s", strings.Join(proofs, "; "))
-		return
-	}
-	l := t.lifecycle
-	due := l.ReviewDue(e.now)
-	dated := l != nil && l.ReviewAfter != ""
-	if l.Legacy() && !due && (dated || t.Stage == config.StageMigrationEvidence && l.KeepReason != "") {
-		detail := l.KeepReason
-		if dated {
-			detail = strings.TrimPrefix(strings.TrimSuffix(detail, ".")+"; not due for review until after "+l.ReviewAfter, "; ")
-		}
-		keep("kept_on_purpose", "%s", detail)
-		return
-	}
-
-	if !l.Disposable() {
-		if l.Legacy() {
-			t.because("migration_over", "it is kept as migration evidence and nothing says for how long")
-		} else {
-			t.because("still_active", "no lifecycle says that it is archived or deprecated")
-		}
-	}
-	if len(t.files) == 0 {
-		t.because("no_files", "no tracked file belongs to it")
-	}
-	if n := t.Consumers.TestOnly; n > 0 {
-		t.because("test_consumers", "%d test file(s) import it: %s", n, strings.Join(t.Consumers.OtherFiles, ", "))
-	}
-	if n := t.Consumers.Legacy; n > 0 {
-		t.because("legacy_consumers", "%d file(s) of components that are not active import it: %s", n, strings.Join(t.Consumers.OtherFiles, ", "))
-	}
-	if len(t.dependents) > 0 {
-		t.because("declared_dependents", "active components still declare it in depends_on: %s", strings.Join(t.dependents, ", "))
-	}
-	if n := len(bindings); n > 0 {
-		t.because("policy_binding", "the policy names it %d time(s): %s", n, strings.Join(bindings[:min(n, maxListed)], "; "))
-	}
-	if t.shared > 0 {
-		t.because("shared_files", "%d of its files also belong to an active component", t.shared)
-	}
-	e.named(t)
-	if l.Disposable() && !dated {
-		t.because("no_review_date", "no review_after says when it could go")
-	}
-	if l != nil && l.KeepReason != "" && t.Stage != config.StageMigrationEvidence {
-		t.because("keep_reason", "a reason to keep it is written down: %s", l.KeepReason)
-	}
-	if l != nil && l.DeleteWhen != "" {
-		t.because("delete_when", "only a person can say whether this has happened: %s", l.DeleteWhen)
-	}
-	e.uncommitted(t)
-	e.coverage(t)
-	t.doubts = len(t.Reasons)
-	if l.Legacy() || t.Kind == "path" {
-		e.recovery(t)
-	}
-}
-
-// conclude picks the disposition once the remote has answered.
-func (e *evaluation) conclude(t *target) {
-	if t.kept {
-		return
-	}
-	l := t.lifecycle
-	if r := t.Recovery; r != nil && r.State == "moved" {
-		t.because("tag_moved", "%s", r)
-		t.doubts++
-	}
-	switch held := t.Recovery != nil && t.Recovery.held(); {
-	case t.doubts > 0:
-		t.Disposition, t.recommended = AskOwner, KeepAsEvidence
-		if l.Disposable() && len(t.files) > 0 && !t.has("uncommitted") {
-			t.recommended = ArchiveToTag
-			if held {
-				t.recommended = SafeToPrune
-				if t.has("graph_blind", "scan_errors", "named_by", "shared_files", "declared_dependents", "policy_binding", "test_consumers", "legacy_consumers") {
-					t.recommended = KeepAsEvidence
-				}
-			}
-		}
-	case held:
-		t.Disposition = SafeToPrune
-		t.because("recoverable", "nothing active uses it, its review date has passed and the tag %s holds every file unchanged", t.Recovery.Tag)
-	default:
-		t.Disposition = ArchiveToTag
-	}
-	e.suggest(t)
-}
-
 // recordPath covers the records of a part that was once a project of its own.
 // Discovery reads only those at the root.
 func recordPath(rel string) bool {
@@ -409,10 +277,6 @@ func recordPath(rel string) bool {
 	return slices.ContainsFunc(strings.Split(strings.ToLower(path.Dir(rel)), "/"), func(dir string) bool {
 		return dir == "decisions" || dir == "adr" || dir == "adrs"
 	}) || strings.EqualFold(path.Base(rel), "decisions.md")
-}
-
-func (c *Candidate) has(codes ...string) bool {
-	return slices.ContainsFunc(c.Reasons, func(r Reason) bool { return slices.Contains(codes, r.Code) })
 }
 
 func (e *evaluation) consumers(t *target) {
@@ -477,88 +341,6 @@ func (e *evaluation) retirements() []Candidate {
 		out = append(out, c)
 	}
 	return out
-}
-
-// asks says what the owner knows and the repository does not, most telling first.
-var asks = []struct{ code, question string }{
-	{"tracked_files", "The folder holds files that Git tracks. Is it a cache at all?"},
-	{"nested_repository", "The folder holds another Git repository. Does its history exist anywhere else?"},
-	{"not_ignored", "Is anything in this folder work that was never committed?"},
-	{"walk_incomplete", "What is in the part of this folder that could not be read?"},
-	{"local_cache", "Can this folder be rebuilt, and is nobody using it now?"},
-	{"uncommitted", "Should the uncommitted work in it be committed or dropped?"},
-	{"no_git", "Is there a copy of this anywhere else?"},
-	{"last_proof", "Which of these keeps the test that a rule relies on?"},
-	{"delete_when", "Has the condition in delete_when been met?"},
-	{"still_active", "Is this finished? If so, give it a lifecycle stage and a review date."},
-	{"migration_over", "Is the migration that this documents over?"},
-	{"no_files", "Can the empty component leave the policy?"},
-	{"test_consumers", "Do its remaining tests protect anything that still ships?"},
-	{"legacy_consumers", "Can it go together with the old components that use it?"},
-	{"declared_dependents", "Do the components that declare it still need it?"},
-	{"policy_binding", "Should the policy entries that name it go too, or cover something else?"},
-	{"decision_stands", "Is the decision behind this block over? If so, supersede it in the change that removes the block."},
-	{"shared_files", "Which component should own the shared files?"},
-	{"named_by", "Do the files that name it still run?"},
-	{"graph_blind", "Does anything outside the import graph still load it?"},
-	{"scan_errors", "Does a file that could not be scanned use it?"},
-	{"tag_moved", "The tag on the remote is another commit. Which one is right?"},
-	{"keep_reason", "Does the written reason to keep it still hold?"},
-	{"no_review_date", "When should it be looked at again?"},
-	{"not_searched", "Do the files that could not be searched still use the old name?"},
-}
-
-// questions groups the open candidates by what they need to know, the largest
-// first, because an owner answers five questions and skims fifty.
-func questions(candidates []Candidate) ([]Question, int) {
-	groups := make(map[string]*Question)
-	var order []string
-	for _, c := range candidates {
-		if c.Disposition != AskOwner {
-			continue
-		}
-		text := "Can this go?"
-		for _, ask := range asks {
-			if c.has(ask.code) {
-				text = ask.question
-				break
-			}
-		}
-		recovery := "no archive tag"
-		switch {
-		case c.Recovery != nil:
-			recovery = c.Recovery.String()
-		case c.Kind == "local_dir":
-			recovery = "not in Git, so deleting it is final"
-		case c.Kind != "component" && c.Kind != "path":
-			recovery = "in Git history"
-		}
-		key := strings.Join([]string{text, c.recommended, recovery}, "\x00")
-		q := groups[key]
-		if q == nil {
-			q = &Question{Question: text, Recommended: c.recommended, Recovery: recovery}
-			groups[key], order = q, append(order, key)
-		}
-		q.Scope = append(q.Scope, c.ID)
-		q.Files += c.Files
-		q.Bytes += c.Bytes
-		if c.Consumers != nil {
-			q.Active += c.Consumers.Active
-			q.TestOnly += c.Consumers.TestOnly
-		}
-		for _, gap := range c.CoverageGaps {
-			if len(q.CoverageGaps) < maxListed && !slices.Contains(q.CoverageGaps, gap) {
-				q.CoverageGaps = append(q.CoverageGaps, gap)
-			}
-		}
-	}
-	out := make([]Question, 0, len(order))
-	for _, key := range order {
-		out = append(out, *groups[key])
-	}
-	slices.SortStableFunc(out, func(a, b Question) int { return cmp.Compare(b.Bytes, a.Bytes) })
-	keep := min(len(out), MaxQuestions)
-	return out[:keep], len(out) - keep
 }
 
 var errOutside = errors.New("must be a path inside the repository, without .. or a leading slash")

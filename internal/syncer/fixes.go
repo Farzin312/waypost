@@ -58,20 +58,22 @@ func (s *inspection) inspectUntestedFixes(commits []commit, cm *compmap.Map) {
 		if !fixSubject.MatchString(c.subject) {
 			continue
 		}
-		touched, tested := make(map[string]bool), false
+		touched, tested := make(map[string]bool), make(map[string]bool)
 		for _, rel := range c.files {
 			if path.Ext(rel) == ".md" {
 				continue
 			}
 			if testPath(rel) {
-				tested = true
+				for _, id := range cm.OwnersOf(rel) {
+					tested[id] = true // a test protects the components that own it, and no other
+				}
 			} else if id := cm.PrimaryOwner(rel); id != "" {
 				touched[id] = true
 			}
 		}
 		for id := range touched {
 			fixes[id]++
-			if !tested {
+			if !tested[id] {
 				untested[id]++
 			}
 		}
@@ -89,7 +91,7 @@ func (s *inspection) inspectGuidanceChurn(commits []commit) {
 	for _, c := range commits {
 		checked := slices.ContainsFunc(c.files, func(rel string) bool { return rel == config.ConfigFileName || testPath(rel) })
 		for _, rel := range c.files {
-			if rel == "AGENTS.md" || strings.HasPrefix(rel, ".agents/") && path.Ext(rel) == ".md" {
+			if config.IsInstructions(rel) || strings.HasPrefix(rel, ".agents/") && path.Ext(rel) == ".md" {
 				edits[rel]++
 				proven[rel] = proven[rel] || checked
 			}
