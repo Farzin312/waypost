@@ -100,30 +100,7 @@ type StoryReports struct {
 
 func (r *StoryReports) run(path string, file *os.File, probe videoProbe, stream int, duration, fps float64, checks Checks) (failures []error) {
 	var err error
-	// When only the container has a duration, a longer audio tail can hide
-	// its own drift. Measure the end of picture independently.
-	var times []float64
-	length := duration
-	fromContainer := probe.Streams[stream].Duration == "" || probe.Streams[stream].Duration == "N/A"
-	if checks.Frames != nil || fromContainer && checks.Levels != nil && (!checks.Levels.IfPresent || checks.audioPath() != "" || hasAudio(probe)) {
-		var measured float64
-		times, measured, err = frameTimes(file, stream, fps)
-		if err != nil {
-			failures = append(failures, err)
-			if fromContainer {
-				checks.Levels = nil
-			}
-		} else if fromContainer {
-			length = measured
-		}
-	}
-	if checks.Audio != nil || checks.Levels != nil {
-		failures = append(failures, r.runSound(path, file, probe, length, checks)...)
-	}
-	if checks.Cuts != nil {
-		r.Cuts, err = checkCuts(file, stream, *checks.Cuts)
-		failures = append(failures, err)
-	}
+	// Refuse an unusable target before scanning every presentation time.
 	var sheet, strip *sheetTarget
 	if checks.Sheet != nil {
 		if sheet, err = checkedTarget(file, checks.Sheet.Path); err != nil {
@@ -145,6 +122,31 @@ func (r *StoryReports) run(path string, file *os.File, probe videoProbe, stream 
 			sheet, strip = nil, nil
 		}
 	}
+	// When only the container has a duration, a longer audio tail can hide
+	// its own drift. Measure the end of picture independently.
+	var times []float64
+	length := duration
+	fromContainer := probe.Streams[stream].Duration == "" || probe.Streams[stream].Duration == "N/A"
+	sourceSheet := sheet != nil && checks.Sheet.Frames != nil
+	if checks.Frames != nil || sourceSheet || fromContainer && checks.Levels != nil && (!checks.Levels.IfPresent || checks.audioPath() != "" || hasAudio(probe)) {
+		var measured float64
+		times, measured, err = frameTimes(file, stream, fps)
+		if err != nil {
+			failures = append(failures, err)
+			if fromContainer {
+				checks.Levels = nil
+			}
+		} else if fromContainer {
+			length = measured
+		}
+	}
+	if checks.Audio != nil || checks.Levels != nil {
+		failures = append(failures, r.runSound(path, file, probe, length, checks)...)
+	}
+	if checks.Cuts != nil {
+		r.Cuts, err = checkCuts(file, stream, *checks.Cuts)
+		failures = append(failures, err)
+	}
 	if checks.Frames != nil && len(times) > 0 {
 		failures = append(failures, r.runFrames(file, stream, times, fps, length, *checks.Frames, strip)...)
 	}
@@ -152,8 +154,13 @@ func (r *StoryReports) run(path string, file *os.File, probe videoProbe, stream 
 		r.Voice, err = checkVoice(path, *checks.Voice)
 		failures = append(failures, err)
 	}
-	if sheet != nil {
+	switch {
+	case sheet == nil:
+	case !sourceSheet:
 		r.Sheet, err = sheet.writeSheet(file, stream, duration, *checks.Sheet)
+		failures = append(failures, err)
+	case len(times) > 0: // without times the failure is already listed
+		r.Sheet, err = sheet.writeSourceSheet(file, stream, times, *checks.Sheet)
 		failures = append(failures, err)
 	}
 	return failures

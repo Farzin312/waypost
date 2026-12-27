@@ -81,9 +81,14 @@ func (s *videoStream) checkChannels() error {
 // MOV-only options for other containers. A decoder that stops early or complains
 // is an error, because a partly decoded file must never look judged.
 func decodeMedia(file *os.File, subject, demuxers string, stream int, output []string, read func(io.Reader) error) error {
+	return decodeInput(file, subject, demuxers, stream, nil, output, read)
+}
+
+// decodeInput is decodeMedia with options for how the input is read.
+func decodeInput(file *os.File, subject, demuxers string, stream int, input, output []string, read func(io.Reader) error) error {
 	args := append([]string{"-v", "error", "-nostdin",
-		"-protocol_whitelist", "fd", "-format_whitelist", demuxers,
-		"-i", "fd:", "-map", "0:" + strconv.Itoa(stream)}, output...)
+		"-protocol_whitelist", "fd", "-format_whitelist", demuxers}, input...)
+	args = append(append(args, "-i", "fd:", "-map", "0:"+strconv.Itoa(stream)), output...)
 	return streamMedia(file, "ffmpeg", subject, append(args, "pipe:1"), read)
 }
 

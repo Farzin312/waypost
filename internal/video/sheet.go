@@ -42,20 +42,26 @@ const (
 type SheetOptions struct {
 	Path       string
 	FPS        float64
-	Start, End float64 // no end means the whole video
+	Start, End float64     // no end means the whole video
+	Frames     *FrameRange // exact source frames instead of FPS, Start and End
 }
 
 // SheetReport describes the contact sheet that was written.
 type SheetReport struct {
 	Path   string  `json:"path"`
 	Frames int     `json:"frames"`
-	FPS    float64 `json:"fps"`
+	FPS    float64 `json:"fps,omitempty"` // none for source frames, which are not sampled
 	Start  float64 `json:"start_seconds"`
 	End    float64 `json:"end_seconds"`
 	Note   string  `json:"note,omitempty"`
+
+	SourceFrames []SourceFrame `json:"source_frames,omitempty"`
 }
 
 func (r *SheetReport) String() string {
+	if n := len(r.SourceFrames); n > 0 {
+		return fmt.Sprintf("%q frames=%d source_frames=%d-%d range=%g-%gs", r.Path, r.Frames, r.SourceFrames[0].Index, r.SourceFrames[n-1].Index, r.Start, r.End)
+	}
 	text := fmt.Sprintf("%q frames=%d fps=%.4g range=%g-%gs", r.Path, r.Frames, r.FPS, r.Start, r.End)
 	if r.Note != "" {
 		text += "; " + r.Note
@@ -366,7 +372,7 @@ func sheetTime(seconds, fps float64) string {
 // sheetDigits are 3 dots wide and 5 high, one octal digit for each row.
 var sheetDigits = map[rune]int{
 	'0': 0o75557, '1': 0o26227, '2': 0o71747, '3': 0o71717, '4': 0o55711,
-	'5': 0o74717, '6': 0o74757, '7': 0o71111, '8': 0o75757, '9': 0o75717, '.': 0o00002,
+	'5': 0o74717, '6': 0o74757, '7': 0o71111, '8': 0o75757, '9': 0o75717, '.': 0o00002, ':': 0o02020,
 }
 
 func drawTime(sheet *image.RGBA, at image.Point, text string) {

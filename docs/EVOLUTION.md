@@ -1,5 +1,17 @@
 # Growing With Newer AI Models & Agents
 
+## v0.18.0
+
+To inspect the instant a foot lands or a cut changes, run
+`waypost video check clip.mp4 --contact-sheet landing.png --sheet-frames 42-49`.
+Each tile shows its zero-based index and time from the first displayed frame.
+The [video guide](VIDEO.md) explains how to read the JSON times, including on
+variable-rate recordings. An exact range must fit on one sheet of 96 frames.
+Existing sampled sheets, presets and locks stay the same.
+
+[Decision 0005](decisions/0005-source-frame-sheets.md) explains what a recording
+can establish about timing.
+
 ## v0.17.1
 
 [`waypost video check`](VIDEO.md#choose-a-profile) adds five profiles, frame-level

@@ -11,7 +11,7 @@ import (
 	"github.com/Farzin312/waypost/internal/video"
 )
 
-const videoUsage = "waypost video check <file> [--profile NAME] [--check-seams] [--seam-strip PATH] [--check-cadence] [--max-dup-frames N] [--check-audio-levels] [--max-true-peak-dbtp DB] [--max-av-drift-sec SECONDS] [--allow-audio-tail-sec SECONDS] [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|readable-hold|mixed-edit|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--check-audio-transitions] [--audio-file PATH] [--allow-silence-hit START-END:REASON]... [--check-cuts] [--max-polarity-flips N] [--allow-cut-jump SECONDS:REASON]... [--voice-manifest PATH] [--max-wpm N] [--min-gap-sec SECONDS] [--max-pitch-jump-hz HZ] [--contact-sheet PATH] [--sheet-fps N] [--sheet-range START-END] [--format text|json] [--json]"
+const videoUsage = "waypost video check <file> [--profile NAME] [--check-seams] [--seam-strip PATH] [--check-cadence] [--max-dup-frames N] [--check-audio-levels] [--max-true-peak-dbtp DB] [--max-av-drift-sec SECONDS] [--allow-audio-tail-sec SECONDS] [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|readable-hold|mixed-edit|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--check-audio-transitions] [--audio-file PATH] [--allow-silence-hit START-END:REASON]... [--check-cuts] [--max-polarity-flips N] [--allow-cut-jump SECONDS:REASON]... [--voice-manifest PATH] [--max-wpm N] [--min-gap-sec SECONDS] [--max-pitch-jump-hz HZ] [--contact-sheet PATH] [--sheet-fps N] [--sheet-range START-END] [--sheet-frames FIRST-LAST] [--format text|json] [--json]"
 
 func runVideo(args []string, w io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") ||
@@ -25,6 +25,7 @@ func runVideo(args []string, w io.Writer) error {
 		fmt.Fprintln(w, "Layered 2.5D parallax and effects over a still can pass. Log each shot's source and watch the cut.")
 		fmt.Fprintln(w, "--check-audio-transitions fails level cliffs over 14 dB and a loud cold start in the video's own sound or in --audio-file. Point it at the music stem: speech and effects hide holes in a mix. --check-cuts fails brightness that flips between day and night more than --max-polarity-flips times (default 1). --voice-manifest measures each voice file and fails rushed lines, crushed pauses and pitch jumps.")
 		fmt.Fprintln(w, "--check-cuts also lists every hard cut and likely dissolve. --contact-sheet writes timestamped frames to one .jpg or .png and replaces a file already there. --sheet-fps (default 1) and --sheet-range look closer at a few seconds. A sheet holds 96 frames, so a longer stretch is spaced out and says so.")
+		fmt.Fprintln(w, "--sheet-frames puts exact source frames on the contact sheet instead, such as 118-125 to see a hit land. Frames count from 0 in display order and both ends are included. Each tile shows INDEX: SECONDS, timed from the first frame. It samples nothing, so it takes no --sheet-fps or --sheet-range, and it fails without writing past the last frame or above 96 frames.")
 		return nil
 	}
 	if len(args) < 2 || args[0] != "check" || args[1] == "" || strings.HasPrefix(args[1], "-") {
@@ -255,6 +256,10 @@ func videoStoryFlags(f *flag.FlagSet) *videoStoryInput {
 		in.sheet.Start, in.sheet.End = start, end
 		return nil
 	})
+	f.Func("sheet-frames", "exact source frames on the contact sheet as FIRST-LAST, counted from 0 (at most 96)", func(value string) (err error) {
+		in.sheet.Frames, err = video.ParseFrameRange(value)
+		return err
+	})
 	return in
 }
 
@@ -277,12 +282,17 @@ func (in *videoStoryInput) checks() (video.Checks, error) {
 		{"check-cadence", []string{"max-dup-frames"}},
 		{"check-audio-levels", []string{"max-true-peak-dbtp", "max-av-drift-sec", "allow-audio-tail-sec"}},
 		{"voice-manifest", []string{"max-wpm", "min-gap-sec", "max-pitch-jump-hz"}},
-		{"contact-sheet", []string{"sheet-fps", "sheet-range"}},
+		{"contact-sheet", []string{"sheet-fps", "sheet-range", "sheet-frames"}},
 	} {
 		for _, name := range group.options {
 			if _, given := set[name]; given && !set[group.check] {
 				return video.Checks{}, fmt.Errorf("--%s needs --%s", name, group.check)
 			}
+		}
+	}
+	for _, name := range []string{"sheet-fps", "sheet-range"} {
+		if set["sheet-frames"] && set[name] {
+			return video.Checks{}, fmt.Errorf("--sheet-frames shows exact frames and cannot be combined with --%s", name)
 		}
 	}
 	for name, value := range map[string]string{"audio-file": in.audio.Path, "voice-manifest": in.voice.Path, "contact-sheet": in.sheet.Path} {

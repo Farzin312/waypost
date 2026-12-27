@@ -246,6 +246,35 @@ refused, and so is a folder reached through one, except a system link such as `/
 A sheet shows order, framing and continuity,
 not timing or sound, so still play the film.
 
+A sampled sheet can miss the hit in a fight, the pose between two keys or the first
+frame after a cut. Ask for that stretch by frame number.
+
+```sh
+waypost video check fight.mp4 --contact-sheet hit.png --sheet-frames 118-125
+```
+
+`--sheet-frames FIRST-LAST` shows every decoded frame in that range once, so nothing is
+sampled, repeated or left out. Frames count from 0 in the order they are shown, and both
+ends are included. Use `0-0` for the first frame alone. Each tile reads `INDEX: SECONDS`, as in
+`118: 3.937`. The seconds are the frame's own timestamp, counted from the first frame, so
+they stay right when the frame rate varies.
+
+- In JSON, `contact_sheet.source_frames` lists each `index` and `time_seconds` in sheet
+  order, to the microsecond. `start_seconds` and `end_seconds` are the times of the first
+  and last frame shown. There is no `fps`, because nothing was sampled.
+- It needs `--contact-sheet` and refuses `--sheet-fps` and `--sheet-range`.
+- A range that is reversed, longer than 96 frames or past the last frame fails and leaves
+  the picture file as it was. For a range past the end, the error names the last
+  frame. Split a longer stretch into several sheets.
+- To find a number, multiply the time by the frame rate if the rate is constant. Then
+  check the times on the tiles. With a varying rate, start wide and narrow down.
+- Waypost reads every timestamp first, so a long film takes a while. The limits are the
+  same as for [individual frames](#check-individual-frames). A file whose frames carry no
+  timestamps, such as some AVI files with B-frames, is refused.
+- Frame numbers belong to this export. A different frame rate changes them.
+- Tiles use the first picture’s shape. If a recording switches between landscape and
+  portrait, split it at the switch before judging proportions.
+
 ## Catch it, fix it, check again
 
 1. Run the checks on the assembled cut and keep the report with the review.
