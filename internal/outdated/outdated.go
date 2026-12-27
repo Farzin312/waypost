@@ -2,6 +2,7 @@
 package outdated
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -187,8 +188,11 @@ func inspect(repo string, offline bool, now time.Time, runner toolRunner) (*Repo
 		}
 	}
 	slices.SortFunc(report.OutdatedPackages, func(a, b Package) int {
-		return strings.Compare(a.Ecosystem+" "+a.Name, b.Ecosystem+" "+b.Name)
+		return cmp.Or(cmp.Compare(a.Ecosystem, b.Ecosystem), cmp.Compare(a.Name, b.Name),
+			cmp.Compare(a.Current, b.Current), cmp.Compare(a.Latest, b.Latest))
 	})
+	// Multiple workspaces can report the same package and version pair.
+	report.OutdatedPackages = slices.Compact(report.OutdatedPackages)
 	return report, errors.Join(failures...)
 }
 

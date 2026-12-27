@@ -119,7 +119,7 @@ func parseGo(raw []byte) ([]Package, error) {
 }
 
 func parseNPM(raw []byte) ([]Package, error) {
-	var updates map[string]struct{ Current, Latest string }
+	var updates map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &updates); err != nil {
 		return nil, err
 	}
@@ -127,11 +127,30 @@ func parseNPM(raw []byte) ([]Package, error) {
 		return nil, errors.New("expected a JSON object")
 	}
 	var packages []Package
-	for name, update := range updates {
-		if name == "" || update.Latest == "" {
-			return nil, fmt.Errorf("entry %q is missing a package name or latest version", name)
+	// npm emits an object for one dependent and an array for multiple dependents.
+	type version struct{ Current, Latest string }
+	for name, entry := range updates {
+		var versions []version
+		if entry[0] == '[' {
+			if err := json.Unmarshal(entry, &versions); err != nil {
+				return nil, fmt.Errorf("entry %q: %w", name, err)
+			}
+		} else {
+			var single version
+			if err := json.Unmarshal(entry, &single); err != nil {
+				return nil, fmt.Errorf("entry %q: %w", name, err)
+			}
+			versions = []version{single}
 		}
-		packages = append(packages, packageUpdate("npm", name, update.Current, update.Latest))
+		if name == "" || len(versions) == 0 {
+			return nil, fmt.Errorf("entry %q is missing a package name or update", name)
+		}
+		for _, update := range versions {
+			if update.Latest == "" {
+				return nil, fmt.Errorf("entry %q is missing a latest version", name)
+			}
+			packages = append(packages, packageUpdate("npm", name, update.Current, update.Latest))
+		}
 	}
 	return packages, nil
 }

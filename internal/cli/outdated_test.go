@@ -74,7 +74,7 @@ func TestOutdatedOnlineAcceptsNPMExitOneWithUpdates(t *testing.T) {
 	mustWriteFile(t, npm, `#!/bin/sh
 [ "$#" -eq 2 ] && [ "$1" = outdated ] && [ "$2" = --json ] || exit 2
 touch "$WAYPOST_TEST_NPM_MARKER"
-printf '%s\n' '{"library":{"current":"1.0.0","latest":"2.0.0"}}'
+printf '%s\n' '{"library":[{"current":"2.0.0","latest":"2.1.0"},{"current":"1.0.0","latest":"2.1.0"}],"other":{"current":"1.0.0","latest":"1.0.1"}}'
 exit 1
 `)
 	if err := os.Chmod(npm, 0o755); err != nil {
@@ -102,7 +102,8 @@ exit 1
 	raw := run(0, "outdated", "--format", "json")
 	var report outdated.Report
 	if err := json.Unmarshal([]byte(raw), &report); err != nil || report.Offline ||
-		len(report.OutdatedPackages) != 1 || report.OutdatedPackages[0].Kind != "major" {
+		len(report.OutdatedPackages) != 3 || report.OutdatedPackages[0].Kind != "major" ||
+		report.OutdatedPackages[1].Kind != "minor" || report.OutdatedPackages[2].Kind != "patch" {
 		t.Fatalf("online report: %s, %v", raw, err)
 	}
 	if _, err := os.Stat(marker); err != nil {

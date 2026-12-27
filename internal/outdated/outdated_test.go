@@ -95,6 +95,43 @@ func TestNativeParsersFilterAndClassify(t *testing.T) {
 	}
 }
 
+func TestNPMWorkspaceUpdates(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	writeFixture(t, dir, "package.json", "{}")
+	raw := `{
+		"shared":[
+			{"current":"2.0.0","latest":"2.0.1","dependent":"web"},
+			{"current":"1.0.0","latest":"2.0.1","dependent":"app"},
+			{"current":"2.0.0","latest":"2.0.1","dependent":"docs"}
+		],
+		"@scope/missing":{"wanted":"1.2.0","latest":"1.3.0"}
+	}`
+	report, err := inspect(dir, false, time.Now(), func(_, _ string, _ ...string) ([]byte, []byte, error) {
+		return []byte(raw), nil, nil
+	})
+	want := []Package{
+		{"npm", "@scope/missing", "", "1.3.0", "unknown"},
+		{"npm", "shared", "1.0.0", "2.0.1", "major"},
+		{"npm", "shared", "2.0.0", "2.0.1", "patch"},
+	}
+	if err != nil || !slices.Equal(report.OutdatedPackages, want) {
+		t.Fatalf("report: %+v, %v; want %+v", report, err, want)
+	}
+}
+
+func TestNPMRejectsInvalidWorkspaceEntries(t *testing.T) {
+	for _, raw := range []string{
+		`null`, `[]`, `{"pkg":[]}`, `{"pkg":null}`, `{"pkg":[null]}`,
+		`{"":[{"latest":"1.0.0"}]}`, `{"pkg":[{"latest":"1.0.0"},{"current":"1.0.0"}]}`,
+		`{"pkg":[{"latest":"1.0.0"},false]}`, `{"pkg":[{"error":{"code":"EACCES"}}]}`,
+	} {
+		if got, err := parseNPM([]byte(raw)); err == nil || len(got) != 0 {
+			t.Errorf("accepted %s: %+v, %v", raw, got, err)
+		}
+	}
+}
+
 func TestSemverUpdateKinds(t *testing.T) {
 	for _, tc := range []struct{ before, after, want string }{
 		{"1.9.9", "1.10.0", "minor"}, {"v9.0.0", "v10.0.0", "major"},
