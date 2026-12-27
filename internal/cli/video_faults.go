@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,6 +44,20 @@ func (in *videoFaultInput) register(f *flag.FlagSet) {
 	})
 	f.Bool("check-seams", false, "fail trim slivers, flash frames and aspect bar jumps")
 	f.StringVar(&in.frames.Strip, "seam-strip", "", "write before, at and after frames to a .jpg, .jpeg or .png")
+	f.Func("edit-at", "inspect a splice at SECONDS from the first frame (repeatable)", func(value string) error {
+		at, err := video.ParseDecimal(value)
+		if err != nil || at <= 0 {
+			return errors.New("expected positive seconds from the first frame")
+		}
+		if slices.Contains(in.frames.Edits, at) {
+			return nil
+		}
+		if len(in.frames.Edits) >= video.MaxDeclaredEdits {
+			return fmt.Errorf("at most %d distinct edit times", video.MaxDeclaredEdits)
+		}
+		in.frames.Edits = append(in.frames.Edits, at)
+		return nil
+	})
 	f.Bool("check-cadence", false, "fail dead frames, stutter and sustained flicker")
 	f.Func("max-dup-frames", "duplicate run that fails inside motion (at least 2)", func(value string) error {
 		n, err := strconv.ParseUint(value, 10, 31)
@@ -103,6 +118,9 @@ func (in *videoStoryInput) faultChecks(set map[string]bool, c *video.Checks) err
 	}
 	if set["allow-cut-jump"] && !set["check-cuts"] && !set["check-seams"] {
 		return errors.New("--allow-cut-jump needs --check-cuts or --check-seams")
+	}
+	if set["edit-at"] && !set["check-seams"] && !set["seam-strip"] {
+		return errors.New("--edit-at needs --check-seams or --seam-strip")
 	}
 	if set["seam-strip"] && !video.IsSheetPath(in.frames.Strip) {
 		return errors.New("--seam-strip needs a .jpg, .jpeg or .png path")

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -76,6 +77,10 @@ func (r *Report) check(probe videoProbe, want Expectation) (int, error) {
 	}
 	if video == nil {
 		return 0, errors.New("no video stream found (cover art and still images excluded)")
+	}
+	r.FrameCounts = &FrameCounts{}
+	if n, err := strconv.ParseUint(video.Frames, 10, strconv.IntSize-1); err == nil && n > 0 {
+		r.FrameCounts.Reported = new(int(n))
 	}
 	r.Width, r.Height = video.Width, video.Height
 	if !ValidSize(r.Width, r.Height) {

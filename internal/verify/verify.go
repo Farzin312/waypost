@@ -46,19 +46,12 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := v.inspectGit(); err != nil {
+	defer v.close()
+	defer v.saveWorkState()
+	plan, err := v.prepare()
+	if err != nil {
 		return nil, err
 	}
-	v.store = repoview.NewStore(repoDir)
-	defer v.store.Close()
-	defer v.saveWorkState()
-	v.readHead()
-	v.readComparison()
-	v.validatePolicy()
-	v.applyFloor()
-	v.complete = v.attributionComplete()
-	plan := v.plan()
-	v.validateProviderWorkdirs()
 	if len(v.rec.Policy.PreflightFailures) == 0 {
 		var cleanup func()
 		v.input, cleanup, err = handoffFile(v.snap)
@@ -67,8 +60,6 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 			v.fail(err)
 		}
 	}
-	v.validateSelectedWorkdirs(plan)
-	v.runBuiltinChecks()
 	plan = v.runProviders(ctx, plan)
 	v.recordPlan(plan)
 	if len(v.rec.Policy.PreflightFailures) > 0 {
@@ -77,6 +68,32 @@ func run(ctx context.Context, repoDir string, opts Options) (*Receipt, error) {
 	}
 	v.execute(ctx, plan)
 	return v.rec, nil
+}
+
+// prepare gathers the facts, selects the checks and runs the built-in ones. It
+// only reads files and Git, so RunPreflight shares it with every real run and
+// the two cannot disagree about what CI would plan or refuse.
+func (v *verification) prepare() (changeplan.Plan, error) {
+	if err := v.inspectGit(); err != nil {
+		return changeplan.Plan{}, err
+	}
+	v.store = repoview.NewStore(v.repoDir)
+	v.readHead()
+	v.readComparison()
+	v.validatePolicy()
+	v.applyFloor()
+	v.complete = v.attributionComplete()
+	plan := v.plan()
+	v.validateProviderWorkdirs()
+	v.validateSelectedWorkdirs(plan)
+	v.runBuiltinChecks()
+	return plan, nil
+}
+
+func (v *verification) close() {
+	if v.store != nil {
+		v.store.Close()
+	}
 }
 
 // verification carries the facts one run gathers from phase to phase. Each phase
@@ -88,6 +105,8 @@ type verification struct {
 	jobs    int
 	started time.Time
 	rec     *Receipt
+	// readOnly keeps policy loads from writing downloads to the preset cache.
+	readOnly bool
 
 	snap      *gitdiff.Snapshot
 	bootstrap bool
@@ -150,8 +169,9 @@ func (v *verification) fail(err error) {
 	}
 }
 
-// execute runs the selected checks once nothing in preflight objects.
-func (v *verification) execute(ctx context.Context, plan changeplan.Plan) {
+// checkWiring reports a project whose policy leaves its code or new UI without a
+// check. Like the built-in checks it only reads, but it needs a clean preflight.
+func (v *verification) checkWiring(plan changeplan.Plan) {
 	baseSHA := v.snap.BaseSHA
 	if baseSHA == "" && v.mode == "local" {
 		// Without a default branch, gitdiff compares the worktree with HEAD.
@@ -164,6 +184,11 @@ func (v *verification) execute(ctx context.Context, plan changeplan.Plan) {
 	if check := checkUnwiredUI(v.head, v.prior, v.target, plan, v.store, baseSHA); check != nil {
 		v.rec.addCheck(*check)
 	}
+}
+
+// execute runs the selected checks once nothing in preflight objects.
+func (v *verification) execute(ctx context.Context, plan changeplan.Plan) {
+	v.checkWiring(plan)
 	if ctx.Err() == nil && slices.ContainsFunc(plan.Checks, func(check changeplan.Check) bool {
 		return check.Selected && check.Check.RequiresBin == uiprovision.Binary
 	}) {

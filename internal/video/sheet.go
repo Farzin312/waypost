@@ -48,12 +48,13 @@ type SheetOptions struct {
 
 // SheetReport describes the contact sheet that was written.
 type SheetReport struct {
-	Path   string  `json:"path"`
-	Frames int     `json:"frames"`
-	FPS    float64 `json:"fps,omitempty"` // none for source frames, which are not sampled
-	Start  float64 `json:"start_seconds"`
-	End    float64 `json:"end_seconds"`
-	Note   string  `json:"note,omitempty"`
+	Path            string  `json:"path"`
+	Frames          int     `json:"frames"`
+	RequestedFrames int     `json:"requested_frames"`
+	FPS             float64 `json:"fps,omitempty"` // none for source frames, which are not sampled
+	Start           float64 `json:"start_seconds"`
+	End             float64 `json:"end_seconds"`
+	Note            string  `json:"note,omitempty"`
 
 	SourceFrames []SourceFrame `json:"source_frames,omitempty"`
 }
@@ -74,7 +75,7 @@ func IsSheetPath(path string) bool {
 	return slices.Contains([]string{".jpg", ".jpeg", ".png"}, strings.ToLower(filepath.Ext(path)))
 }
 
-func (target *sheetTarget) writeSheet(file *os.File, stream int, duration float64, options SheetOptions) (*SheetReport, error) {
+func (target *sheetTarget) writeSheet(file *os.File, stream int, duration float64, durationSource string, options SheetOptions, counts *FrameCounts) (*SheetReport, error) {
 	var err error
 	r := &SheetReport{Path: options.Path, FPS: options.FPS, Start: options.Start, End: duration}
 	if options.End > 0 {
@@ -90,6 +91,8 @@ func (target *sheetTarget) writeSheet(file *os.File, stream int, duration float6
 	}
 	// The small margin keeps 2.0000001 frames from becoming three.
 	count := max(1, int(math.Ceil(length*r.FPS-1e-6)))
+	r.RequestedFrames = count
+	counts.SheetExpected = &count
 
 	// Frame k is the one on screen at start + k/fps, so the frame before the start
 	// has to reach the fps filter. Times are compared in microseconds, with one to
@@ -100,12 +103,24 @@ func (target *sheetTarget) writeSheet(file *os.File, stream int, duration float6
 	err = decodeMedia(file, "contact sheet", videoDemuxers, stream, []string{
 		"-vf", filter, "-frames:v", fmt.Sprint(count), "-c:v", "ppm", "-f", "image2pipe"}, func(out io.Reader) (err error) {
 		tiles, err = readTiles(out, count)
+		counts.SheetDecoded = new(len(tiles))
 		return err
 	})
+	r.Frames = len(tiles)
 	if err != nil {
 		return nil, err
 	}
-	r.Frames = len(tiles)
+	if r.Frames < count {
+		short := fmt.Sprintf("decoded %d of %d requested frames", r.Frames, count)
+		if durationSource == "video" && count-r.Frames >= 2 {
+			return nil, fmt.Errorf("contact sheet: %s", short)
+		}
+		if r.Note != "" {
+			r.Note += "; "
+		}
+		last := r.Start + float64(r.Frames-1)/r.FPS
+		r.Note += fmt.Sprintf("%s; last tile at %ss", short, sheetTime(last, r.FPS))
+	}
 
 	if err := target.encode(file, drawSheet(tiles, r.Start, r.FPS)); err != nil {
 		return nil, fmt.Errorf("contact sheet: %w", err)
@@ -312,17 +327,17 @@ func readTiles(r io.Reader, most int) ([]*image.RGBA, error) {
 		if _, err := in.Peek(1); err == io.EOF && len(tiles) > 0 {
 			return tiles, nil
 		} else if err != nil {
-			return nil, errors.New("ffmpeg decoded no complete video frame for the contact sheet")
+			return tiles, errors.New("ffmpeg decoded no complete video frame for the contact sheet")
 		}
 		var kind string
 		var width, height, depth int
 		if _, err := fmt.Fscan(in, &kind, &width, &height, &depth); err != nil || kind != "P6" || depth != 255 ||
 			width < 1 || height < 1 || width > sheetTile || height > sheetTile || len(tiles) == most {
-			return nil, errors.New("ffmpeg returned an unexpected contact sheet frame")
+			return tiles, errors.New("ffmpeg returned an unexpected contact sheet frame")
 		}
 		pixels := make([]byte, 1+width*height*3) // one space ends the header
 		if _, err := io.ReadFull(in, pixels); err != nil {
-			return nil, fmt.Errorf("incomplete decoded frame: %w", err)
+			return tiles, fmt.Errorf("incomplete decoded frame: %w", err)
 		}
 		tile := image.NewRGBA(image.Rect(0, 0, width, height))
 		for i := range width * height {

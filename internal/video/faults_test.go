@@ -77,7 +77,7 @@ func TestCadenceThresholds(t *testing.T) {
 func TestStripPlanAndWindowsPath(t *testing.T) {
 	r := &SeamReport{HardCuts: []float64{.04, .1, 1.99}, Faults: []FrameFault{{At: .04}, {At: 1}}}
 	const path = `C:\edits\..\review\seams.png`
-	strip := planStrip(path, r, 2)
+	strip := planStrip(path, r, 2, nil, nil)
 	if strip.Seams != 4 || len(strip.Times) != 12 || strip.Times[0] != 0 || strip.Times[7] != 1 || strip.Times[11] != 2 {
 		t.Fatal(strip)
 	}
@@ -86,14 +86,14 @@ func TestStripPlanAndWindowsPath(t *testing.T) {
 		t.Fatal(parts, err)
 	}
 	for _, bad := range []string{`\\?\C:\seams.jpg`, `\\.\seams.jpg`, `C:\clip.mp4:seams.jpeg`, `\??\seams.png`} {
-		if _, err := splitSheetPath(planStrip(bad, r, 2).Path, true); err == nil {
+		if _, err := splitSheetPath(planStrip(bad, r, 2, nil, nil).Path, true); err == nil {
 			t.Fatal(bad)
 		}
 	}
 	for i := range 40 {
 		r.HardCuts = append(r.HardCuts, 2+float64(i))
 	}
-	strip = planStrip(path, r, 42)
+	strip = planStrip(path, r, 42, nil, nil)
 	if strip.Seams != 44 || len(strip.Times) != 96 || !strings.Contains(strip.Note, "first 32 of 44") {
 		t.Fatal(strip)
 	}
@@ -204,5 +204,77 @@ func TestTitleCutWithUnchangedBars(t *testing.T) {
 	r, err := Inspect(film, Expectation{}, Checks{Frames: &FrameOptions{Seams: true}})
 	if err != nil || r.Seams == nil || len(r.Seams.HardCuts) != 1 || len(r.Seams.Faults) != 0 {
 		t.Errorf("unchanged bars: %+v, %v", r.Seams, err)
+	}
+}
+
+func TestReportedFramesAreMetadata(t *testing.T) {
+	for _, value := range []string{"", "N/A", "-2", "2.5", "1e4", "18446744073709551616", "7"} {
+		var r Report
+		p := videoProbe{Streams: []videoStream{{Type: "video", Codec: "mpeg4", Width: 64, Height: 48, Average: "24", Duration: "4", Frames: value}}}
+		if _, err := r.check(p, Expectation{}); err != nil {
+			t.Fatal(value, err)
+		}
+		n := r.FrameCounts.Reported
+		if value == "7" && (n == nil || *n != 7) || value != "7" && n != nil {
+			t.Errorf("reported count for %q: %v", value, n)
+		}
+	}
+}
+
+func TestReportedCountCannotOverrideMeasuredFrames(t *testing.T) {
+	requireMediaTools(t)
+	film := filepath.Join(t.TempDir(), "clip.mkv")
+	cmd := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=gray:s=64x48:r=10:d=1", "-c:v", "ffv1", film)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	file, err := openVideo(film)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	probe, err := probeVideo(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Streams[0].Frames = "42"
+	r := Report{File: film}
+	stream, err := r.check(probe, Expectation{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := joinFailures(r.run(file, probe, stream, Checks{Frames: &FrameOptions{Seams: true}})); err != nil {
+		t.Fatal(err)
+	}
+	c := r.FrameCounts
+	if c.Reported == nil || *c.Reported != 42 || c.Timestamps == nil || *c.Timestamps != 10 || c.Decoded == nil || *c.Decoded != 10 {
+		t.Fatalf("metadata displaced measured counts: %+v", c)
+	}
+}
+
+func TestMissingDecoderOmitsCounts(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	file, err := os.CreateTemp(dir, "clip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	times := []float64{0, .1}
+	r := Report{FrameCounts: &FrameCounts{}}
+	if failures := r.runFrames(file, 0, times, 1, FrameOptions{Cadence: true}, nil); len(failures) == 0 || r.FrameCounts.Decoded != nil {
+		t.Errorf("counts %+v, failures %v", r.FrameCounts, failures)
+	}
+	target := &sheetTarget{}
+	for _, source := range []bool{true, false} {
+		counts := &FrameCounts{}
+		if source {
+			_, err = target.writeSourceSheet(file, 0, times, SheetOptions{Frames: &FrameRange{0, 1}}, counts)
+		} else {
+			_, err = target.writeSheet(file, 0, 1, "video", SheetOptions{FPS: 2}, counts)
+		}
+		if err == nil || counts.SheetExpected == nil || counts.SheetDecoded != nil {
+			t.Errorf("source %t: counts %+v, error %v", source, counts, err)
+		}
 	}
 }

@@ -76,7 +76,7 @@ func (v *verification) readHead() {
 		}
 	}
 	v.fail(err)
-	v.load = config.LoadOptions{Mode: v.mode, RequirePinnedRemote: v.opts.Frozen || v.opts.Offline || v.mode == "ci", Offline: v.opts.Offline || len(v.rec.Policy.PreflightFailures) > 0}
+	v.load = config.LoadOptions{Mode: v.mode, RequirePinnedRemote: v.opts.Frozen || v.opts.Offline || v.mode == "ci", Offline: v.opts.Offline || len(v.rec.Policy.PreflightFailures) > 0, ReadOnly: v.readOnly}
 	if v.headView != nil {
 		v.head, err = project.Load(v.headView, v.load, compmap.BuildOptions{})
 		v.fail(err)
@@ -94,7 +94,7 @@ func (v *verification) readCommit(sha string) (*project.Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	return project.Load(view, config.LoadOptions{Offline: v.load.Offline}, compmap.BuildOptions{})
+	return project.Load(view, config.LoadOptions{Offline: v.load.Offline, ReadOnly: v.readOnly}, compmap.BuildOptions{})
 }
 
 // readComparison loads the trusted target and the merge base.

@@ -3,6 +3,7 @@ package video
 import (
 	_ "image/jpeg"
 	_ "image/png"
+	"strings"
 	"testing"
 )
 
@@ -15,5 +16,15 @@ func TestSheetDigits(t *testing.T) {
 			t.Errorf("%q looks like %q", digit, other)
 		}
 		seen[dots] = digit
+	}
+}
+
+func TestReadTilesCountsOnlyCompletePictures(t *testing.T) {
+	const tile = "P6 1 1 255\nRGB"
+	for _, tail := range []string{"P6 1 1 255\nR", "bad"} {
+		tiles, err := readTiles(strings.NewReader(tile+tail), 2)
+		if err == nil || len(tiles) != 1 {
+			t.Errorf("%q: %d complete tiles, %v", tail, len(tiles), err)
+		}
 	}
 }

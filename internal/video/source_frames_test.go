@@ -24,7 +24,7 @@ func TestParseFrameRange(t *testing.T) {
 func TestInvalidSourceSheetRangesAreRefusedBeforeDecode(t *testing.T) {
 	for _, span := range []FrameRange{{-1, 0}, {1, 0}, {0, sheetMost}} {
 		target := new(sheetTarget)
-		if _, err := target.writeSourceSheet(nil, 0, make([]float64, sheetMost+1), SheetOptions{Frames: &span}); err == nil {
+		if _, err := target.writeSourceSheet(nil, 0, make([]float64, sheetMost+1), SheetOptions{Frames: &span}, &FrameCounts{}); err == nil {
 			t.Errorf("accepted invalid range %v", span)
 		}
 	}

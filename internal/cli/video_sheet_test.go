@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Farzin312/waypost/internal/video"
 )
 
 // The layout a reader of the sheet relies on, written out again so that a change
@@ -92,7 +94,9 @@ func TestVideoContactSheet(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			path := filepath.Join(dir, test.name)
-			r := storyCheck(t, "", append([]string{film, "--contact-sheet", path}, test.flags...)...).Sheet
+			report := storyCheck(t, "", append([]string{film, "--contact-sheet", path}, test.flags...)...)
+			checkSheetCounts(t, report, len(test.colours), len(test.colours))
+			r := report.Sheet
 			if r == nil || r.Path != path || r.Frames != len(test.colours) || r.FPS != test.fps || (r.Note != "") != (test.name == "capped.png") {
 				t.Fatalf("%+v", r)
 			}
@@ -338,5 +342,39 @@ func TestContactSheetNeverFollowsALink(t *testing.T) {
 				t.Errorf("the film changed: %v", err)
 			}
 		})
+	}
+}
+
+func TestVideoContainerSheetShortfall(t *testing.T) {
+	film := motionMedia(t)("tail.mkv", "-f", "lavfi", "-i", "color=gray:s=64x48:r=10:d=1",
+		"-f", "lavfi", "-i", "sine=d=3:r=48000", "-c:v", "ffv1", "-c:a", "flac")
+	if metadata := storyCheck(t, "", film); metadata.FrameCounts != nil {
+		t.Fatal("unexpected counts for a stream with no nb_frames", metadata.FrameCounts)
+	}
+	out := filepath.Join(t.TempDir(), "tail.png")
+	r := storyCheck(t, "", film, "--contact-sheet", out)
+	checkSheetCounts(t, r, 3, 1)
+	if r.FrameCounts.Reported != nil || r.FrameCounts.Decoded != nil || r.FrameCounts.Timestamps != nil {
+		t.Fatal("unmeasured source counts", r.FrameCounts)
+	}
+	if r.DurationSource != "container" || r.Sheet == nil || r.Sheet.Frames != 1 || !strings.Contains(r.Sheet.Note, "decoded 1 of 3 requested frames") {
+		t.Fatalf("duration source %q, sheet %+v", r.DurationSource, r.Sheet)
+	}
+	readSheet(t, out, "png")
+	r = storyCheck(t, "", film, "--contact-sheet", out, "--sheet-fps", "40")
+	checkSheetCounts(t, r, 96, 32)
+	if !strings.Contains(r.Sheet.Note, "spaced out") || !strings.Contains(r.Sheet.Note, "; decoded 32 of 96 requested frames; last tile at 0.97s") {
+		t.Fatal(r.Sheet.Note)
+	}
+}
+
+func checkSheetCounts(t *testing.T, r video.Report, expected, decoded int) {
+	t.Helper()
+	c := r.FrameCounts
+	if c == nil || c.SheetExpected == nil || *c.SheetExpected != expected || c.SheetDecoded == nil || *c.SheetDecoded != decoded {
+		t.Fatalf("want %d requested and %d decoded, got %+v", expected, decoded, c)
+	}
+	if r.Sheet != nil && (r.Sheet.RequestedFrames != expected || r.Sheet.Frames != decoded) {
+		t.Fatalf("wrong sheet counts: %+v", *r.Sheet)
 	}
 }

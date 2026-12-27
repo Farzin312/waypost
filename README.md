@@ -63,7 +63,7 @@ passed" are different facts. Here is a pull request where seven checks pass, one
 warns and one times out:
 
 > ## Waypost Verification Receipt — `FAIL`
-> - **Authority:** `ci` | **CLI:** `waypost 0.18.0` (schema `1`, resolver `1`)
+> - **Authority:** `ci` | **CLI:** `waypost 0.19.0` (schema `1`, resolver `1`)
 > - **Escalation:** trust_boundary=`false`, policy_floor=`false`, full_repo=`false`
 > - **Totals:** 7 PASS · 1 FAIL · 1 WARN · 0 SKIP
 >
@@ -219,8 +219,10 @@ $ waypost verify --mode ci --frozen --base "$BASE_SHA"   # abridged
 
 Deleting a required check or loosening a blocking budget fails preflight before
 external commands run (when a pull request instead modifies a required check's
-command, Waypost runs both the base and candidate commands). The invisible
-characters fail because an agent reads them and a reviewer can't, and they can
+command, Waypost runs both the base and candidate commands). You can preview all
+static floor checks and the exact CI command union before pushing with
+`waypost verify --preflight --base origin/main` — it runs zero project tests and
+never emits a verification receipt. The invisible characters fail because an agent reads them and a reviewer can't, and they can
 never be baselined. Waypost looks for them in root and nested `AGENTS.md`,
 `CLAUDE.md` and `GEMINI.md`, `.github/copilot-instructions.md`,
 `.github/instructions/*.instructions.md`, `.cursor/rules/`, and every skill and

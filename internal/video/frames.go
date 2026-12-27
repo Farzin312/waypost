@@ -19,6 +19,7 @@ type FrameOptions struct {
 	Strip          string
 	Holds          []Hold
 	Jumps          []CutJump
+	Edits          []float64
 }
 
 type frameSignal struct {
@@ -72,7 +73,7 @@ func frameTimes(file *os.File, stream int, fps float64) ([]float64, float64, err
 		return lines.Err()
 	})
 	if err != nil {
-		return nil, 0, err
+		return times, 0, err
 	}
 	if len(times) == 0 {
 		return nil, 0, errors.New("ffprobe found no video frame timestamps")
@@ -102,26 +103,38 @@ func frameDuration(fields string) float64 {
 	return packet
 }
 
-func analyseFrames(file *os.File, stream int, times []float64) ([]frameSignal, error) {
+func analyseFrames(file *os.File, stream int, times []float64) ([]frameSignal, *int, error) {
+	var count *int
 	signals := make([]frameSignal, len(times))
 	filter := fmt.Sprintf("scale=%d:%d:flags=area,format=rgb24", frameWidth, frameHeight)
 	err := decodeMedia(file, "frames", videoDemuxers, stream, []string{"-vf", filter, "-fps_mode", "passthrough", "-f", "rawvideo"}, func(out io.Reader) error {
+		decoded := 0
+		count = &decoded
 		var ring [3][framePixels * 3]byte
-		for i, at := range times {
+		// Count complete pictures even when the two tools disagree. Extra
+		// frames have no timestamp, so only measure the ones we can align.
+		for decoded <= frameLimit {
+			i := decoded
 			cur := ring[i%3][:]
-			if _, err := io.ReadFull(out, cur); err != nil {
-				return fmt.Errorf("incomplete video frame %d: %w", i, err)
+			_, err := io.ReadFull(out, cur)
+			if err == io.EOF && i >= len(times) {
+				break
 			}
-			signals[i] = measureFrame(at, cur, ring[(i+2)%3][:], ring[(i+1)%3][:])
+			if err != nil {
+				return fmt.Errorf("incomplete video decode: read %d of %d timestamped frames: %w", i, len(times), err)
+			}
+			decoded++
+			if i < len(times) {
+				signals[i] = measureFrame(times[i], cur, ring[(i+2)%3][:], ring[(i+1)%3][:])
+			}
 		}
-		var extra [1]byte
-		if _, err := io.ReadFull(out, extra[:]); err != io.EOF {
-			return errors.New("decoded frame count differs from timestamp count")
+		if decoded != len(times) {
+			return fmt.Errorf("decoded %d frames for %d timestamps", decoded, len(times))
 		}
 		return nil
 	})
 	signals[0].mad, signals[0].jump = 0, false
-	return signals, err
+	return signals, count, err
 }
 
 func measureFrame(at float64, cur, prev, older []byte) frameSignal {
@@ -198,13 +211,14 @@ func held(holds []Hold, start, end float64) bool {
 	return false
 }
 
-func (r *StoryReports) runFrames(file *os.File, stream int, times []float64, fps, duration float64, o FrameOptions, target *sheetTarget) (failures []error) {
-	s, err := analyseFrames(file, stream, times)
+func (r *Report) runFrames(file *os.File, stream int, times []float64, duration float64, o FrameOptions, target *sheetTarget) (failures []error) {
+	s, decoded, err := analyseFrames(file, stream, times)
+	r.FrameCounts.Decoded = decoded
 	if err != nil {
 		return []error{err}
 	}
 	if o.Cadence {
-		r.Cadence = judgeCadence(s, fps, duration, o)
+		r.Cadence = judgeCadence(s, r.FPS, duration, o)
 		failures = append(failures, storyFailure("cadence", r.Cadence.Problems))
 	}
 	if o.Seams || target != nil {
@@ -217,8 +231,12 @@ func (r *StoryReports) runFrames(file *os.File, stream int, times []float64, fps
 			r.Seams = seams
 			failures = append(failures, storyFailure("seams", seams.Problems))
 		}
+		r.DeclaredEdits, err = resolveEdits(o.Edits, times, seams.HardCuts)
+		if err != nil {
+			return append(failures, err)
+		}
 		if target != nil {
-			strip := planStrip(o.Strip, seams, duration)
+			strip := planStrip(o.Strip, seams, duration, r.DeclaredEdits, times)
 			if err := target.writeStrip(file, stream, times, strip); err != nil {
 				failures = append(failures, fmt.Errorf("seam strip: %w", err))
 			} else {

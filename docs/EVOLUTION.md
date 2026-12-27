@@ -1,5 +1,31 @@
 # Growing With Newer AI Models & Agents
 
+## v0.19.0
+
+Three field-tested additions and two deliberate exclusions, weighed in
+[Decision 0006](decisions/0006-base-floor-preflight-and-video-evidence.md):
+
+- **`waypost verify --preflight --base REF`** previews the CI base floor
+  locally against committed `HEAD` without running project commands, writing
+  work state, or issuing a verification receipt. It shares the same preparation
+  pipeline as `--mode ci`, reports `clear`, `blocked` or `incomplete`, groups
+  the exact base/head command union (flagging modified checks that CI runs
+  twice), warns when the base branch is ahead, and names the unrun companion
+  gates (`waypost sync --check` and `waypost-ui static --base-ref`).
+- **Honest frame counts in `waypost video check`.** Reports separate
+  `frame_counts` (`reported`, `timestamps`, `decoded`, `sheet_expected`,
+  `sheet_decoded`) and `contact_sheet.requested_frames`. A sampled contact
+  sheet whose video stream comes up two or more frames short fails before
+  publishing instead of writing a truncated sheet.
+- **Declared edit points (`--edit-at SECONDS`).** Repeatable flag with
+  `--check-seams` or `--seam-strip` that resolves known splices onto the
+  presentation clock, reserves `--seam-strip` rows for every declared edit
+  first, and records whether automatic cut detection matched them without
+  altering thresholds or suppressing faults.
+- **Not built:** passive pre-commission records (kept in project checks or
+  shared media skills) and scoped UI token-source approvals (deferred because
+  neither an in-PR digest nor a one-time purity check holds across later PRs).
+
 ## v0.18.0
 
 To inspect the instant a foot lands or a cut changes, run

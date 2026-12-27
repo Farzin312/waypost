@@ -88,6 +88,19 @@ the requirements you know:
 - `--require-audio` proves that a track exists, not that it can be heard.
 - `--json`, or `--format json`, prints the full report.
 
+The JSON `frame_counts` object includes only the counts available for this run.
+Waypost excludes streams with `nb_frames` of 0 or 1 as empty or still.
+For the selected video stream, `reported` gives its positive integer
+`nb_frames`, when available. A difference between this metadata and the
+decoded count alone does not fail the check. Waypost never estimates a
+count from frame rate and duration.
+
+When Waypost scans the presentation clock, `timestamps` counts the times it
+read. For seams, cadence or a seam strip, `decoded` counts complete source
+frames. If ffmpeg never starts, Waypost omits `decoded`. If it starts but
+returns no complete frames, `decoded` is 0. A mismatch between `timestamps`
+and `decoded` fails the check and the report keeps both counts.
+
 ### Choose a profile
 
 ```sh
@@ -143,6 +156,7 @@ then declare the hold with that reason.
 
 ```sh
 waypost video check edit.mp4 --check-seams --check-cadence --seam-strip joins.png
+waypost video check edit.mp4 --edit-at 2.5 --edit-at 7.125 --seam-strip splices.png
 ```
 
 These checks use source frames and their presentation times. The scan accepts
@@ -164,12 +178,31 @@ faults with the first affected time and the number of frames.
 - `--allow-hold START-END:REASON` covers a flash, dead frame or stutter within
   the declared span. Check deliberate strobes and rapid cuts in playback.
   These measurements cannot certify flash safety.
+- `--edit-at SECONDS` marks a splice to inspect with `--check-seams` or
+  `--seam-strip`. Use it when two shots look alike enough that the detector
+  might miss the join. It leaves cut detection, shot boundaries and fault
+  thresholds unchanged. A missed cut is informational. A fault still fails
+  `--check-seams`.
 - `--seam-strip PATH` works independently or alongside the checks. Each row
-  shows 0.125 s before, at and 0.125 s after a hard cut, sliver or flash,
-  clamped to the film. Labels show seconds to three decimal places. The
-  first 32 distinct times fit. The report notes any truncation. With no
-  events it says `seams=0, no seam strip written` and leaves the path
-  untouched. The same file types and path rules apply as for a contact sheet.
+  shows 0.125 s before, at and 0.125 s after a declared edit, hard cut or
+  fault, clamped to the film. Labels show seconds to three decimal places.
+  Declared edits get rows first and share a row with matching cuts. A fault
+  shares that row only if it falls on the same source frame as the edit.
+  The earliest remaining detections fill the strip up to 32 rows. Rows appear
+  in time order and the report notes any omissions. With no events it says
+  `seams=0, no seam strip written` and leaves the path untouched. The same
+  file types and path rules apply as for a contact sheet.
+
+You can give up to 32 distinct `--edit-at` times, measured from the first
+picture. Waypost picks the first frame at or after each time, allowing up
+to 0.5 ms for timestamps rounded to milliseconds. This allowance stays
+below half the gap to the nearest adjacent frame. The chosen frame must
+have a predecessor. Times beyond the last frame's allowance fail.
+Requests that land on the same frame
+share one entry in `declared_edits`, with the earliest `requested_seconds`,
+the zero-based `index` and the frame's `time_seconds`. If the detector found
+a hard cut within 1/24 s of that frame, `detected_cut_seconds` gives the
+nearest one.
 
 ### Measure the mix
 
@@ -246,6 +279,21 @@ refused, and so is a folder reached through one, except a system link such as `/
 A sheet shows order, framing and continuity,
 not timing or sound, so still play the film.
 
+In JSON, `contact_sheet.requested_frames` counts the planned tiles after
+clipping the range and applying the 96-tile limit. `contact_sheet.frames`
+counts the tiles written. Waypost records `frame_counts.sheet_expected` once
+it knows the requested count, even for a source range past the last frame.
+It records `frame_counts.sheet_decoded` only if ffmpeg starts, counting
+complete tiles even if decoding fails or returns zero tiles. If the timestamp
+scan for `--sheet-frames` fails, Waypost omits both sheet counts.
+
+If a sampled sheet falls one tile short, Waypost writes it and reports the
+shortfall and last tile time. Two or more missing tiles fail the check and
+leave the file untouched when the video stream supplied the duration. If
+only the container supplied a duration, sound can outlast the picture, so
+Waypost writes the available tiles and notes the gap. An empty decode
+always fails.
+
 A sampled sheet can miss the hit in a fight, the pose between two keys or the first
 frame after a cut. Ask for that stretch by frame number.
 
@@ -263,6 +311,8 @@ they stay right when the frame rate varies.
   order, to the microsecond. `start_seconds` and `end_seconds` are the times of the first
   and last frame shown. There is no `fps`, because nothing was sampled.
 - It needs `--contact-sheet` and refuses `--sheet-fps` and `--sheet-range`.
+- `requested_frames` counts every frame from `FIRST` through `LAST`. Even one
+  missing frame fails the check and leaves the file untouched.
 - A range that is reversed, longer than 96 frames or past the last frame fails and leaves
   the picture file as it was. For a range past the end, the error names the last
   frame. Split a longer stretch into several sheets.

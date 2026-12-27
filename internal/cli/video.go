@@ -11,7 +11,7 @@ import (
 	"github.com/Farzin312/waypost/internal/video"
 )
 
-const videoUsage = "waypost video check <file> [--profile NAME] [--check-seams] [--seam-strip PATH] [--check-cadence] [--max-dup-frames N] [--check-audio-levels] [--max-true-peak-dbtp DB] [--max-av-drift-sec SECONDS] [--allow-audio-tail-sec SECONDS] [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|readable-hold|mixed-edit|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--check-audio-transitions] [--audio-file PATH] [--allow-silence-hit START-END:REASON]... [--check-cuts] [--max-polarity-flips N] [--allow-cut-jump SECONDS:REASON]... [--voice-manifest PATH] [--max-wpm N] [--min-gap-sec SECONDS] [--max-pitch-jump-hz HZ] [--contact-sheet PATH] [--sheet-fps N] [--sheet-range START-END] [--sheet-frames FIRST-LAST] [--format text|json] [--json]"
+const videoUsage = "waypost video check <file> [--profile NAME] [--check-seams] [--seam-strip PATH] [--edit-at SECONDS]... [--check-cadence] [--max-dup-frames N] [--check-audio-levels] [--max-true-peak-dbtp DB] [--max-av-drift-sec SECONDS] [--allow-audio-tail-sec SECONDS] [--size WIDTHxHEIGHT] [--fps RATE] [--duration SECONDS] [--require-audio] [--require-motion] [--motion-mode any|animated|documentary|readable-hold|mixed-edit|still-ok] [--min-animated-ratio 0-1] [--max-still-sec SECONDS] [--allow-hold START-END:REASON]... [--check-audio-transitions] [--audio-file PATH] [--allow-silence-hit START-END:REASON]... [--check-cuts] [--max-polarity-flips N] [--allow-cut-jump SECONDS:REASON]... [--voice-manifest PATH] [--max-wpm N] [--min-gap-sec SECONDS] [--max-pitch-jump-hz HZ] [--contact-sheet PATH] [--sheet-fps N] [--sheet-range START-END] [--sheet-frames FIRST-LAST] [--format text|json] [--json]"
 
 func runVideo(args []string, w io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") ||
@@ -20,6 +20,7 @@ func runVideo(args []string, w io.Writer) error {
 		fmt.Fprintln(w, "Checks metadata by default. Requires ffprobe with fd support. Checks encoded size, exact average FPS (decimal or fraction), and exact video duration (container duration if absent).")
 		fmt.Fprintln(w, "--profile selects defaults for "+profileNames+". Explicit flags override them, including --check-seams=false. Profiles check levels when sound is present.")
 		fmt.Fprintln(w, "--check-seams finds trim slivers, flash frames and aspect bar changes. --seam-strip writes up to 32 rows of before, at and after frames. --check-cadence finds dead frames, stutter (4 frames below 29.97 fps, 3 otherwise) and flicker.")
+		fmt.Fprintln(w, "With --check-seams or --seam-strip, repeat --edit-at SECONDS to inspect up to 32 splices from the first frame. This adds inspection points without changing detection sensitivity or excusing faults.")
 		fmt.Fprintln(w, "--check-audio-levels measures LUFS, true peak (limit -1 dBTP) and duration drift (0.25s). --allow-audio-tail-sec extends only the late limit.")
 		fmt.Fprintln(w, "--require-motion (same as --motion-mode animated) also decodes the picture with ffmpeg and fails frozen frames and Ken Burns pans or zooms over a still. animated needs 85% independent motion and no still over 3s; documentary needs 70% and 6s. --allow-hold declares an intentional still with a written reason and can repeat. any and still-ok leave motion unchecked.")
 		fmt.Fprintln(w, "Layered 2.5D parallax and effects over a still can pass. Log each shot's source and watch the cut.")
@@ -341,6 +342,15 @@ func writeVideoStory(w io.Writer, r video.StoryReports) error {
 	}
 	if s := r.Seams; s != nil {
 		section(s.Status, "seams", fmt.Sprintf("hard_cuts=%d faults=%d", len(s.HardCuts), len(s.Problems)), s.Problems)
+	}
+	if len(r.DeclaredEdits) > 0 {
+		detected := 0
+		for _, edit := range r.DeclaredEdits {
+			if edit.DetectedCut != nil {
+				detected++
+			}
+		}
+		fmt.Fprintf(&b, "INFO declared edits: count=%d detected=%d\n", len(r.DeclaredEdits), detected)
 	}
 	if c := r.Cadence; c != nil {
 		section(c.Status, "cadence", fmt.Sprintf("frames=%d max_dup_frames=%d faults=%d", c.Frames, c.MaxDup, len(c.Problems)), c.Problems)

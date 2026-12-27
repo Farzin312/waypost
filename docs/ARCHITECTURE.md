@@ -1,4 +1,4 @@
-# Waypost Architecture (v1 Contract · CLI v0.18.0)
+# Waypost Architecture (v1 Contract · CLI v0.19.0)
 
 Waypost is a single-binary, pure-Go (`CGO_ENABLED=0`) control plane for repositories that AI agents work in. It replaces vendored per-repository delivery scripts and long passive Markdown rules with small, deterministic, offline-first primitives:
 
@@ -7,7 +7,7 @@ Waypost is a single-binary, pure-Go (`CGO_ENABLED=0`) control plane for reposito
 3. **Skill, agent and guard governance, plus optional UI and video checks** (`waypost skills`, `waypost guard`, `waypost ui`, `waypost video`)
 4. **Fail-closed verification with provenance receipts** (`waypost verify` → `receipt.v1.json`)
 
-## Surface and modularity (v0.18.0)
+## Surface and modularity (v0.19.0)
 
 Waypost keeps the v1 schema contract (`schema_version: "1"`, `resolver_version: "1"`) and grows through pure-Go internal packages whose boundaries it checks on itself.
 
@@ -52,7 +52,7 @@ To stay fast, deterministic, vendor-neutral and verifiable offline in CI, core d
 
 Passive Markdown rules fail under long context and agent drift, and **a pull request can modify `.waypost.yaml`, `.waypost.lock`, check scripts or CI workflows**. Waypost defends against accidental and adversarial weakening with five rules:
 
-1. **Base-branch policy floor (`--mode ci`):** Waypost reads `git show <base>:.waypost.yaml` and compares required checks and `trust_paths` with the pull request head. If a pull request removes a required check or downgrades `required: true` to `false`, Waypost records a `tampering_finding`, restores the check from the base floor and escalates to full verification. Boundaries work the same way: a new `depends_on` between existing components counts only once the base branch declares it, so land that policy change first.
+1. **Base-branch policy floor (`--mode ci` and `--preflight`):** Waypost reads `git show <base>:.waypost.yaml` and compares required checks and `trust_paths` with the pull request head. If a pull request removes a required check or downgrades `required: true` to `false`, Waypost records a `tampering_finding`, restores the check from the base floor and escalates to full verification. Boundaries work the same way: a new `depends_on` between existing components counts only once the base branch declares it, so land that policy change first. Run `waypost verify --preflight --base REF` before pushing to inspect all static base-floor blockers and the exact base/head command union without running project tests or issuing a receipt.
 2. **Both sides of renames and deletions:** Diff evaluation uses `git diff -M --name-status` and inspects both `old_path` and `new_path` on renames and copies, as well as deletions, so a pull request cannot move a file out of a trust boundary to avoid its checks.
 3. **Fail-closed escalation:** Unmapped changed paths (when `fail_closed_on_unmapped: true`), a missing merge base, and edits to `.waypost.yaml`, `.waypost.lock`, `.github/workflows/**`, `trust_paths` or any instruction file escalate to full verification.
 4. **No local overrides in CI:** `.waypost.local.yaml` is gitignored and ignored in `--mode ci` (`local_override_ignored: true` in the receipt).
@@ -68,4 +68,4 @@ Target applications stay in whatever language fits their domain: TypeScript and 
 
 ## Independent versioning for clean rollback
 
-`cli_version`, `schema_version` and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock` and `receipt.v1.json`. CLI releases such as `v0.18.0` keep `schema_version: "1"` and `resolver_version: "1"`, and every released embedded preset stays byte-immutable (`1.0.0` to `1.7.0`), so existing locks remain valid and `git revert` restores the previous verified state.
+`cli_version`, `schema_version` and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock` and `receipt.v1.json`. CLI releases such as `v0.19.0` keep `schema_version: "1"` and `resolver_version: "1"`, and every released embedded preset stays byte-immutable (`1.0.0` to `1.7.0`), so existing locks remain valid and `git revert` restores the previous verified state.

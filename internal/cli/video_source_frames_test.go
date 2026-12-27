@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -149,6 +150,11 @@ func TestVideoSourceFrameSheet(t *testing.T) {
 			for _, span := range test.spans {
 				path := filepath.Join(t.TempDir(), "sheet.png")
 				r := storyCheck(t, "", test.film, "--contact-sheet", path, "--sheet-frames", fmt.Sprintf("%d-%d", span[0], span[1]))
+				count := span[1] - span[0] + 1
+				checkSheetCounts(t, r, count, count)
+				if c := r.FrameCounts; c.Timestamps == nil || *c.Timestamps != len(times) || c.Decoded != nil {
+					t.Fatalf("source counts %+v", c)
+				}
 				checkSourceSheet(t, path, r.Sheet, span[0], span[1], times)
 			}
 		})
@@ -187,6 +193,8 @@ func TestVideoSourceFrameSheet(t *testing.T) {
 		alone := storyCheck(t, "cadence", ntsc, "--check-cadence", "--max-dup-frames", "2", "--check-seams", "--seam-strip", strip)
 		both := storyCheck(t, "cadence", ntsc, "--check-cadence", "--max-dup-frames", "2", "--check-seams", "--seam-strip", strip, "--contact-sheet", path, "--sheet-frames", "2-9")
 		checkSourceSheet(t, path, both.Sheet, 2, 9, sourceTimes(t, ntsc))
+		checkSheetCounts(t, both, 8, 8)
+		both.FrameCounts.SheetExpected, both.FrameCounts.SheetDecoded = nil, nil
 		both.Sheet = nil
 		if !reflect.DeepEqual(alone, both) {
 			t.Errorf("the sheet changed another verdict:\n%+v\n%+v", alone, both)
@@ -210,8 +218,8 @@ func TestVideoSourceFrameSheet(t *testing.T) {
 		mustWriteFile(t, kept, "kept")
 		for _, span := range []string{"119-120", "120-120", "500-510"} {
 			for _, path := range []string{kept, fresh} {
-				if r := storyCheck(t, "last frame is 119", ntsc, "--contact-sheet", path, "--sheet-frames", span); r.Sheet != nil {
-					t.Errorf("%s reports %+v", span, r.Sheet)
+				if r := storyCheck(t, "last frame is 119", ntsc, "--contact-sheet", path, "--sheet-frames", span); r.Sheet != nil || r.FrameCounts.SheetDecoded != nil {
+					t.Errorf("%s reports %+v, counts %+v", span, r.Sheet, r.FrameCounts)
 				}
 			}
 		}
@@ -248,4 +256,81 @@ func TestVideoSourceFrameSheet(t *testing.T) {
 			t.Error(err, sampled.String())
 		}
 	})
+}
+
+// Feed ffmpeg a different length of the same picture. This exercises a clean
+// EOF before or after the last timestamp without relying on a corrupt codec.
+func TestVideoDecodeCounts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX ffmpeg shim")
+	}
+	media := motionMedia(t)
+	clip := func(name, duration string) string {
+		return media(name+".mp4", "-f", "lavfi", "-i", "color=gray:s=64x48:r=10:d="+duration)
+	}
+	one, two, film, four := clip("one", "1"), clip("two", "2"), clip("three", "3"), clip("four", "4")
+	c := storyCheck(t, "", film).FrameCounts
+	if c == nil || c.Reported == nil || *c.Reported != 30 || c.Timestamps != nil || c.Decoded != nil || c.SheetExpected != nil || c.SheetDecoded != nil {
+		t.Fatalf("metadata counts %+v", c)
+	}
+	dir := t.TempDir()
+	real, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shim := filepath.Join(dir, "ffmpeg")
+	mustWriteFile(t, shim, "#!/bin/sh\nexec \"$REAL_FFMPEG\" \"$@\" < \"$PICTURE\"\n")
+	if err := os.Chmod(shim, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REAL_FFMPEG", real)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, tc := range []struct {
+		picture, failure string
+		frames           int
+	}{{film, "", 30}, {one, "read 10 of 30 timestamped frames", 10}, {four, "decoded 40 frames for 30 timestamps", 40}} {
+		t.Setenv("PICTURE", tc.picture)
+		r := storyCheck(t, tc.failure, film, "--check-cadence")
+		c := r.FrameCounts
+		if c == nil || c.Reported == nil || *c.Reported != 30 || c.Timestamps == nil || *c.Timestamps != 30 || c.Decoded == nil || *c.Decoded != tc.frames {
+			t.Fatalf("want 30 timestamps and %d decoded, got %+v", tc.frames, c)
+		}
+		if tc.failure == "" && r.Cadence.Frames != 30 || tc.failure != "" && r.Cadence != nil {
+			t.Fatal(r.Cadence)
+		}
+	}
+	t.Setenv("PICTURE", two)
+	path := filepath.Join(dir, "sheet.png")
+	r := storyCheck(t, "", film, "--contact-sheet", path)
+	checkSheetCounts(t, r, 3, 2)
+	if r.Sheet == nil || r.Sheet.Note != "decoded 2 of 3 requested frames; last tile at 1.00s" {
+		t.Fatal(r.Sheet)
+	}
+	readSheet(t, path, "png")
+	t.Setenv("PICTURE", one)
+	mustWriteFile(t, path, "kept")
+	for _, tc := range []struct {
+		span, failure     string
+		expected, decoded int
+	}{
+		{"", "decoded 1 of 3 requested frames", 3, 1},
+		{"8-10", "decoded 2 of 3 source frames", 3, 2},
+		{"12-13", "no complete video frame", 2, 0},
+	} {
+		for _, output := range []string{path, filepath.Join(dir, "fresh.png")} {
+			args := []string{film, "--contact-sheet", output}
+			if tc.span != "" {
+				args = append(args, "--sheet-frames", tc.span)
+			}
+			r := storyCheck(t, tc.failure, args...)
+			checkSheetCounts(t, r, tc.expected, tc.decoded)
+			if r.Sheet != nil || r.DurationSource != "video" {
+				t.Fatalf("unexpected sheet or duration source: %+v", r)
+			}
+			data, err := os.ReadFile(output)
+			if output == path && (err != nil || string(data) != "kept") || output != path && !os.IsNotExist(err) {
+				t.Fatalf("failed sheet changed %s: %v", output, err)
+			}
+		}
+	}
 }

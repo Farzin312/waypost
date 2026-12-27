@@ -41,15 +41,17 @@ func ParseFrameRange(value string) (*FrameRange, error) {
 
 // writeSourceSheet draws every frame of the range once, with nothing sampled,
 // repeated or left out. times is the presentation clock from frameTimes.
-func (target *sheetTarget) writeSourceSheet(file *os.File, stream int, times []float64, options SheetOptions) (*SheetReport, error) {
+func (target *sheetTarget) writeSourceSheet(file *os.File, stream int, times []float64, options SheetOptions, counts *FrameCounts) (*SheetReport, error) {
 	first, last := options.Frames.First, options.Frames.Last
 	if first < 0 || last < first || last-first >= sheetMost {
 		return nil, errors.New("contact sheet: invalid source frame range")
 	}
+	count := last - first + 1
+	counts.SheetExpected = &count
 	if last >= len(times) {
 		return nil, fmt.Errorf("contact sheet: --sheet-frames %d-%d goes past the end, the last frame is %d", first, last, len(times)-1)
 	}
-	r := &SheetReport{Path: options.Path, Frames: last - first + 1, Start: microseconds(times[first]), End: microseconds(times[last])}
+	r := &SheetReport{Path: options.Path, Frames: count, RequestedFrames: count, Start: microseconds(times[first]), End: microseconds(times[last])}
 	labels := make([]string, r.Frames)
 	for i := range labels {
 		at := microseconds(times[first+i])
@@ -68,6 +70,7 @@ func (target *sheetTarget) writeSourceSheet(file *os.File, stream int, times []f
 		"-vf", filter, "-fps_mode", "passthrough", "-frames:v", strconv.Itoa(r.Frames), "-c:v", "ppm", "-f", "image2pipe",
 	}, func(out io.Reader) (err error) {
 		tiles, err = readTiles(out, r.Frames)
+		counts.SheetDecoded = new(len(tiles))
 		return err
 	})
 	if err != nil {

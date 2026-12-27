@@ -25,6 +25,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	receiptPath := fs.String("receipt", "", "optional path to write receipt.v1.json")
 	markdownPath := fs.String("markdown", "", "optional path to write PR Markdown summary")
 	format := fs.String("format", "text", "output format: text or json")
+	preflight := fs.Bool("preflight", false, "report what the CI base floor would refuse or run, without running it (needs --base)")
 	if err := parseCommandFlags(fs, args, stdout); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -37,15 +38,29 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "waypost verify: unexpected argument %q\n", fs.Arg(0))
 		return 2
 	}
+	if preflightSwallowed(fs, args) {
+		fmt.Fprintln(stderr, "waypost verify: --preflight was consumed as the value of another flag; --base REF requires a value (is the variable that holds it empty?)")
+		return 2
+	}
 	if *jobs < 1 || (*format != "text" && *format != "json") {
 		fmt.Fprintln(stderr, "waypost verify: jobs must be positive and format must be text or json")
 		return 2
+	}
+	if *preflight {
+		if err := checkPreflightFlags(fs, *base); err != nil {
+			fmt.Fprintf(stderr, "waypost verify: %v\n", err)
+			return 2
+		}
 	}
 
 	absDir, err := filepath.Abs(*dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "waypost verify: %v\n", err)
 		return 1
+	}
+
+	if *preflight {
+		return runVerifyPreflight(absDir, verify.Options{Base: *base, Frozen: *frozen, All: *all, Offline: *offline}, *format, stdout, stderr)
 	}
 
 	rec, err := verify.Run(absDir, verify.Options{

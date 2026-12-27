@@ -23,8 +23,19 @@ type Report struct {
 	MotionChecked  bool    `json:"motion_checked"`
 	Error          string  `json:"error,omitempty"`
 
-	Motion *MotionReport `json:"motion,omitempty"`
+	FrameCounts *FrameCounts  `json:"frame_counts,omitempty"`
+	Motion      *MotionReport `json:"motion,omitempty"`
 	StoryReports
+}
+
+// FrameCounts separates stream metadata, source frames and sheet tiles.
+// A nil count means that measurement was not made.
+type FrameCounts struct {
+	Reported      *int `json:"reported,omitempty"`
+	Timestamps    *int `json:"timestamps,omitempty"`
+	Decoded       *int `json:"decoded,omitempty"`
+	SheetExpected *int `json:"sheet_expected,omitempty"`
+	SheetDecoded  *int `json:"sheet_decoded,omitempty"`
 }
 
 // Expectation is the metadata the caller requires. A zero field accepts any value.
@@ -39,6 +50,9 @@ type Expectation struct {
 func Inspect(path string, want Expectation, checks Checks) (Report, error) {
 	r := Report{File: path, Status: "PASS"}
 	err := r.inspect(want, checks)
+	if r.FrameCounts != nil && *r.FrameCounts == (FrameCounts{}) {
+		r.FrameCounts = nil
+	}
 	if err != nil {
 		r.Status, r.Error = "FAIL", err.Error()
 	}
@@ -68,7 +82,7 @@ func (r *Report) inspect(want Expectation, checks Checks) error {
 		failures = append(failures, err)
 	}
 	// Run every requested check, so one run lists everything to fix.
-	return joinFailures(append(failures, r.StoryReports.run(r.File, file, probe, stream, r.Duration, r.FPS, checks)...))
+	return joinFailures(append(failures, r.run(file, probe, stream, checks)...))
 }
 
 // Checks holds the opt-in checks; a nil one does not run. Motion asks whether the
@@ -88,6 +102,7 @@ type Checks struct {
 
 // StoryReports holds the result of each story check that ran.
 type StoryReports struct {
+	DeclaredEdits    []DeclaredEdit `json:"declared_edits,omitempty"`
 	Seams            *SeamReport    `json:"seams,omitempty"`
 	Cadence          *CadenceReport `json:"cadence,omitempty"`
 	Strip            *StripReport   `json:"seam_strip,omitempty"`
@@ -98,7 +113,7 @@ type StoryReports struct {
 	Sheet            *SheetReport   `json:"contact_sheet,omitempty"`
 }
 
-func (r *StoryReports) run(path string, file *os.File, probe videoProbe, stream int, duration, fps float64, checks Checks) (failures []error) {
+func (r *Report) run(file *os.File, probe videoProbe, stream int, checks Checks) (failures []error) {
 	var err error
 	// Refuse an unusable target before scanning every presentation time.
 	var sheet, strip *sheetTarget
@@ -125,13 +140,15 @@ func (r *StoryReports) run(path string, file *os.File, probe videoProbe, stream 
 	// When only the container has a duration, a longer audio tail can hide
 	// its own drift. Measure the end of picture independently.
 	var times []float64
-	length := duration
-	fromContainer := probe.Streams[stream].Duration == "" || probe.Streams[stream].Duration == "N/A"
+	length := r.Duration
+	fromContainer := r.DurationSource == "container"
 	sourceSheet := sheet != nil && checks.Sheet.Frames != nil
 	if checks.Frames != nil || sourceSheet || fromContainer && checks.Levels != nil && (!checks.Levels.IfPresent || checks.audioPath() != "" || hasAudio(probe)) {
 		var measured float64
-		times, measured, err = frameTimes(file, stream, fps)
+		times, measured, err = frameTimes(file, stream, r.FPS)
+		r.FrameCounts.Timestamps = new(len(times))
 		if err != nil {
+			times = nil // never judge frames against a partial clock
 			failures = append(failures, err)
 			if fromContainer {
 				checks.Levels = nil
@@ -141,26 +158,26 @@ func (r *StoryReports) run(path string, file *os.File, probe videoProbe, stream 
 		}
 	}
 	if checks.Audio != nil || checks.Levels != nil {
-		failures = append(failures, r.runSound(path, file, probe, length, checks)...)
+		failures = append(failures, r.runSound(r.File, file, probe, length, checks)...)
 	}
 	if checks.Cuts != nil {
 		r.Cuts, err = checkCuts(file, stream, *checks.Cuts)
 		failures = append(failures, err)
 	}
 	if checks.Frames != nil && len(times) > 0 {
-		failures = append(failures, r.runFrames(file, stream, times, fps, length, *checks.Frames, strip)...)
+		failures = append(failures, r.runFrames(file, stream, times, length, *checks.Frames, strip)...)
 	}
 	if checks.Voice != nil {
-		r.Voice, err = checkVoice(path, *checks.Voice)
+		r.Voice, err = checkVoice(r.File, *checks.Voice)
 		failures = append(failures, err)
 	}
 	switch {
 	case sheet == nil:
 	case !sourceSheet:
-		r.Sheet, err = sheet.writeSheet(file, stream, duration, *checks.Sheet)
+		r.Sheet, err = sheet.writeSheet(file, stream, r.Duration, r.DurationSource, *checks.Sheet, r.FrameCounts)
 		failures = append(failures, err)
 	case len(times) > 0: // without times the failure is already listed
-		r.Sheet, err = sheet.writeSourceSheet(file, stream, times, *checks.Sheet)
+		r.Sheet, err = sheet.writeSourceSheet(file, stream, times, *checks.Sheet, r.FrameCounts)
 		failures = append(failures, err)
 	}
 	return failures

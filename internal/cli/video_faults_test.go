@@ -226,10 +226,18 @@ func TestVideoStripLimitAndTiming(t *testing.T) {
 	if size := readSheet(t, out, "jpeg").Bounds().Size(); size != image.Pt(3*(sheetTile+sheetGap), 32*(160+sheetLabel)) {
 		t.Fatal(size)
 	}
+	r = storyCheck(t, "", many, "--seam-strip", out, "--edit-at", "8.875")
+	if r.Strip.Seams != 36 || r.Strip.Frames != 96 || r.Strip.Times[94] != 8.875 || r.Strip.Times[91] != 7.75 ||
+		!strings.Contains(r.Strip.Note, "kept 1 declared edit") || !strings.Contains(r.Strip.Note, "omitted 4 detected seam") {
+		t.Fatalf("late edit missing: %+v", r.Strip)
+	}
+	if got := readTime(readSheet(t, out, "jpeg"), image.Pt(sheetTile+2*sheetGap, 31*(160+sheetLabel)+sheetGap)); got != "8.875" {
+		t.Fatalf("last row centred on %q", got)
+	}
 	// A gap in the presentation clock moves the flash away from frame_number / average_rate.
 	vfr := media("vfr.mkv", "-f", "lavfi", "-i", "nullsrc=s=200x100:r=24:d=2,geq=lum='if(eq(N,24),235,110)':cb=128:cr=128", "-vf", "setpts='PTS+if(gte(N,12),12,0)'", "-fps_mode", "passthrough", "-c:v", "ffv1")
-	r = storyCheck(t, "white flash", vfr, "--check-seams", "--seam-strip", out)
-	if r.Strip.Times[1] != 1.5 {
+	r = storyCheck(t, "white flash", vfr, "--check-seams", "--seam-strip", out, "--edit-at", "1.49")
+	if len(r.DeclaredEdits) != 1 || r.DeclaredEdits[0].Index != 24 || r.Strip.Seams != 1 || r.Strip.Times[1] != 1.5 {
 		t.Fatal(r.Strip)
 	}
 }
@@ -268,4 +276,77 @@ func TestVideoSheetAliases(t *testing.T) {
 	storyCheck(t, "", film, "--seam-strip", "other/same.png", "--contact-sheet", "same.png")
 	readSheet(t, "other/same.png", "png")
 	readSheet(t, "same.png", "png")
+}
+
+func TestVideoDeclaredSplice(t *testing.T) {
+	film := faultClip(t)("subtle", 24, "if(lt(N,24),110,115)")
+	path := filepath.Join(t.TempDir(), "splice.png")
+	r := storyCheck(t, "", film, "--check-seams", "--edit-at", "0.99", "--seam-strip", path)
+	if len(r.DeclaredEdits) != 1 || r.DeclaredEdits[0].Requested != .99 || r.DeclaredEdits[0].Index != 24 ||
+		r.DeclaredEdits[0].Time != 1 || r.DeclaredEdits[0].DetectedCut != nil {
+		t.Fatalf("declared edits %+v", r.DeclaredEdits)
+	}
+	if len(r.Seams.HardCuts) != 0 || r.Strip == nil || r.Strip.Seams != 1 || r.Strip.Frames != 3 || r.Strip.Times[1] != 1 {
+		t.Fatalf("seams %+v, strip %+v", r.Seams, r.Strip)
+	}
+	readSheet(t, path, "png")
+}
+
+func TestVideoDeclaredCut(t *testing.T) {
+	film := faultClip(t)("splice", 60, "if(lt(N,60),55,180)")
+	path := filepath.Join(t.TempDir(), "splice.png")
+	r := storyCheck(t, "", film, "--profile", "painted-cinema", "--motion-mode", "any",
+		"--seam-strip", path, "--edit-at", "1.01", "--edit-at", "1.01", "--edit-at", "1.005")
+	if len(r.DeclaredEdits) != 1 || len(r.Seams.HardCuts) != 1 || r.Seams.HardCuts[0] != 1 ||
+		len(r.Cuts.HardCuts) != 1 || r.Strip.Seams != 1 || r.Strip.Frames != 3 {
+		t.Fatalf("edits %+v, cuts %+v, seams %+v, strip %+v", r.DeclaredEdits, r.Cuts, r.Seams, r.Strip)
+	}
+	edit := r.DeclaredEdits[0]
+	if edit.Requested != 1.005 || edit.Index != 61 || edit.Time != 1.017 || edit.DetectedCut == nil || *edit.DetectedCut != 1 || r.Strip.Times[1] != edit.Time {
+		t.Fatalf("edit %+v, strip %+v", edit, r.Strip)
+	}
+	var text bytes.Buffer
+	if err := runVideo([]string{"check", film, "--check-seams", "--edit-at", "1", "--edit-at", ".5"}, &text); err != nil ||
+		!strings.Contains(text.String(), "INFO declared edits: count=2 detected=1") {
+		t.Fatal(text.String(), err)
+	}
+	r = storyCheck(t, "", film, "--seam-strip", path, "--check-seams=false", "--edit-at", "1")
+	if r.Seams != nil || len(r.DeclaredEdits) != 1 || r.DeclaredEdits[0].DetectedCut == nil || r.Strip.Seams != 1 {
+		t.Fatalf("strip only: %+v", r)
+	}
+	mustWriteFile(t, path, "kept")
+	r = storyCheck(t, "past the last frame", film, "--seam-strip", path, "--edit-at", "1.999")
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != "kept" || r.Strip != nil {
+		t.Fatalf("invalid request changed the strip: %v, %+v", err, r.Strip)
+	}
+}
+
+func TestVideoEditInputs(t *testing.T) {
+	many := "--check-seams"
+	for i := 1; i <= 33; i++ {
+		many += fmt.Sprintf(" --edit-at %d", i)
+	}
+	for flags, why := range map[string]string{
+		"--edit-at 1":              "needs --check-seams or --seam-strip",
+		"--check-cuts --edit-at 1": "needs --check-seams or --seam-strip",
+		"--profile painted-cinema --check-seams=false --edit-at 1": "needs --check-seams or --seam-strip",
+		"--check-seams --edit-at 0":                                "positive seconds",
+		"--check-seams --edit-at -1":                               "positive seconds",
+		"--check-seams --edit-at NaN":                              "positive seconds",
+		"--check-seams --edit-at 1e2":                              "positive seconds",
+		many:                                                       "at most 32 distinct",
+	} {
+		err := runVideo(append([]string{"check", "missing.mp4"}, strings.Fields(flags)...), io.Discard)
+		if err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: got %v, want %q", flags, err, why)
+		}
+	}
+}
+
+func TestVideoStripKeepsSliverAtDeclaredExit(t *testing.T) {
+	film := faultClip(t)("sliver", 30, "if(lt(N,30),75,if(eq(N,30),200,110))")
+	r := storyCheck(t, "orphan trim sliver", film, "--check-seams", "--edit-at", "1.033", "--seam-strip", filepath.Join(t.TempDir(), "strip.png"))
+	if r.Strip == nil || r.Strip.Frames != 6 || r.Strip.Times[1] != 1 || r.Strip.Times[4] != 1.033 {
+		t.Fatalf("strip %+v, seams %+v", r.Strip, r.Seams)
+	}
 }
