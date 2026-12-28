@@ -14,6 +14,9 @@ const preparationPointer = "- In this project only, infer flags from the brief a
 // Refresh this exact generated line only inside the managed block.
 const previousPreparationPointer = "- In this project only, choose flags from the brief and run `waypost prepare --apply` once before a new build, major phase, first UI or tooling change. Use `--ui on` for a planned interface, `--story` for narrative, `--episode slug` for video and `--ci` for new GitHub CI. Review tools, skills and checks with `waypost doctor`. Skip setup for routine fixes, questions and planning."
 
+const previousContextPointer = "- Run `waypost context --changed` to orient and resume work."
+const contextPointer = "- Resume with `waypost context --changed`. Before edits, run `waypost skills route --brief PATH...` for relevant skills and past failures. When uncertain, consult current primary sources using public terms, then test the claim locally."
+
 const skillsPointer = "- When a mistake recurs, record it in `waypost outcomes` until a type, test or check catches it. If only judgement can, correct the line in the skill or agent that allowed it instead of adding one. Run `waypost skills --changed` before and after."
 
 // Lines that earlier releases generated. Only these exact ones are refreshed.
@@ -33,7 +36,7 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 		"## Waypost Contract",
 		"",
 		preparationPointer,
-		"- Run `waypost context --changed` to orient and resume work.",
+		contextPointer,
 		"- Use `waypost spec --component ID` and `waypost history` for contracts, changes and possible reuse. Create an original when it better fits the brief.",
 		"- Inspect architecture with `waypost graph` and reconcile policy with `waypost sync --apply`.",
 		skillsPointer,
@@ -77,6 +80,7 @@ func planAgentsPointer(repo string, preserve bool) (string, []repowrite.Mutation
 			}
 			body += preparationPointer + eol
 		}
+		body = strings.Replace(body, eol+previousContextPointer+eol, eol+contextPointer+eol, 1)
 		for _, old := range previousSkillsPointers {
 			body = strings.Replace(body, eol+old+eol, eol+skillsPointer+eol, 1)
 		}

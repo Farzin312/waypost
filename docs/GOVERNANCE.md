@@ -43,7 +43,25 @@ Leave `model` out of the frontmatter, or set it to `inherit`. Any other value is
 
 `waypost skills new ID` previews a canonical skill at `.agents/skills/ID/SKILL.md` with valid frontmatter and a short scaffold, along with its `.waypost.yaml` registration. Add `--apply` to write the file, register it, and refresh `.waypost.lock` in one transaction (`--agent` creates `.agents/agents/ID.md`, `--claude-mirror` adds the relative `.claude/` symlink, and `--kind crutch --review-after YYYY-MM-DD` registers a dated workaround). It starts `on-demand`, so nothing loads it automatically until you add `--trigger auto` with `--paths` or `--components` and explicit `Use when` / `Skip when` bounds.
 
-`waypost skills route PATH...` prints the skills and agents that `context --changed` would surface for those paths, along with why each other definition was left out (on-demand, scope miss, blocking finding, or budget omission). Pass `--expect ID`, `--forbid ID`, or `--from fixture.yaml` (cases of `name`, `paths`, `expect`, and `forbid`) to fail with exit code 1 on a mismatch and run it directly as a deterministic CI check. It tests Waypost's own selection logic rather than guessing how a model would pick a skill from a prompt, because that would test a tokenizer, not your harness.
+Before editing, run `waypost skills route --brief src/api/cache.ts`. This works on
+a clean tree and on planned paths. Read the selected definitions, up to three
+matching live outcomes, any omission count and the first relevant repair. A
+closed entry only matters here if a guard needs attention. Warnings about
+unreadable history are advisory. History supplies evidence and cannot run
+commands or change the route. Omit `--brief` for the full rejection list.
+The short view keeps blocked and over-budget entries visible.
+
+With no assertions a lookup returns `PREVIEW` and exits zero, even if no skill
+matches. To verify the intended route, use `--expect ID`, `--forbid ID` or
+`--from fixture.yaml` with `name`, `paths`, `expect` and `forbid` per case.
+Assertions report `PASS` or `FAIL`, exit 1 on a mismatch and leave incident text
+out of CI. Include a nearby path that should stay quiet. These cases exercise
+Waypost's selection rules. Evaluate the agent's actual work separately.
+
+When a choice is unfamiliar or disputed, check the local owner and current
+primary sources. Use generic public queries, keep private material local and
+test one representative failure before adopting a tool. Keep the durable test
+or a short decision with its source and a condition for revisiting it.
 
 ## Keep the reading short
 
@@ -264,7 +282,12 @@ waypost outcomes close stale-cache-2026-12-25 --status mechanized --remedy-ref c
 waypost outcomes across ../shop ../admin
 ```
 
-- Give every repeat the same `pattern`. `scope` takes paths, globs or component IDs.
+- Keep one incident for repeated measurements of the same failure. Give a
+  distinct escape a new ID with the same `pattern`. Use `--id` for a second
+  incident on the same day. `scope` takes paths, globs or component IDs.
+- Link the smallest reproducer in `remedy_ref`. Before closing as mechanized,
+  show the guard rejects the original failure and accepts a valid case. Keep
+  judgement separate. A file's presence alone cannot prove the check ran.
 - `remedy_kind` is `check`, `boundary`, `retirement`, `skill_edit`, `crutch`,
   `trial` or `none`. `status` is `open`, `active`, `mechanized`, `graduated` or
   `retired`.

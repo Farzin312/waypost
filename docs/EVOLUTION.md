@@ -1,5 +1,19 @@
 # Growing With Newer AI Models & Agents
 
+## v0.20.0
+
+Use `waypost skills route --brief PATH...` before touching a file. Even on a
+clean tree the preview shows relevant automatic entries, up to three live
+outcomes, omissions and the next repair if a matching guard has gone missing.
+Routine exclusions stay out of the short view.
+
+A lookup without assertions now reports `PREVIEW` in text and JSON, still
+exiting zero. Scripts that need proof of selection should supply `--expect`,
+`--forbid` or `--from`. Those checks keep `PASS` and `FAIL` and do not copy
+incident details into CI logs. No new policy field, preset or ledger is needed.
+Upgrades refresh the original generated context line inside the managed block
+and preserve project wording.
+
 ## v0.19.0
 
 Three field-tested additions and two deliberate exclusions, weighed in

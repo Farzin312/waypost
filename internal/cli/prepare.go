@@ -153,10 +153,10 @@ func runPrepare(args []string, w io.Writer) error {
 func (r *preparation) steps(packages []agentgov.Package, stack map[string]bool) {
 	add := func(s string) { r.Steps = append(r.Steps, s) }
 	if r.Phase == "existing" {
-		add("Resume with waypost context --changed. Reuse settled decisions and test only the new risk.")
+		add("Resume with waypost context --changed. Preview skills and past failures with waypost skills route --brief PATH... before editing.")
 	}
 	if !r.Video || r.UI {
-		add("Define success. Try the hardest case using the current framework before adding a dependency. Check version fit, maintenance and license.")
+		add("Define success. For unfamiliar choices study current primary sources with public terms, then try the hardest case locally. Check version fit, maintenance and license before adding a dependency.")
 	}
 	if strings.Contains(r.Preset, "polyglot-native") {
 		add("Prove the native toolchain and runtime budget on the target device. For games, try a playable loop with one real asset.")

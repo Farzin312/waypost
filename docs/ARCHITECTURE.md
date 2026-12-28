@@ -1,4 +1,4 @@
-# Waypost Architecture (v1 Contract · CLI v0.19.0)
+# Waypost Architecture (v1 Contract · CLI v0.20.0)
 
 Waypost is a single-binary, pure-Go (`CGO_ENABLED=0`) control plane for repositories that AI agents work in. It replaces vendored per-repository delivery scripts and long passive Markdown rules with small, deterministic, offline-first primitives:
 
@@ -7,7 +7,7 @@ Waypost is a single-binary, pure-Go (`CGO_ENABLED=0`) control plane for reposito
 3. **Skill, agent and guard governance, plus optional UI and video checks** (`waypost skills`, `waypost guard`, `waypost ui`, `waypost video`)
 4. **Fail-closed verification with provenance receipts** (`waypost verify` → `receipt.v1.json`)
 
-## Surface and modularity (v0.19.0)
+## Surface and modularity (v0.20.0)
 
 Waypost keeps the v1 schema contract (`schema_version: "1"`, `resolver_version: "1"`) and grows through pure-Go internal packages whose boundaries it checks on itself.
 
@@ -24,7 +24,7 @@ Instruction scanning, trust-path escalation, review and retirements read the sam
 
 ### Skills: scaffold and route
 
-`waypost skills new` scaffolds a skill or agent with valid frontmatter. `waypost skills route` shows which skills and agents Waypost would surface for given paths. It tests Waypost's own selection logic, deterministically. It does not simulate how a model picks a skill from a prompt, because that would test a tokenizer and give false assurance.
+`waypost skills new` scaffolds a skill or agent with valid frontmatter. `waypost skills route` previews automatic entries and relevant live outcomes for planned paths. It uses the same scope and selection rules as changed context. Explicit assertions test deterministic entry selection and leave incident text out of the result.
 
 ### Honest coverage
 
@@ -68,4 +68,4 @@ Target applications stay in whatever language fits their domain: TypeScript and 
 
 ## Independent versioning for clean rollback
 
-`cli_version`, `schema_version` and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock` and `receipt.v1.json`. CLI releases such as `v0.19.0` keep `schema_version: "1"` and `resolver_version: "1"`, and every released embedded preset stays byte-immutable (`1.0.0` to `1.7.0`), so existing locks remain valid and `git revert` restores the previous verified state.
+`cli_version`, `schema_version` and `resolver_version` are tracked independently in `internal/version`, `.waypost.lock` and `receipt.v1.json`. CLI releases such as `v0.20.0` keep `schema_version: "1"` and `resolver_version: "1"`, and every released embedded preset stays byte-immutable (`1.0.0` to `1.7.0`), so existing locks remain valid and `git revert` restores the previous verified state.

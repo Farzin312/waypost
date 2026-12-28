@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Farzin312/waypost/internal/agentgov"
+	"github.com/Farzin312/waypost/internal/decisions"
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repopath"
 	"gopkg.in/yaml.v3"
@@ -37,7 +38,11 @@ type routeResult struct {
 	routeCase
 	Components []string `json:"components"`
 	agentgov.Route
-	Failures []string `json:"failures,omitempty"`
+	Outcomes        []decisions.Outcome `json:"outcomes,omitempty"`
+	OutcomesOmitted int                 `json:"outcomes_omitted,omitempty"`
+	NextRemedy      string              `json:"next_remedy,omitempty"`
+	RejectedOmitted int                 `json:"rejected_omitted,omitempty"`
+	Failures        []string            `json:"failures,omitempty"`
 }
 
 type routeReport struct {
@@ -54,6 +59,7 @@ func runSkillRoute(args []string, w io.Writer) (int, error) {
 	f := flag.NewFlagSet("skills route", flag.ContinueOnError)
 	dir := f.String("dir", ".", "repository root directory")
 	from := f.String("from", "", "YAML file in the repository with cases of name, paths, expect and forbid")
+	brief := f.Bool("brief", false, "omit routine rejections and trigger metadata, keep problems and assertion failures")
 	offline := f.Bool("offline", false, "restrict remote presets to verified cache")
 	format := f.String("format", "text", "text or json")
 	f.Func("expect", "id that must be selected (repeatable)", collect(&one.Expect))
@@ -100,6 +106,22 @@ func runSkillRoute(args []string, w io.Writer) (int, error) {
 		return 1, errors.New("missing .waypost.yaml, run waypost prepare --apply first")
 	}
 	r := routeAll(p, cases, time.Now().UTC())
+	// Only a direct lookup with no assertions is a preview. Never copy incident
+	// details to CI output, or let an advisory record influence a selection.
+	if *from == "" && len(one.Expect)+len(one.Forbid) == 0 {
+		r.Status = "PREVIEW"
+		c := &r.Cases[0]
+		log := decisions.ReadOutcomes(p.View)
+		var notes []string
+		c.Outcomes, c.OutcomesOmitted, notes = shownOutcomes(log, c.Paths, c.Components)
+		c.NextRemedy = nextRemedy(p, log, c.Paths, c.Components)
+		r.Warnings = append(r.Warnings, notes...)
+	}
+	if *brief {
+		for i := range r.Cases {
+			r.Cases[i].shorten()
+		}
+	}
 	if *format == "json" {
 		if err := writeJSON(w, r); err != nil {
 			return 1, err
@@ -206,6 +228,20 @@ func routeAll(p *project.Snapshot, cases []routeCase, now time.Time) routeReport
 	return out
 }
 
+// Keep budget omissions and ineligible automatic entries visible. Rejection
+// reasons have already been attached to failed expectations by routeAll.
+func (c *routeResult) shorten() {
+	n := len(c.Rejected)
+	c.Rejected = slices.DeleteFunc(c.Rejected, func(r agentgov.Rejection) bool {
+		return r.Reason == "on-demand" || r.Reason == "scope_miss"
+	})
+	c.RejectedOmitted = n - len(c.Rejected)
+	for i := range c.Selected {
+		e := &c.Selected[i]
+		e.Paths, e.Components, e.Description = nil, nil, ""
+	}
+}
+
 func (r routeReport) render(w io.Writer) {
 	for n, c := range r.Cases {
 		if n > 0 {
@@ -224,12 +260,28 @@ func (r routeReport) render(w io.Writer) {
 		for _, no := range c.Rejected {
 			fmt.Fprintf(w, "  left out  %s:%s %s, %s\n", no.Category, safeText(no.ID, false), no.Reason, safeText(no.Detail, false))
 		}
+		if c.RejectedOmitted > 0 {
+			fmt.Fprintf(w, "  omitted   %d routine exclusions\n", c.RejectedOmitted)
+		}
+		for _, o := range c.Outcomes {
+			fmt.Fprintf(w, "  Learned %s · %s\n", o.ID, safeText(outcomeLine(o), true))
+		}
+		if c.OutcomesOmitted > 0 {
+			fmt.Fprintf(w, "  %d more matching outcomes. Narrow the paths or run waypost outcomes list --open.\n", c.OutcomesOmitted)
+		}
+		if c.NextRemedy != "" {
+			fmt.Fprintln(w, "  Review", safeText(c.NextRemedy, true))
+		}
 		for _, failure := range c.Failures {
 			fmt.Fprintln(w, "FAIL", safeText(failure, false))
 		}
 	}
 	for _, warning := range r.Warnings {
 		fmt.Fprintln(w, "WARN", safeText(warning, false))
+	}
+	if r.Status == "PREVIEW" {
+		fmt.Fprintln(w, "Waypost skills route PREVIEW (no assertions). Use --expect or --forbid to test a route.")
+		return
 	}
 	fmt.Fprintln(w, "Waypost skills route", r.Status)
 }

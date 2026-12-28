@@ -21,7 +21,7 @@ import (
 	"github.com/Farzin312/waypost/internal/staleness"
 )
 
-// maxShownOutcomes is what context and review add to a session at most.
+// maxShownOutcomes bounds live lessons in a route preview, context or review.
 const maxShownOutcomes = 3
 
 // OutcomesOutput is the JSON payload emitted by `waypost outcomes list`.
@@ -370,8 +370,7 @@ func repositoryKey(dir string) string {
 	return dir
 }
 
-func shownOutcomes(view *repoview.View, paths, components []string) (shown []decisions.Outcome, omitted int, notes []string) {
-	log := decisions.ReadOutcomes(view)
+func shownOutcomes(log decisions.OutcomeLog, paths, components []string) (shown []decisions.Outcome, omitted int, notes []string) {
 	shown, omitted = decisions.SelectOutcomes(log.Outcomes, paths, components, maxShownOutcomes)
 	shown = slices.Clone(shown)
 	for i := range shown {
@@ -384,7 +383,7 @@ func shownOutcomes(view *repoview.View, paths, components []string) (shown []dec
 }
 
 func (r *ContextChanged) addOutcomes(view *repoview.View, paths, components []string) {
-	shown, omitted, notes := shownOutcomes(view, paths, components)
+	shown, omitted, notes := shownOutcomes(decisions.ReadOutcomes(view), paths, components)
 	r.Outcomes = shown
 	if omitted > 0 {
 		r.Omitted["outcomes"] = omitted
@@ -393,24 +392,27 @@ func (r *ContextChanged) addOutcomes(view *repoview.View, paths, components []st
 }
 
 func (r *ReviewOutput) addOutcomes(c *changeInspection) {
-	shown, omitted, notes := shownOutcomes(c.project.View, c.snap.AffectedPaths, r.DirectComponents)
+	log := decisions.ReadOutcomes(c.project.View)
+	shown, omitted, notes := shownOutcomes(log, c.snap.AffectedPaths, r.DirectComponents)
 	r.Outcomes = shown
 	if omitted > 0 {
 		r.Omitted["outcomes"] = omitted
 	}
 	c.gaps = append(c.gaps, notes...)
-	r.NextRemedy = nextRemedy(c.project, c.snap.AffectedPaths, r.DirectComponents)
+	r.NextRemedy = nextRemedy(c.project, log, c.snap.AffectedPaths, r.DirectComponents)
 }
 
 // nextRemedy names the first thing to repair among the outcomes that this change
 // touches. Closed ones count, because their check can be the thing that is gone.
-func nextRemedy(p *project.Snapshot, paths, components []string) string {
-	log := decisions.ReadOutcomes(p.View)
+func nextRemedy(p *project.Snapshot, log decisions.OutcomeLog, paths, components []string) string {
 	touched := make(map[string]bool)
 	for _, o := range log.Outcomes {
 		if o.Covers(paths, components) {
 			touched[o.ID], touched[o.Pattern] = true, true
 		}
+	}
+	if len(touched) == 0 {
+		return ""
 	}
 	for _, f := range staleness.Outcomes(p.View, p.Config(), log, time.Now()) {
 		if touched[f.Subject] {

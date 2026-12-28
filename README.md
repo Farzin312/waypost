@@ -63,7 +63,7 @@ passed" are different facts. Here is a pull request where seven checks pass, one
 warns and one times out:
 
 > ## Waypost Verification Receipt — `FAIL`
-> - **Authority:** `ci` | **CLI:** `waypost 0.19.0` (schema `1`, resolver `1`)
+> - **Authority:** `ci` | **CLI:** `waypost 0.20.0` (schema `1`, resolver `1`)
 > - **Escalation:** trust_boundary=`false`, policy_floor=`false`, full_repo=`false`
 > - **Totals:** 7 PASS · 1 FAIL · 1 WARN · 0 SKIP
 >
@@ -195,7 +195,7 @@ retirements:
 skill that allowed it, then confirm the right skill still fires for the right files:
 
 ```bash
-waypost skills route src/api/cache.ts   # which skills and agents this path would surface
+waypost skills route --brief src/api/cache.ts   # preview relevant skills and live lessons before editing
 waypost skills --changed                # how many words this change added
 ```
 
