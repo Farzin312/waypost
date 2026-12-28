@@ -5,8 +5,11 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/Farzin312/waypost/internal/compmap"
+	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/repoview"
 	"github.com/Farzin312/waypost/internal/repowrite"
 )
@@ -106,6 +109,28 @@ func addBrief(repo string, mutations *[]repowrite.Mutation, rel, body string) er
 	return nil
 }
 
+// A project can keep an old brief as history while retiring its use as
+// authority in just one component. Without a target scope, prefer the named
+// replacement. A general mention of a word in a filename is insufficient.
+func replacementBrief(rel string, rules []config.Retirement) string {
+	for _, rule := range rules {
+		if compmap.MatchAnyGlob(rule.Allow, rel) {
+			continue
+		}
+		exact := slices.ContainsFunc(rule.Match.Literals, func(literal string) bool {
+			return rule.Match.Normal(literal) == rule.Match.Normal(rel)
+		})
+		if !exact && !compmap.MatchAnyGlob(rule.Match.Paths, rel) {
+			continue
+		}
+		if rule.ReplacedBy != "" {
+			return safeText(clip(rule.ReplacedBy, 200), false)
+		}
+		return "the active project brief named by the maintainer"
+	}
+	return ""
+}
+
 func (r *preparation) briefs(repo string) ([]repowrite.Mutation, error) {
 	var files []repowrite.Mutation
 	if r.Episode != "" {
@@ -114,7 +139,10 @@ func (r *preparation) briefs(repo string) ([]repowrite.Mutation, error) {
 		}
 	}
 	// An episode page carries its own story. A detected renderer has no page.
-	if r.Story && !r.UI && (!r.Video || r.Episode == "" && !r.hasEpisodes) {
+	// The UI tool's --story also creates the shape brief. Keep an active
+	// narrative independent when the shape brief was retired.
+	if r.Story && r.storyReplacement == "" && (r.UI && r.shapeReplacement != "" ||
+		!r.UI && (!r.Video || r.Episode == "" && !r.hasEpisodes)) {
 		if err := addBrief(repo, &files, storyPath, storyBrief); err != nil {
 			return nil, err
 		}

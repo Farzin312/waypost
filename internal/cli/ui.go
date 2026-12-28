@@ -91,13 +91,13 @@ func scaffoldUI(repo string, offline, story bool) string {
 		}
 		return ""
 	}
-	if err := initDesign(repo, false, story); err != nil {
+	if err := initDesign(repo, false, story, true); err != nil {
 		return "UI setup: " + err.Error() + ". Run waypost prepare --apply to retry"
 	}
 	return ""
 }
 
-func initDesign(repo string, offline, story bool) error {
+func initDesign(repo string, offline, story, withShape bool) error {
 	for _, dir := range []string{"ui", "design"} {
 		if info, err := os.Lstat(filepath.Join(repo, dir)); err == nil && !info.IsDir() || err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("UI setup requires a regular %s directory", dir)
@@ -107,15 +107,19 @@ func initDesign(repo string, offline, story bool) error {
 	if err != nil {
 		return err
 	}
-	shape, err := repowrite.Read(repo, shapePath)
-	if err != nil {
-		return err
+	targets := []string{agentgov.UIContractPath}
+	complete := contract != nil
+	if withShape {
+		shape, err := repowrite.Read(repo, shapePath)
+		if err != nil {
+			return err
+		}
+		targets = append(targets, shapePath)
+		complete = complete && shape != nil
 	}
-	targets := []string{agentgov.UIContractPath, shapePath}
-	complete := contract != nil && shape != nil
 	if story {
-		targets = append(targets, "design/story.md")
-		raw, err := repowrite.Read(repo, "design/story.md")
+		targets = append(targets, storyPath)
+		raw, err := repowrite.Read(repo, storyPath)
 		if err != nil {
 			return err
 		}
@@ -128,7 +132,10 @@ func initDesign(repo string, offline, story bool) error {
 	if err != nil {
 		return err
 	}
-	args := []string{"init", "--dir", repo, "--with-design-docs"}
+	args := []string{"init", "--dir", repo}
+	if withShape {
+		args = append(args, "--with-design-docs")
+	}
 	if story {
 		args = append(args, "--story")
 	}

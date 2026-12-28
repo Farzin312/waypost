@@ -14,6 +14,10 @@ incident details into CI logs. No new policy field, preset or ledger is needed.
 Upgrades refresh the original generated context line inside the managed block
 and preserve project wording.
 
+When a retirement names the default story or design brief by its full path
+or a matching path glob, `prepare` points to its replacement. It leaves
+historical copies alone and avoids recreating a missing retired brief.
+
 ## v0.19.0
 
 Three field-tested additions and two deliberate exclusions, weighed in

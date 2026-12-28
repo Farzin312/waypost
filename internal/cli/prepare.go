@@ -22,6 +22,8 @@ import (
 // A plan is advice for the current phase, not proof of product readiness.
 // Only --apply can invoke a companion or change files.
 type preparation struct {
+	shapeReplacement, storyReplacement string
+
 	hasEpisodes bool
 	Reuse       []spec.ReuseHint   `json:"reuse,omitempty"`
 	Governance  *governanceContext `json:"governance"`
@@ -78,6 +80,11 @@ func runPrepare(args []string, w io.Writer) error {
 	plan.UI = *ui != "off" && (len(packages) > 0 || *ui == "on")
 	if cfg := p.Config(); cfg != nil {
 		plan.Phase = "existing"
+		plan.shapeReplacement = replacementBrief(shapePath, cfg.Retirements)
+		plan.storyReplacement = replacementBrief(storyPath, cfg.Retirements)
+		if plan.storyReplacement != "" {
+			plan.Story = *story
+		}
 		plan.Preset = cfg.Extends
 		plan.Wired = slices.ContainsFunc(cfg.Checks, agentgov.IsUICheck)
 		plan.UI = plan.UI || plan.Wired && *ui != "off"
@@ -152,6 +159,13 @@ func runPrepare(args []string, w io.Writer) error {
 
 func (r *preparation) steps(packages []agentgov.Package, stack map[string]bool) {
 	add := func(s string) { r.Steps = append(r.Steps, s) }
+	shape, story := shapePath, storyPath
+	if r.shapeReplacement != "" {
+		shape = r.shapeReplacement
+	}
+	if r.storyReplacement != "" {
+		story = r.storyReplacement
+	}
 	if r.Phase == "existing" {
 		add("Resume with waypost context --changed. Preview skills and past failures with waypost skills route --brief PATH... before editing.")
 	}
@@ -162,16 +176,16 @@ func (r *preparation) steps(packages []agentgov.Package, stack map[string]bool) 
 		add("Prove the native toolchain and runtime budget on the target device. For games, try a playable loop with one real asset.")
 	}
 	if r.UI {
-		add("Map the journey, navigation and recovery in design/shape.md. Use relevant references to test the hardest interaction with realistic empty, dense and error states.")
+		add("Map the journey, navigation and recovery in " + shape + ". Use relevant references to test the hardest interaction with realistic empty, dense and error states.")
 		if slices.ContainsFunc(packages, func(pkg agentgov.Package) bool { return pkg.Game }) {
 			add("Test input latency, frame budget and asset loading on target hardware. Check menus and HUD separately from the canvas.")
 		}
 		if r.Story {
-			add("Use design/story.md to connect each action to a payoff. Test timing, reduced motion and silent playback.")
+			add("Use " + story + " to connect each action to a payoff. Test timing, reduced motion and silent playback.")
 		}
 		add("Prototype before wiring services. Review one full journey, then run waypost ui sync and waypost ui probe --url <running-app> --sheet <file.png>.")
 	} else if r.Story && (!r.Video || r.Episode == "" && !r.hasEpisodes) {
-		add("Use design/story.md to try the turning point and payoff with a fresh reader, listener or player.")
+		add("Use " + story + " to try the turning point and payoff with a fresh reader, listener or player.")
 	}
 	if stack["Postgres or Supabase"] {
 		add("Use the existing Postgres or Supabase migrations and tests. Check access rules with an allowed and a denied request before changing the schema.")
@@ -215,7 +229,7 @@ func (r *preparation) apply(p *project.Snapshot, offline, ci bool, ui string) er
 			if _, err := agentgov.StarterChecks(p.View, p.Map); err != nil {
 				return err
 			}
-			if err := initDesign(repo, offline, r.Story); err != nil {
+			if err := initDesign(repo, offline, r.Story, true); err != nil {
 				return err
 			}
 		}
@@ -258,7 +272,8 @@ func (r *preparation) apply(p *project.Snapshot, offline, ci bool, ui string) er
 					}
 				}
 			}
-			if err := initDesign(repo, offline, r.Story); err != nil {
+			shape := r.shapeReplacement == ""
+			if err := initDesign(repo, offline, r.Story && r.storyReplacement == "" && shape, shape); err != nil {
 				return err
 			}
 		} else {
