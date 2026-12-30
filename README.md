@@ -63,7 +63,7 @@ passed" are different facts. Here is a pull request where seven checks pass, one
 warns and one times out:
 
 > ## Waypost Verification Receipt — `FAIL`
-> - **Authority:** `ci` | **CLI:** `waypost 0.20.0` (schema `1`, resolver `1`)
+> - **Authority:** `ci` | **CLI:** `waypost 0.21.0` (schema `1`, resolver `1`)
 > - **Escalation:** trust_boundary=`false`, policy_floor=`false`, full_repo=`false`
 > - **Totals:** 7 PASS · 1 FAIL · 1 WARN · 0 SKIP
 >
@@ -326,7 +326,9 @@ flowchart LR
   never need Node.
 - `waypost video check` measures a finished film with `ffprobe` and `ffmpeg`:
   metadata, real motion versus slideshow pans, audio transitions, day and night cuts,
-  narration pace and contact sheets. See [the video guide](docs/VIDEO.md).
+  narration pace and contact sheets. `waypost video compare` puts a reference
+  beside a candidate with an overlay of their edges, and leaves the judgement to
+  you. See [the video guide](docs/VIDEO.md).
 
 ## Works with any agent
 

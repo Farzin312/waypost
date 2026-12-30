@@ -39,11 +39,17 @@ const (
 // frameTimes retains the presentation clock even for variable frame rates.
 // Some containers only give the duration of the longest track.
 func frameTimes(file *os.File, stream int, fps float64) ([]float64, float64, error) {
+	return scanFrames(file, stream, fps, "", nil)
+}
+
+// scanFrames is frameTimes with more fields to read from each frame. check gets
+// everything ffprobe printed after the timestamp.
+func scanFrames(file *os.File, stream int, fps float64, fields string, check func(frame int, printed string) error) ([]float64, float64, error) {
 	var times []float64
 	var first, lastDuration float64
 	args := []string{"-v", "error", "-protocol_whitelist", "fd", "-format_whitelist", videoDemuxers,
 		"-enable_drefs", "0", "-use_absolute_path", "0", "-select_streams", strconv.Itoa(stream),
-		"-show_entries", "frame=best_effort_timestamp_time,duration_time,pkt_duration_time",
+		"-show_entries", "frame=best_effort_timestamp_time,duration_time,pkt_duration_time" + fields,
 		"-of", "compact=p=0", "-i", "fd:"}
 	err := streamMedia(file, "ffprobe", "frame timing", args, func(out io.Reader) error {
 		lines := bufio.NewScanner(out)
@@ -66,6 +72,11 @@ func frameTimes(file *os.File, stream int, fps float64) ([]float64, float64, err
 			}
 			if at >= decodeSeconds || len(times) >= frameLimit {
 				return errors.New("video exceeds the four-hour or frame limit, check it in parts")
+			}
+			if check != nil {
+				if err := check(len(times), rest); err != nil {
+					return err
+				}
 			}
 			times = append(times, at)
 			lastDuration = frameDuration(rest)

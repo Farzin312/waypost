@@ -79,7 +79,7 @@ func (target *sheetTarget) writeSourceSheet(file *os.File, stream int, times []f
 	if len(tiles) != r.Frames {
 		return nil, fmt.Errorf("contact sheet: decoded %d of %d source frames at their measured times", len(tiles), r.Frames)
 	}
-	if err := target.encode(file, drawTiles(tiles, labels, min(sheetColumns, len(tiles)))); err != nil {
+	if err := target.encode(drawTiles(tiles, labels, min(sheetColumns, len(tiles)))); err != nil {
 		return nil, fmt.Errorf("contact sheet: %w", err)
 	}
 	return r, nil

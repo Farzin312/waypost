@@ -36,8 +36,11 @@ func ExactNumber(s string, rate bool) *big.Rat {
 }
 
 type videoProbe struct {
-	Streams []videoStream             `json:"streams"`
-	Format  struct{ Duration string } `json:"format"`
+	Streams []videoStream `json:"streams"`
+	Format  struct {
+		Duration string `json:"duration"`
+		Name     string `json:"format_name"`
+	} `json:"format"`
 }
 
 type videoStream struct {

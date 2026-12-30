@@ -118,14 +118,14 @@ func (r *Report) run(file *os.File, probe videoProbe, stream int, checks Checks)
 	// Refuse an unusable target before scanning every presentation time.
 	var sheet, strip *sheetTarget
 	if checks.Sheet != nil {
-		if sheet, err = checkedTarget(file, checks.Sheet.Path); err != nil {
+		if sheet, err = checkedTarget(checks.Sheet.Path, sheetInput{"video", file}); err != nil {
 			failures = append(failures, fmt.Errorf("contact sheet: %w", err))
 		} else {
 			defer sheet.folder.Close()
 		}
 	}
 	if checks.Frames != nil && checks.Frames.Strip != "" {
-		if strip, err = checkedTarget(file, checks.Frames.Strip); err != nil {
+		if strip, err = checkedTarget(checks.Frames.Strip, sheetInput{"video", file}); err != nil {
 			failures = append(failures, fmt.Errorf("seam strip: %w", err))
 		} else {
 			defer strip.folder.Close()

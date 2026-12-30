@@ -122,7 +122,7 @@ func (target *sheetTarget) writeSheet(file *os.File, stream int, duration float6
 		r.Note += fmt.Sprintf("%s; last tile at %ss", short, sheetTime(last, r.FPS))
 	}
 
-	if err := target.encode(file, drawSheet(tiles, r.Start, r.FPS)); err != nil {
+	if err := target.encode(drawSheet(tiles, r.Start, r.FPS)); err != nil {
 		return nil, fmt.Errorf("contact sheet: %w", err)
 	}
 	return r, nil
@@ -132,7 +132,7 @@ func tileScale() string {
 	return fmt.Sprintf("scale=w='if(gte(dar,1),%[1]d,max(1,round(%[1]d*dar)))':h='if(gte(dar,1),max(1,round(%[1]d/dar)),%[1]d)',setsar=1,format=rgb24", sheetTile)
 }
 
-func (target *sheetTarget) encode(file *os.File, sheet *image.RGBA) error {
+func (target *sheetTarget) encode(sheet *image.RGBA) error {
 	var encoded bytes.Buffer
 	var err error
 	if strings.EqualFold(filepath.Ext(target.path), ".png") {
@@ -143,7 +143,7 @@ func (target *sheetTarget) encode(file *os.File, sheet *image.RGBA) error {
 	if err != nil {
 		return err
 	}
-	return target.publish(file, encoded.Bytes())
+	return target.publish(encoded.Bytes())
 }
 
 // sheetTarget is a file name in a folder that stays open, so the sheet lands in
@@ -151,14 +151,22 @@ func (target *sheetTarget) encode(file *os.File, sheet *image.RGBA) error {
 type sheetTarget struct {
 	path, name string
 	folder     *os.Root
+	inputs     []sheetInput
 }
 
-func checkedTarget(file *os.File, path string) (*sheetTarget, error) {
+// sheetInput is an open file that the sheet is made from and must never replace.
+type sheetInput struct {
+	name string
+	file *os.File
+}
+
+func checkedTarget(path string, inputs ...sheetInput) (*sheetTarget, error) {
 	t, err := openSheetTarget(path)
 	if err != nil {
 		return nil, err
 	}
-	if err := t.check(file); err != nil {
+	t.inputs = inputs
+	if err := t.check(); err != nil {
 		t.folder.Close()
 		return nil, err
 	}
@@ -255,7 +263,7 @@ func openSheetTarget(path string) (*sheetTarget, error) {
 	}
 	folder := way[len(way)-1]
 	way = way[:len(way)-1]
-	return &sheetTarget{path, parts.name, folder}, nil
+	return &sheetTarget{path: path, name: parts.name, folder: folder}, nil
 }
 
 func openFolder(parent *os.Root, name string) (*os.Root, error) {
@@ -278,7 +286,7 @@ func openFolder(parent *os.Root, name string) (*os.Root, error) {
 }
 
 // check accepts a new file or an earlier picture.
-func (t *sheetTarget) check(video *os.File) error {
+func (t *sheetTarget) check() error {
 	info, err := t.folder.Lstat(t.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -289,14 +297,16 @@ func (t *sheetTarget) check(video *os.File) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%q is a link, a folder or a device, not a picture to replace", t.path)
 	}
-	if input, err := video.Stat(); err != nil || os.SameFile(info, input) {
-		return errors.New("the sheet would replace the video")
+	for _, input := range t.inputs {
+		if source, err := input.file.Stat(); err != nil || os.SameFile(info, source) {
+			return fmt.Errorf("the sheet would replace the %s", input.name)
+		}
 	}
 	return nil
 }
 
 // publish checks everything again, because decoding can take minutes.
-func (t *sheetTarget) publish(video *os.File, data []byte) error {
+func (t *sheetTarget) publish(data []byte) error {
 	now, err := openSheetTarget(t.path)
 	if err != nil {
 		return err
@@ -314,13 +324,17 @@ func (t *sheetTarget) publish(video *os.File, data []byte) error {
 	}
 	defer t.folder.Remove(temporary)
 	_, writeErr := file.Write(data)
-	if err := errors.Join(writeErr, file.Close(), t.check(video)); err != nil {
+	if err := errors.Join(writeErr, file.Close(), t.check()); err != nil {
 		return err
 	}
 	return t.folder.Rename(temporary, t.name)
 }
 
 func readTiles(r io.Reader, most int) ([]*image.RGBA, error) {
+	return readTilesWithin(r, most, sheetTile)
+}
+
+func readTilesWithin(r io.Reader, most, side int) ([]*image.RGBA, error) {
 	in := bufio.NewReader(r)
 	var tiles []*image.RGBA
 	for {
@@ -332,7 +346,7 @@ func readTiles(r io.Reader, most int) ([]*image.RGBA, error) {
 		var kind string
 		var width, height, depth int
 		if _, err := fmt.Fscan(in, &kind, &width, &height, &depth); err != nil || kind != "P6" || depth != 255 ||
-			width < 1 || height < 1 || width > sheetTile || height > sheetTile || len(tiles) == most {
+			width < 1 || height < 1 || width > side || height > side || len(tiles) == most {
 			return tiles, errors.New("ffmpeg returned an unexpected contact sheet frame")
 		}
 		pixels := make([]byte, 1+width*height*3) // one space ends the header
@@ -358,10 +372,10 @@ func drawSheet(tiles []*image.RGBA, start, fps float64) *image.RGBA {
 
 func drawTiles(tiles []*image.RGBA, labels []string, columns int) *image.RGBA {
 	rows := (len(tiles) + columns - 1) / columns
-	last := labels[len(labels)-1]
-	cell := image.Pt(len(last)*sheetDigit+2*sheetGap, 0)
-	for _, tile := range tiles {
-		cell.X, cell.Y = max(cell.X, tile.Rect.Dx()+sheetGap), max(cell.Y, tile.Rect.Dy()+sheetLabel)
+	var cell image.Point
+	for i, tile := range tiles {
+		cell.X = max(cell.X, tile.Rect.Dx()+sheetGap, len(labels[i])*sheetDigit+2*sheetGap)
+		cell.Y = max(cell.Y, tile.Rect.Dy()+sheetLabel)
 	}
 	sheet := image.NewRGBA(image.Rect(0, 0, columns*cell.X, rows*cell.Y))
 	draw.Draw(sheet, sheet.Rect, image.NewUniform(color.Gray{24}), image.Point{}, draw.Src)
@@ -384,10 +398,13 @@ func sheetTime(seconds, fps float64) string {
 	return strconv.FormatFloat(seconds, 'f', places, 64)
 }
 
-// sheetDigits are 3 dots wide and 5 high, one octal digit for each row.
+// sheetDigits are 3 dots wide and 5 high, one octal digit for each row. The
+// letters are the ones that a comparison needs for its columns.
 var sheetDigits = map[rune]int{
 	'0': 0o75557, '1': 0o26227, '2': 0o71747, '3': 0o71717, '4': 0o55711,
 	'5': 0o74717, '6': 0o74757, '7': 0o71111, '8': 0o75757, '9': 0o75717, '.': 0o00002, ':': 0o02020,
+	'A': 0o25755, 'C': 0o74447, 'D': 0o65556, 'E': 0o74647, 'F': 0o74644, 'G': 0o74557,
+	'I': 0o72227, 'L': 0o44447, 'N': 0o65555, 'R': 0o65655, 'S': 0o34216, 'T': 0o72222,
 }
 
 func drawTime(sheet *image.RGBA, at image.Point, text string) {

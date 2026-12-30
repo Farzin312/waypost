@@ -1,5 +1,25 @@
 # Growing With Newer AI Models & Agents
 
+## v0.21.0
+
+To see how a finished shot drifted from its storyboard, animatic or earlier
+take, run `waypost video compare reference.png shot.mp4 --frame first --out check.png`.
+Each row shows the reference, the candidate and an overlay of their edges: cyan
+for the reference, magenta for the candidate, near white where they agree.
+
+It takes two stills, a still and a video, or two videos. Frames are paired by
+their own timestamps, so different and varying frame rates line up. Rotation,
+transparency and non-square pixels are handled before anything is compared.
+Display aspects more than 2% apart fail unless `--allow-aspect-change` asks for
+two padded columns with no overlay.
+
+The result is evidence. The status is `compared` or `FAIL`, never `PASS`, and
+every report says `alignment NOT judged`. There is no similarity score or
+threshold; [Decision 0007](decisions/0007-reference-video-comparison.md) says why.
+The colours, edge method and layout may change. Inputs, frame selectors, exit
+codes and JSON fields are the stable contract. `waypost video check`, the
+schemas and every preset are unchanged.
+
 ## v0.20.0
 
 Use `waypost skills route --brief PATH...` before touching a file. Even on a

@@ -325,6 +325,87 @@ they stay right when the frame rate varies.
 - Tiles use the first picture’s shape. If a recording switches between landscape and
   portrait, split it at the switch before judging proportions.
 
+## Compare with a reference
+
+A storyboard frame, a rough 3D layout or an approved take only helps if someone
+checks the result against it. Put both in one picture:
+
+```sh
+waypost video compare board.png shot.mp4 --frame first --out opening.png
+waypost video compare animatic.mp4 shot.mp4 --out shot-check.jpg
+waypost video compare take-1.mp4 take-2.mp4 --at 0.5 --at 3.25 --out takes.png
+waypost video compare plate.png edited.webp --out edit.png
+```
+
+Each row shows `REF`, `CAND` and `EDGE`. In the overlay an edge that only the
+reference has is cyan, and one that only the candidate has is magenta. Where they
+agree the line is close to white. Look for:
+
+- **Double lines everywhere, wider toward the border:** a zoom or a lens change.
+- **Double lines with the same gap everywhere:** the frame shifted.
+- **Double lines on one thing:** it moved, grew or turned.
+- **One colour alone:** something was added or is missing.
+
+Each picture's edges are measured against its own strongest ones, so a pale layout
+still shows beside finished art. Texture, grain and lighting make edges too. A busy
+overlay is not proof of a mistake.
+
+**It reports `compared`, never a pass**, and says `alignment NOT judged`. A small zoom
+can matter more than a full repaint, and no number tells a deliberate change from
+a mistake. Look at the sheet and decide.
+
+### Choose the frames
+
+| Reference and candidate | Rows | Options |
+| --- | --- | --- |
+| still and still | 1 | |
+| still and video | 1 | `--frame first`, `last` or `INDEX` (required) |
+| video and video | up to 8, spread over the time both cover | `--at SECONDS`, up to 32; `--max-duration-diff-sec N` |
+
+- Stills are PNG, JPEG or WebP. An animated picture is refused. Videos are the same
+  kinds that `video check` reads. Pass the still as the reference.
+- `--frame first` and `--frame last` check the ends of a shot that has to join
+  another. Frames count from 0 in display order, and `last` is the last one that
+  decodes, even if the sound runs longer.
+- Two videos are paired by time, not by frame number. Each side shows the frame that
+  is on screen at that moment by its own timestamps, so the two may have different
+  or varying frame rates. At the end of the shared time, each side shows its last
+  frame before that point. Times count from the first frame.
+- A time or frame past the end fails, and so does a video whose frames carry no usable
+  timestamps or change shape part way. Inputs are bounded to 64 megapixels and 4 hours
+  (including the final frame's duration). After any input, comparison or `--out` failure,
+  `--out` is left as it was.
+- If one video is longer, the report gives the rest as `uncompared_tail_seconds`. Use
+  `--max-duration-diff-sec` to fail on it.
+
+### When the shapes differ
+
+Pictures are turned upright, transparent areas get a dark ground and non-square
+pixels are shown at their real width. If the display aspects then differ by more than
+2%, the command fails, because an overlay of two shapes would need a stretch that
+moves every edge. For a deliberate change, add `--allow-aspect-change`. The sheet then
+has two columns, each picture padded in an equal box and never stretched, with no
+overlay. Within 2%, the candidate is scaled to the reference shape and a note says so
+when that can move an edge.
+
+### Read the report
+
+`--json` gives `status`, `alignment`, `mode`, `output`, `overlay`, `aspect_changed`,
+`tile_width`, `tile_height` and any `uncompared_tail_seconds`, `note` or `error`.
+`reference` and `candidate` give the `path`, `kind`, upright `width` and `height` in
+square pixels, `display_aspect`, `duration_seconds` and `frame_count`. `pairs` gives
+`ref_index`, `ref_time_seconds`, `cand_index` and `cand_time_seconds` for each row, plus
+`target_seconds` for two videos. A still counts as frame 0 at 0 seconds. `output` is
+present only when the sheet was written.
+
+Those fields, the inputs, the frame options and the exit codes are stable: 0 means the
+sheet was written and reported; any input, comparison or `--out` failure exits non-zero
+without touching `--out`. Matching `video check`, CLI usage and flag errors write plain
+text, while input, comparison and `--out` failures under `--json` emit structured JSON
+(`status: "FAIL"`, `alignment: "NOT judged"`). The colours, edge method and layout
+may improve, so do not compare sheets byte for byte. `--out` follows the path rules of a
+contact sheet and can replace neither input.
+
 ## Catch it, fix it, check again
 
 1. Run the checks on the assembled cut and keep the report with the review.

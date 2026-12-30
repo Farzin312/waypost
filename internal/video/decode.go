@@ -37,7 +37,7 @@ func probeMedia(file *os.File, demuxers, kinds string) (videoProbe, error) {
 	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error",
 		"-protocol_whitelist", "fd", "-format_whitelist", demuxers,
 		"-enable_drefs", "0", "-use_absolute_path", "0",
-		"-show_entries", "stream=codec_name,codec_type,width,height,channels,avg_frame_rate,duration,nb_frames:stream_disposition=attached_pic,still_image,timed_thumbnails:format=duration",
+		"-show_entries", "stream=codec_name,codec_type,width,height,channels,avg_frame_rate,duration,nb_frames:stream_disposition=attached_pic,still_image,timed_thumbnails:format=duration,format_name",
 		"-of", "json", "-i", "fd:")
 	var out, diagnostics videoOutput
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = file, &out, &diagnostics

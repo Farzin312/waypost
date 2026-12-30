@@ -112,7 +112,7 @@ func (target *sheetTarget) writeStrip(file *os.File, stream int, times []float64
 		j, _ := slices.BinarySearch(unique, n)
 		tiles[i] = decoded[j]
 	}
-	if err = target.encode(file, drawTiles(tiles, labels, 3)); err != nil {
+	if err = target.encode(drawTiles(tiles, labels, 3)); err != nil {
 		return err
 	}
 	strip.Frames = len(tiles)
