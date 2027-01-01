@@ -271,31 +271,53 @@ days while none of them touched a test, a check or the policy.
 ### Keep a short list of outcomes
 
 `docs/decisions/outcomes.yaml` (or `design/outcomes.yaml`) records what worked and
-what failed. It is optional, and `add` creates it.
+what failed. It is optional. Review never writes to it. After reproducing a
+defect, search `waypost outcomes list` for the same cause. Count a new escape
+once under the same pattern, even if several reviewers found it. Exclude guesses,
+matters of taste, personal data and credentials.
+
+Fix the cause first. Keep the smallest test that rejects the failure and accepts
+a close valid case. If that solves it, skip the reminder. When an existing entry
+has a proven guard, use its ID and name the guard.
 
 ```sh
-waypost outcomes add --kind failure --pattern stale-cache --scope "src/api/**" \
-  --summary "Prices stayed old for a day after a deploy." --impact high \
-  --remedy-kind skill_edit --review-after 2027-03-01
-waypost outcomes list --open
-waypost outcomes close stale-cache-2026-12-25 --status mechanized --remedy-ref cache-test
-waypost outcomes across ../shop ../admin
+waypost outcomes close stale-cache-2 --status mechanized --remedy-ref tests/cache.test.ts
 ```
 
-- Keep one incident for repeated measurements of the same failure. Give a
-  distinct escape a new ID with the same `pattern`. Use `--id` for a second
-  incident on the same day. `scope` takes paths, globs or component IDs.
-- Link the smallest reproducer in `remedy_ref`. Before closing as mechanized,
-  show the guard rejects the original failure and accepts a valid case. Keep
-  judgement separate. A file's presence alone cannot prove the check ran.
-- `remedy_kind` is `check`, `boundary`, `retirement`, `skill_edit`, `crutch`,
-  `trial` or `none`. `status` is `open`, `active`, `mechanized`, `graduated` or
-  `retired`.
-- `context --changed` and `review` show up to three open or active entries that
-  match the change. A closed entry costs no reading.
-- `across` reads the named repositories and changes none. A pattern in two of them
-  suggests a shared or user-level skill. One in three that a check already holds somewhere
-  suggests a check for Waypost.
+When a necessary tradeoff still needs judgement, replace the relevant line in
+the existing skill or agent. Run `waypost skills --changed` before and after.
+To bring a question back at review time, record it on the narrowest relevant
+paths, globs or component IDs. Link the skill if it exists.
+
+```sh
+waypost outcomes add --kind failure --pattern empty-reply --scope "src/search/**" \
+  --status active --remedy-kind review --remedy-ref skill:search-copy \
+  --summary "Can readers tell zero results from a delayed reply?" --review-after 2027-06-01
+waypost skills route --brief src/search/results.ts
+waypost skills route --brief src/account/profile.ts
+waypost context --changed
+waypost review
+```
+
+The first preview should show the question and the second should leave it out.
+On a matching diff, an open or active `review` remedy requests at least a focused
+review (`review_outcome`), even for tested code. It never selects a verification
+check or runs the text. All three briefs show up to three matching live entries,
+review questions first, and the first relevant repair. If entries were omitted,
+use `waypost outcomes list --open`. A review date asks you to revisit the question.
+The question itself counts as no new incident. If the same defect escapes
+again, log the new failure under the same pattern with its own ID.
+Close it as `retired` when it no longer applies, or as `mechanized` with the new
+guard reference once you have proved it. A file's presence alone proves nothing.
+
+- Other remedies are `check`, `boundary`, `retirement`, `skill_edit`, `crutch`,
+  `trial` and `none`. Closed statuses are `mechanized`, `graduated` and `retired`.
+- Entries default to `--portability repo`. Only choose `--portability shared` for
+  evidence another project can use. `waypost outcomes across ../shop ../admin`
+  compares those entries without changing either repository. Two repositories
+  invite a comparison. Three with a named mechanical remedy somewhere invite
+  a test of that guard. Check that the causes and exceptions agree before
+  sharing anything. Nothing automatically promotes a lesson.
 - Closing as `mechanized` with a `--remedy-ref` also sets `remedy_kind: check`,
   unless it already names a machine or you give `--remedy-kind`. `add` and `close`
   refuse a file with YAML aliases or merge keys.

@@ -142,11 +142,14 @@ func renderReview(w io.Writer, r *ReviewOutput) {
 	if len(r.Outcomes) > 0 {
 		fmt.Fprintf(w, "Learned here%s\n", r.more("outcomes"))
 		for _, o := range r.Outcomes {
-			fmt.Fprintf(w, "- %s\n", outcomeLine(o))
+			fmt.Fprintf(w, "- %s\n", safeText(outcomeLine(o), false))
 		}
 	}
+	if len(r.Outcomes) == 0 && r.Omitted["outcomes"] > 0 {
+		fmt.Fprintf(w, "Omitted %d outcomes, run waypost outcomes list --open.\n", r.Omitted["outcomes"])
+	}
 	if r.NextRemedy != "" {
-		fmt.Fprintf(w, "Remedy %s\n", r.NextRemedy)
+		fmt.Fprintf(w, "Remedy %s\n", safeText(r.NextRemedy, false))
 	}
 	for _, group := range []struct {
 		label, name string

@@ -18,7 +18,7 @@ import (
 
 const (
 	reviewBytes         = 16 << 10
-	reviewLoopRule      = "Reproduce each finding before editing, fix confirmed defects, rerun waypost verify, stop when clean or after 2 passes, and disclose anything unresolved."
+	reviewLoopRule      = "Reproduce each finding before editing. For a confirmed defect, look for the pattern in waypost outcomes. Fix the source and test the failure and a valid case. If a tradeoff needs judgement, refine the existing skill or record a scoped question with waypost outcomes add --remedy-kind review. Rerun waypost verify, stop when clean or after 2 passes, and disclose anything unresolved."
 	maxReviewInvariants = 8
 	maxReviewSkills     = 6
 	maxReviewAgents     = 4

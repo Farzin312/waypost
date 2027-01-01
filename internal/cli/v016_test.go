@@ -109,9 +109,9 @@ func TestOutcomesAcross(t *testing.T) {
 		mustGit(t, dir, "commit", "-qm", "x")
 		return dir
 	}
-	a := repo("a", outcomesHead+outcomeText("a1", "shared", "none", "open")+outcomeText("a2", "held", "none", "open")+outcomeText("a3", "gone", "none", "retired")+outcomeText("a4", "alone", "none", "open")+outcomeText("a5", "alone", "none", "open"))
-	b := repo("b", outcomesHead+outcomeText("b1", "shared", "skill_edit", "open")+outcomeText("b2", "held", "check", "mechanized")+outcomeText("b3", "gone", "none", "open"))
-	c := repo("c", outcomesHead+outcomeText("c1", "held", "none", "active"))
+	a := repo("a", outcomesHead+sharedOutcome("a1", "shared", "none", "open")+sharedOutcome("a2", "held", "none", "open")+sharedOutcome("a3", "gone", "none", "retired")+sharedOutcome("a4", "alone", "none", "open")+sharedOutcome("a5", "alone", "none", "open"))
+	b := repo("b", outcomesHead+sharedOutcome("b1", "shared", "skill_edit", "open")+strings.Replace(sharedOutcome("b2", "held", "check", "mechanized"), "status:", "remedy_ref: cache-check, status:", 1)+sharedOutcome("b3", "gone", "none", "open"))
+	c := repo("c", outcomesHead+sharedOutcome("c1", "held", "none", "active"))
 	broken := repo("broken", "outcomes: [")
 	twin := filepath.Join(root, "twin")
 	mustGit(t, a, "worktree", "add", "-q", twin)

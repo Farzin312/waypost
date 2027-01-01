@@ -17,10 +17,11 @@ const previousPreparationPointer = "- In this project only, choose flags from th
 const previousContextPointer = "- Run `waypost context --changed` to orient and resume work."
 const contextPointer = "- Resume with `waypost context --changed`. Before edits, run `waypost skills route --brief PATH...` for relevant skills and past failures. When uncertain, consult current primary sources using public terms, then test the claim locally."
 
-const skillsPointer = "- When a mistake recurs, record it in `waypost outcomes` until a type, test or check catches it. If only judgement can, correct the line in the skill or agent that allowed it instead of adding one. Run `waypost skills --changed` before and after."
+const skillsPointer = "- After a confirmed review finding, look for the pattern in `waypost outcomes`. Fix the cause and test it. For judgement calls, refine the existing skill or keep a scoped `--remedy-kind review` question. Run `waypost skills --changed` before and after."
 
 // Lines that earlier releases generated. Only these exact ones are refreshed.
 var previousSkillsPointers = []string{
+	"- When a mistake recurs, record it in `waypost outcomes` until a type, test or check catches it. If only judgement can, correct the line in the skill or agent that allowed it instead of adding one. Run `waypost skills --changed` before and after.",
 	"- When a mistake recurs, let a type, test or check catch it. If only judgement can, correct the line in the skill or agent that allowed it instead of adding one. Run `waypost skills --changed` before and after.",
 	"- Run `waypost skills` before creating or changing skills or repo agents.",
 }

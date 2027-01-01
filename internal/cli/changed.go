@@ -42,6 +42,7 @@ type ContextChanged struct {
 	Decisions               []decisions.Record     `json:"decisions,omitempty"`
 	Retirements             []retirementNote       `json:"retirements,omitempty"`
 	Outcomes                []decisions.Outcome    `json:"outcomes,omitempty"`
+	NextRemedy              string                 `json:"next_remedy,omitempty"`
 	LegacyComponents        map[string]string      `json:"legacy_components,omitempty"`
 	SelectedChecks          []string               `json:"selected_checks,omitempty"`
 	CoverageGaps            []string               `json:"coverage_gaps,omitempty"`
@@ -128,7 +129,7 @@ func changedContext(w io.Writer, p *project.Snapshot, lock *lockfile.VerifyResul
 	}
 	result.addDecisions(p.View, snap.AffectedPaths, plan.Impact.DirectComponents)
 	result.addRetirements(p.Config(), snap.AffectedPaths)
-	result.addOutcomes(p.View, snap.AffectedPaths, plan.Impact.DirectComponents)
+	result.addOutcomes(change)
 	result.LegacyComponents = legacyTags(p.Map, plan.Impact.DirectComponents, plan.Impact.TransitiveDependents)
 	if p.Boundaries().EffectiveMode() == "ratchet" {
 		if _, err := p.RecordedBaseline(); err != nil {
@@ -296,6 +297,9 @@ func renderChanged(w io.Writer, r ContextChanged) {
 	}
 	for _, o := range r.Outcomes {
 		fmt.Fprintf(w, "Learned %s\n", safeText(outcomeLine(o), true))
+	}
+	if r.NextRemedy != "" {
+		fmt.Fprintln(w, "Remedy", safeText(r.NextRemedy, true))
 	}
 	if r.WorkState != nil {
 		fmt.Fprintf(w, "Verification %s %s\n", r.WorkState.Verification, r.WorkState.Overall)

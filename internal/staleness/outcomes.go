@@ -26,7 +26,7 @@ func NextRemedy(f decisions.Finding) string {
 	case "outcome_remedy_missing":
 		return "restore the guard, or point remedy_ref in " + f.Path + " at what replaced it"
 	case "outcome_regressed", "recurring_outcome":
-		return "let a type, test or check catch it and close it with waypost outcomes close; if only judgement can, correct the skill line that allowed it"
+		return "fix the cause and prove a guard before waypost outcomes close. If judgement is needed, refine the existing skill or scoped review question"
 	case "outcome_scope_unmatched":
 		return "correct scope in " + f.Path + ", or close the outcome if that code is gone"
 	}

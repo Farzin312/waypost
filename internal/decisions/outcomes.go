@@ -51,13 +51,22 @@ type Outcome struct {
 var (
 	OutcomeKinds     = []string{"win", "failure"}
 	OutcomeImpacts   = []string{"low", "medium", "high"}
-	OutcomeRemedies  = []string{"check", "boundary", "retirement", "skill_edit", "crutch", "trial", "none"}
+	OutcomeRemedies  = []string{"check", "boundary", "retirement", "skill_edit", "review", "crutch", "trial", "none"}
 	OutcomeStatuses  = []string{"open", "active", "mechanized", "graduated", "retired"}
 	OutcomePortables = []string{"repo", "shared"}
 )
 
 // Live reports an outcome that still depends on somebody remembering it.
 func (o Outcome) Live() bool { return o.Status == "open" || o.Status == "active" }
+
+// NeedsReview is an explicit request for a human check on a matching change.
+func (o Outcome) NeedsReview() bool { return o.Live() && o.RemedyKind == "review" }
+
+// ReferencedGuard distinguishes a named machine remedy from a status alone.
+// The reference is evidence to investigate, never proof that a check ran.
+func (o Outcome) ReferencedGuard() bool {
+	return o.Mechanical() && mechanicalKind(o.RemedyKind) && strings.TrimSpace(o.RemedyRef) != "" && !guidanceRef(o.RemedyRef)
+}
 
 // Mechanical reports a remedy that a machine enforces now. A planned check is
 // still a plan: until the outcome is closed as mechanized, nothing prevents it.
@@ -112,7 +121,7 @@ func ReadOutcomesWith(read func(rel string, limit int) ([]byte, error)) OutcomeL
 		log.Diagnostics = append(log.Diagnostics, OtherOutcomesFile+" is ignored, because "+OutcomesFile+" exists")
 	}
 	if err != nil {
-		log.Diagnostics = append(log.Diagnostics, brief(err.Error()))
+		log.Diagnostics = append(log.Diagnostics, outcomeNote(err.Error()))
 		return log
 	}
 	outcomes, problems := ParseOutcomes(raw)
@@ -140,13 +149,13 @@ func ParseOutcomes(raw []byte) ([]Outcome, []string) {
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&doc); err != nil {
-		return nil, []string{brief(err.Error())}
+		return nil, []string{outcomeNote(err.Error())}
 	}
 	if err := decoder.Decode(new(yaml.Node)); err != io.EOF {
 		return nil, []string{"must hold one YAML document"}
 	}
 	if doc.SchemaVersion != "1" {
-		return nil, []string{fmt.Sprintf("unsupported schema_version %q, want \"1\"", brief(doc.SchemaVersion))}
+		return nil, []string{fmt.Sprintf("unsupported schema_version %q, want \"1\"", outcomeNote(doc.SchemaVersion))}
 	}
 	var out []Outcome
 	var problems []string
@@ -160,7 +169,7 @@ func ParseOutcomes(raw []byte) ([]Outcome, []string) {
 			err = errors.New("id is used twice")
 		}
 		if err != nil {
-			problems = append(problems, fmt.Sprintf("outcome %d (%s): %s", n+1, brief(o.ID), brief(err.Error())))
+			problems = append(problems, fmt.Sprintf("outcome %d (%s): %s", n+1, outcomeNote(o.ID), outcomeNote(err.Error())))
 			continue
 		}
 		seen[o.ID] = true
@@ -176,6 +185,9 @@ var outcomeSlug = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
 // Validate reports the first field that breaks the schema.
 func (o Outcome) Validate() error {
+	if err := o.checkText(); err != nil {
+		return err
+	}
 	for _, field := range []struct{ name, value string }{{"id", o.ID}, {"pattern", o.Pattern}} {
 		if len(field.value) > 80 || !outcomeSlug.MatchString(field.value) {
 			return fmt.Errorf("%s must be lowercase and hyphenated, at most 80 characters", field.name)
@@ -208,6 +220,9 @@ func (o Outcome) Validate() error {
 		if strings.ContainsFunc(field.value, func(c rune) bool { return unicode.IsControl(c) }) {
 			return fmt.Errorf("%s must be one line of plain text", field.name)
 		}
+	}
+	if o.RemedyKind == "review" && (o.Kind != "failure" || o.Mechanical()) {
+		return errors.New("a review remedy needs a failure and cannot be mechanized")
 	}
 	if strings.TrimSpace(o.Summary) == "" {
 		return errors.New("summary is required")
@@ -269,8 +284,11 @@ func AddOutcome(raw []byte, o Outcome) ([]byte, error) {
 // keeps what is there, except that a mechanized outcome with a new reference and
 // no mechanical kind becomes a check: the reference names what prevents it.
 func CloseOutcome(raw []byte, id, status, remedyKind, remedyRef string) ([]byte, error) {
+	if status == "mechanized" && guidanceRef(remedyRef) {
+		return nil, errors.New("a skill or agent is not a mechanical guard")
+	}
 	if status == "mechanized" && remedyKind != "" && !mechanicalKind(remedyKind) {
-		return nil, fmt.Errorf("a mechanized outcome needs the remedy kind check, boundary or retirement, not %q", brief(remedyKind))
+		return nil, fmt.Errorf("a mechanized outcome needs the remedy kind check, boundary or retirement, not %q", outcomeNote(remedyKind))
 	}
 	doc, list, err := outcomeNodes(raw)
 	if err != nil {
@@ -279,6 +297,12 @@ func CloseOutcome(raw []byte, id, status, remedyKind, remedyRef string) ([]byte,
 	for _, item := range list.Content {
 		if name := field(item, "id"); name == nil || name.Value != id {
 			continue
+		}
+		if status == "mechanized" && strings.TrimSpace(remedyRef) == "" {
+			kind, ref := field(item, "remedy_kind"), field(item, "remedy_ref")
+			if kind != nil && kind.Value == "review" || ref != nil && guidanceRef(ref.Value) {
+				return nil, errors.New("name the check that replaced the review with --remedy-ref")
+			}
 		}
 		set(item, "status", status)
 		if kind := field(item, "remedy_kind"); remedyKind == "" && status == "mechanized" && remedyRef != "" && (kind == nil || !mechanicalKind(kind.Value)) {
@@ -292,7 +316,7 @@ func CloseOutcome(raw []byte, id, status, remedyKind, remedyRef string) ([]byte,
 		}
 		return encodeOutcomes(doc)
 	}
-	return nil, fmt.Errorf("no outcome has the id %q", id)
+	return nil, fmt.Errorf("no outcome has the id %q", outcomeNote(id))
 }
 
 // outcomeNodes refuses a file with any problem, because an edit could then lose

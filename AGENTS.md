@@ -29,7 +29,7 @@ Waypost is open source and runs on any machine with any agent harness. Keep ship
 - Resume with `waypost context --changed`. Before edits, run `waypost skills route --brief PATH...` for relevant skills and past failures. When uncertain, consult current primary sources using public terms, then test the claim locally.
 - Use `waypost spec --component ID` and `waypost history` for contracts, changes and possible reuse. Create an original when it better fits the brief.
 - Inspect architecture with `waypost graph` and reconcile policy with `waypost sync --apply`.
-- When a mistake recurs, record it in `waypost outcomes` until a type, test or check catches it. If only judgement can, correct the line in the skill or agent that allowed it instead of adding one. Run `waypost skills --changed` before and after.
+- After a confirmed review finding, look for the pattern in `waypost outcomes`. Fix the cause and test it. For judgement calls, refine the existing skill or keep a scoped `--remedy-kind review` question. Run `waypost skills --changed` before and after.
 - On consequential multi-option forks (architecture, UX, story, strategy), weigh independent perspectives before committing and record rejected options.
 - Run `waypost review` before reporting completion; skip when tier is none, otherwise follow its project-adaptive review loop (reproduce findings, fix confirmed issues, re-verify, max 2 passes).
 - Run `waypost verify` before reporting completion. Policy lives in `.waypost.yaml` and `.waypost.lock`.

@@ -1,5 +1,22 @@
 # Growing With Newer AI Models & Agents
 
+## v0.22.0
+
+A review can catch a problem that tests alone miss. Record a concrete question
+with `waypost outcomes add --kind failure --remedy-kind review` and scope it to
+the affected paths or components. A matching change now gets at least a focused
+review, even with tests. Closing the entry stops the reminder. This advice
+changes neither the checks nor the receipt.
+
+`context --changed` now shows the same next repair as the route preview and
+review. All three put live review questions first within the three-entry limit.
+The managed instructions replace only the previous generated wording.
+`outcomes across` now compares only entries explicitly marked
+`--portability shared`. Existing entries default to this repository alone.
+Upgrade every pinned CLI before recording a `review` remedy. Older readers
+skip that entry with a warning and refuse edits to the file.
+[The examples](GOVERNANCE.md#keep-a-short-list-of-outcomes) cover both kinds of remedy.
+
 ## v0.21.0
 
 To see how a finished shot drifted from its storyboard, animatic or earlier

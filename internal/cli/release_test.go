@@ -62,7 +62,7 @@ func TestCloseMakesAMechanizedOutcomeCount(t *testing.T) {
 	var dirs []string
 	for _, name := range []string{"a", "b", "c"} {
 		dir := filepath.Join(root, name)
-		mustWriteFile(t, filepath.Join(dir, decisions.OutcomesFile), outcomesHead+outcomeText(name+"1", "held", "none", "open"))
+		mustWriteFile(t, filepath.Join(dir, decisions.OutcomesFile), outcomesHead+sharedOutcome(name+"1", "held", "none", "open"))
 		dirs = append(dirs, dir)
 	}
 	across := func() AcrossOutput {
@@ -80,10 +80,10 @@ func TestCloseMakesAMechanizedOutcomeCount(t *testing.T) {
 	}
 	command(t, 1, "outcomes", "close", "b1", "--status", "mechanized", "--remedy-kind", "trial", "--dir", dirs[1])
 	command(t, 0, "outcomes", "close", "b1", "--status", "mechanized", "--remedy-kind", "boundary", "--dir", dirs[1])
-	// The status alone is enough: somebody wrote it by hand.
-	mustWriteFile(t, filepath.Join(dirs[0], decisions.OutcomesFile), outcomesHead+outcomeText("a1", "held", "none", "mechanized"))
-	mustWriteFile(t, filepath.Join(dirs[1], decisions.OutcomesFile), outcomesHead+outcomeText("b1", "held", "none", "open"))
-	if got := across(); !got.Patterns[0].Mechanical {
+	// A hand-written status alone cannot recommend a shared guard.
+	mustWriteFile(t, filepath.Join(dirs[0], decisions.OutcomesFile), outcomesHead+sharedOutcome("a1", "held", "none", "mechanized"))
+	mustWriteFile(t, filepath.Join(dirs[1], decisions.OutcomesFile), outcomesHead+sharedOutcome("b1", "held", "none", "open"))
+	if got := across(); got.Patterns[0].Mechanical {
 		t.Fatalf("status mechanized: %+v", got.Patterns)
 	}
 }
@@ -98,7 +98,7 @@ func TestOutcomesDoNotWalkAFolderOutsideGit(t *testing.T) {
 	var dirs []string
 	for _, name := range []string{"a", "b"} {
 		dir := filepath.Join(root, name)
-		mustWriteFile(t, filepath.Join(dir, decisions.OutcomesFile), outcomesHead+outcomeText(name+"1", "held", "none", "open"))
+		mustWriteFile(t, filepath.Join(dir, decisions.OutcomesFile), outcomesHead+sharedOutcome(name+"1", "held", "none", "open"))
 		closed := filepath.Join(dir, "closed")
 		if err := os.Mkdir(closed, 0); err != nil {
 			t.Fatal(err)

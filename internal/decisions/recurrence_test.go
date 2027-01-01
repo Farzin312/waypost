@@ -41,3 +41,21 @@ func TestRecurrenceAndRegression(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewQuestionsDoNotClaimAnotherEscape(t *testing.T) {
+	question := Outcome{ID: "copy", Kind: "failure", Pattern: "format", RemedyKind: "review", Status: "active"}
+	second := question
+	second.ID, second.Status = "layout", "open"
+	log := OutcomeLog{Outcomes: []Outcome{question, second}}
+	if got := log.Findings("2026-12-31"); len(got) != 0 {
+		t.Fatalf("two questions: %+v", got)
+	}
+	log.Outcomes = append(log.Outcomes, Outcome{ID: "guard", Kind: "failure", Pattern: "format", RemedyKind: "check", Status: "mechanized", RemedyRef: "tests/format.go"})
+	if got := log.Findings("2026-12-31"); len(got) != 0 {
+		t.Fatalf("question alongside guard: %+v", got)
+	}
+	log.Outcomes = append(log.Outcomes, Outcome{ID: "again", Kind: "failure", Pattern: "format", RemedyKind: "none", Status: "open"})
+	if got := log.Findings("2026-12-31"); len(got) != 1 || got[0].Code != "outcome_regressed" || !strings.Contains(got[0].Message, "(again)") {
+		t.Fatalf("real escape: %+v", got)
+	}
+}

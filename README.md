@@ -63,7 +63,7 @@ passed" are different facts. Here is a pull request where seven checks pass, one
 warns and one times out:
 
 > ## Waypost Verification Receipt — `FAIL`
-> - **Authority:** `ci` | **CLI:** `waypost 0.21.0` (schema `1`, resolver `1`)
+> - **Authority:** `ci` | **CLI:** `waypost 0.22.0` (schema `1`, resolver `1`)
 > - **Escalation:** trust_boundary=`false`, policy_floor=`false`, full_repo=`false`
 > - **Totals:** 7 PASS · 1 FAIL · 1 WARN · 0 SKIP
 >
@@ -157,28 +157,24 @@ simply sees fewer lines.
 <details>
 <summary><b>4. Learning from mistakes without rule bloat</b></summary>
 
-Most projects learn by adding a sentence to `AGENTS.md`. Waypost wants each lesson
-to end in a check, so the guidance can shrink again. The **first time** a stale
-cache ships, fix it and keep a regression test. The **second time**, write it down
-where the next session will see it:
+Reproduce the finding and look for the same cause in `waypost outcomes list`.
+Fix it at the source if you can. Keep a test that fails on the original case and
+passes on a close valid case. When a check already catches the mistake, the next
+agent needs no reminder.
+
+Some tradeoffs need a reader. A short answer can be right and still look like a
+failed request. Save the question where it applies.
 
 ```bash
-waypost outcomes add --kind failure --pattern stale-cache --scope "src/api/**" \
-  --summary "Prices stayed old for a day after a deploy." --impact high \
-  --remedy-kind check
+waypost outcomes add --kind failure --pattern empty-reply --scope "src/search/**" \
+  --remedy-kind review --summary "Can readers tell zero results from a delayed reply?"
+waypost skills route --brief src/search/results.ts
 ```
 
-`waypost sync` reports `recurring_outcome` once two failures share that pattern and
-nothing mechanical holds the remedy. **Graduate it** when a test owns the lesson,
-and the entry stops costing reading time:
-
-```bash
-waypost outcomes close stale-cache-2026-12-25 --status mechanized --remedy-ref cache-ttl-test
-```
-
-`sync` checks that `cache-ttl-test` really exists (`outcome_remedy_missing`), that the
-scope still matches something (`outcome_scope_unmatched`), and whether the same
-failure came back after you mechanized it (`outcome_regressed`).
+A matching change gets at least a focused review, even with tests. The question
+stays local and stops appearing once you close it. For repeated failures,
+`waypost sync` points out the pattern and warns if a named guard disappears.
+[See how to close or share a lesson](docs/GOVERNANCE.md#keep-a-short-list-of-outcomes).
 
 **Retire** what the project replaced, so old guidance can't bring it back:
 

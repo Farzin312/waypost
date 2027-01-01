@@ -42,6 +42,8 @@ func TestAssessTiers(t *testing.T) {
 		{"guard", Plan{Impact: one}, ReviewSignals{GuardFindings: []string{"unsafe_sink a.ts"}}, ReviewDeep, []string{"guard_findings"}},
 		{"unmapped escalation", Plan{Impact: unmapped, Full: true}, ReviewSignals{}, ReviewDeep, []string{"unmapped_paths"}},
 
+		{"review question", Plan{Impact: one}, ReviewSignals{ReviewOutcomes: []string{"check-copy"}}, ReviewFocused, []string{"review_outcome"}},
+		{"review keeps deep", review("trust_path"), ReviewSignals{ReviewOutcomes: []string{"check-copy"}}, ReviewDeep, []string{"trust_path", "review_outcome"}},
 		{"stale reference", Plan{Impact: one}, ReviewSignals{Staleness: []string{"retired_reference AGENTS.md:1 old"}}, ReviewFocused, []string{"stale_reference"}},
 		{"untested", Plan{Impact: one}, ReviewSignals{Untested: []string{"api"}}, ReviewFocused, []string{"untested_components"}},
 		{"dependents", Plan{Impact: compmap.Impact{DirectComponents: []string{"a"}, TransitiveDependents: []string{"b"}}}, ReviewSignals{}, ReviewFocused, []string{"cross_component_impact"}},

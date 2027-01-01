@@ -13,7 +13,7 @@ func (o Outcome) Covers(paths, components []string) bool {
 }
 
 // SelectOutcomes returns the live outcomes whose scope covers the change, the
-// costliest and newest first. Once a check owns a lesson it is not read again.
+// review questions first, then by impact and date. Once a check owns a lesson it is not read again.
 func SelectOutcomes(outcomes []Outcome, paths, components []string, limit int) ([]Outcome, int) {
 	var out []Outcome
 	for _, o := range outcomes {
@@ -22,6 +22,12 @@ func SelectOutcomes(outcomes []Outcome, paths, components []string, limit int) (
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Outcome) int {
+		if a.NeedsReview() != b.NeedsReview() {
+			if a.NeedsReview() {
+				return -1
+			}
+			return 1
+		}
 		return cmp.Or(cmp.Compare(slices.Index(OutcomeImpacts, b.Impact), slices.Index(OutcomeImpacts, a.Impact)),
 			cmp.Compare(b.Date, a.Date), cmp.Compare(a.ID, b.ID))
 	})
@@ -47,7 +53,8 @@ func (l OutcomeLog) Findings(today string) []Finding {
 		if have, ok := guards[o.Pattern]; o.Mechanical() && (!ok || o.Date > have.Date) {
 			guards[o.Pattern] = o
 		}
-		if o.Kind == "failure" && !o.Mechanical() && o.Status != "retired" {
+		// A review question describes what to inspect, not a new escape.
+		if o.Kind == "failure" && o.RemedyKind != "review" && !o.Mechanical() && o.Status != "retired" {
 			repeats[o.Pattern] = append(repeats[o.Pattern], o)
 		}
 		if o.ReviewDue(today) {
@@ -70,7 +77,7 @@ func (l OutcomeLog) Findings(today string) []Finding {
 			continue
 		}
 		if len(failures) > 1 {
-			add("recurring_outcome", o.Pattern, "failed %d times (%s) and no machine prevents it; add a check, boundary or type, then close them as mechanized",
+			add("recurring_outcome", o.Pattern, "failed %d times (%s) without a mechanical guard",
 				len(failures), outcomeIDs(failures))
 		}
 	}

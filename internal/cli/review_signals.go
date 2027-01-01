@@ -10,6 +10,7 @@ import (
 	"github.com/Farzin312/waypost/internal/changeplan"
 	"github.com/Farzin312/waypost/internal/compmap"
 	"github.com/Farzin312/waypost/internal/config"
+	"github.com/Farzin312/waypost/internal/decisions"
 	"github.com/Farzin312/waypost/internal/gitdiff"
 	"github.com/Farzin312/waypost/internal/guard"
 	"github.com/Farzin312/waypost/internal/project"
@@ -22,6 +23,7 @@ type changeInspection struct {
 	snap        *gitdiff.Snapshot
 	base        *repoview.View
 	plan        changeplan.Plan
+	outcomes    decisions.OutcomeLog
 	verifyPlan  changeplan.Plan // what verify selects for this diff
 	complete    bool
 	untested    []string
@@ -88,6 +90,7 @@ func inspectChange(store *repoview.Store, p *project.Snapshot, base string) (*ch
 		// verify still plans with paths from the Git root, and its digest does too.
 		c.verifyPlan = changeplan.Create(old, head, raw, false, c.complete, false)
 	}
+	c.outcomes = decisions.ReadOutcomes(p.View)
 	c.untested = changeplan.Untested(c.plan.Changes, project.ProductionFile, project.TestFile)
 	return c, nil
 }
@@ -113,6 +116,11 @@ func projectPaths(prefix string, changes []gitdiff.Change, paths []string) ([]gi
 // a caller that needs just the tier skips it once the tier cannot rise.
 func (c *changeInspection) assess(allReasons bool) changeplan.ReviewAssessment {
 	signals := changeplan.ReviewSignals{Untested: c.untested, PictureSurface: c.pictureSurface(), PlanIncomplete: !c.complete}
+	for _, o := range c.outcomes.Outcomes {
+		if o.NeedsReview() && o.Covers(c.snap.AffectedPaths, c.plan.Impact.DirectComponents) {
+			signals.ReviewOutcomes = append(signals.ReviewOutcomes, o.ID)
+		}
+	}
 	for _, rel := range c.snap.AffectedPaths {
 		switch {
 		case c.mediaSurface(rel):
