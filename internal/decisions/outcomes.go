@@ -64,8 +64,8 @@ func (o Outcome) NeedsReview() bool { return o.Live() && o.RemedyKind == "review
 
 // ReferencedGuard distinguishes a named machine remedy from a status alone.
 // The reference is evidence to investigate, never proof that a check ran.
-func (o Outcome) ReferencedGuard() bool {
-	return o.Mechanical() && mechanicalKind(o.RemedyKind) && strings.TrimSpace(o.RemedyRef) != "" && !guidanceRef(o.RemedyRef)
+func (o Outcome) ReferencedGuard(defined func(string) bool) bool {
+	return o.Mechanical() && mechanicalKind(o.RemedyKind) && strings.TrimSpace(o.RemedyRef) != "" && !GuidanceOnly(o.RemedyRef, defined)
 }
 
 // Mechanical reports a remedy that a machine enforces now. A planned check is
@@ -261,6 +261,9 @@ func validDate(value string) bool {
 
 // AddOutcome returns raw with o at the end. Comments and order are kept.
 func AddOutcome(raw []byte, o Outcome) ([]byte, error) {
+	if o.Mechanical() && GuidanceOnly(o.RemedyRef, nil) {
+		return nil, errors.New("a skill or agent is not a mechanical guard")
+	}
 	if err := o.Validate(); err != nil {
 		return nil, err
 	}
@@ -284,7 +287,7 @@ func AddOutcome(raw []byte, o Outcome) ([]byte, error) {
 // keeps what is there, except that a mechanized outcome with a new reference and
 // no mechanical kind becomes a check: the reference names what prevents it.
 func CloseOutcome(raw []byte, id, status, remedyKind, remedyRef string) ([]byte, error) {
-	if status == "mechanized" && guidanceRef(remedyRef) {
+	if status == "mechanized" && GuidanceOnly(remedyRef, nil) {
 		return nil, errors.New("a skill or agent is not a mechanical guard")
 	}
 	if status == "mechanized" && remedyKind != "" && !mechanicalKind(remedyKind) {
@@ -300,7 +303,7 @@ func CloseOutcome(raw []byte, id, status, remedyKind, remedyRef string) ([]byte,
 		}
 		if status == "mechanized" && strings.TrimSpace(remedyRef) == "" {
 			kind, ref := field(item, "remedy_kind"), field(item, "remedy_ref")
-			if kind != nil && kind.Value == "review" || ref != nil && guidanceRef(ref.Value) {
+			if kind != nil && kind.Value == "review" || ref != nil && GuidanceOnly(ref.Value, nil) {
 				return nil, errors.New("name the check that replaced the review with --remedy-ref")
 			}
 		}

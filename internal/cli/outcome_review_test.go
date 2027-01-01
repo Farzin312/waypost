@@ -58,7 +58,7 @@ func TestReviewOutcomeFollowsOnlyTheAffectedChange(t *testing.T) {
 func TestReviewLearningIsExplicitAndPrivate(t *testing.T) {
 	dir := reviewFixture(t)
 	args := []string{"outcomes", "add", "--dir", dir, "--scope", "api", "--kind", "failure", "--pattern", "format", "--summary", "Check the units.", "--remedy-kind", "review"}
-	for _, bad := range [][]string{{"--kind", "win"}, {"--status", "mechanized"}, {"--summary", "password=sample-secret-value"}, {"--remedy-ref", "Bearer example-token"}} {
+	for _, bad := range [][]string{{"--kind", "win"}, {"--status", "mechanized"}, {"--summary", "password=sample-secret-value"}, {"--remedy-ref", "Bearer example-token"}, {"--summary", "Authorization: Basic a2V5OmRlbW8="}, {"--summary", "https://demo:fake-password@example.org"}} {
 		command(t, 1, append(args, bad...)...)
 	}
 	mustWriteFile(t, filepath.Join(dir, "api/api.go"), "package api\n\nvar x = 1\n")
@@ -74,7 +74,8 @@ func TestAcrossRequiresSharedEvidence(t *testing.T) {
 	var dirs []string
 	for _, name := range []string{"a", "b", "c"} {
 		dir := filepath.Join(t.TempDir(), name)
-		entries := outcomesHead + outcomeText(name, "private", "check", "mechanized") +
+		mustWriteFile(t, filepath.Join(dir, ".agents/agents/audit.md"), "Auditor")
+		entries := outcomesHead + strings.Replace(sharedOutcome(name+"-alias", "alias", "check", "mechanized"), "scope:", "remedy_ref: audit, scope:", 1) + outcomeText(name, "private", "check", "mechanized") +
 			sharedOutcome(name+"-bare", "bare", "none", "mechanized") +
 			sharedOutcome(name+"-human", "human", "review", "active")
 		if name == "c" {
@@ -85,7 +86,7 @@ func TestAcrossRequiresSharedEvidence(t *testing.T) {
 	}
 	raw := command(t, 0, append([]string{"outcomes", "across", "--format", "json"}, dirs...)...)
 	got := decodeJSON[AcrossOutput](t, raw)
-	if len(got.Patterns) != 2 || strings.Contains(string(raw), "private") || strings.Contains(string(raw), "unshared") {
+	if len(got.Patterns) != 3 || strings.Contains(string(raw), "private") || strings.Contains(string(raw), "unshared") {
 		t.Fatalf("%s", raw)
 	}
 	for _, p := range got.Patterns {
@@ -101,7 +102,7 @@ func sharedOutcome(id, pattern, kind, status string) string {
 
 func TestOutcomeTextHandlesProseAndSensitiveValues(t *testing.T) {
 	dir := reviewFixture(t)
-	for _, summary := range []string{"Bearer tokens expired after a deploy.", "The bearer of a guest pass saw admin pages.", "Reset password: users got no email.", "API token: refresh raced with logout."} {
+	for _, summary := range []string{"Refresh bearer token-rotation failed after deploy.", "API token: cross-origin-refresh raced with logout.", "Check bearer v1.2 migration.", "Bearer tokens expired after a deploy.", "The bearer of a guest pass saw admin pages.", "Reset password: users got no email.", "API token: refresh raced with logout."} {
 		command(t, 0, "outcomes", "add", "--kind", "failure", "--scope", "api", "--pattern", "bad-session", "--dir", dir, "--summary", summary)
 		if !strings.Contains(string(command(t, 0, "outcomes", "list", "--dir", dir)), summary) {
 			t.Fatalf("changed prose: %s", summary)
@@ -125,4 +126,17 @@ func TestOutcomeTextHandlesProseAndSensitiveValues(t *testing.T) {
 	if r := reviewJSON(t, dir); len(r.Outcomes) != 1 || r.Outcomes[0].ID != "valid" || len(r.CoverageGaps) == 0 {
 		t.Fatalf("not isolated: %+v", r)
 	}
+}
+
+func TestGuidanceAloneIsNotAGuard(t *testing.T) {
+	dir := reviewFixture(t)
+	args := []string{"outcomes", "add", "--dir", dir, "--scope", "api", "--kind", "failure", "--id", "one", "--pattern", "unit", "--summary", "Check units.", "--remedy-kind", "check"}
+	for _, ref := range []string{"./.agents/skills/api-guide/SKILL.md", "SKILL:api-guide", ", skill:api-guide", "api-guide", "AGENTS.md"} {
+		command(t, 1, append(args, "--status", "mechanized", "--remedy-ref", ref)...)
+	}
+	command(t, 0, args...)
+	closeArgs := []string{"outcomes", "close", "one", "--dir", dir, "--status", "mechanized", "--remedy-ref"}
+	command(t, 1, append(closeArgs, "api-guide")...)
+	command(t, 1, append(closeArgs, "agent:api-auditor, skill:api-guide")...)
+	command(t, 0, append(closeArgs, "skill:api-guide, api/api_test.go")...)
 }

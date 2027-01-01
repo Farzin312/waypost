@@ -86,7 +86,7 @@ func outcomesAcross(args []string, w io.Writer) error {
 				p.Repositories = append(p.Repositories, repo.Name)
 			}
 			p.Outcomes = append(p.Outcomes, repo.Name+":"+o.ID)
-			p.Mechanical = p.Mechanical || o.ReferencedGuard()
+			p.Mechanical = p.Mechanical || o.ReferencedGuard(definitionExists(abs))
 		}
 	}
 	if len(out.Repositories) < 2 {

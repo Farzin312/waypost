@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Farzin312/waypost/internal/config"
 	"github.com/Farzin312/waypost/internal/decisions"
 	"github.com/Farzin312/waypost/internal/project"
 	"github.com/Farzin312/waypost/internal/repopath"
@@ -143,6 +144,25 @@ func outcomeLine(o decisions.Outcome) string {
 	return line
 }
 
+func definitionExists(dir string) func(string) bool {
+	return func(id string) bool {
+		if !config.ValidDefinitionID(id) {
+			return false
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return true // cannot establish that a bare name refers to a guard
+		}
+		defer root.Close()
+		for _, path := range []string{".agents/skills/" + id + "/SKILL.md", ".agents/agents/" + id + ".md"} {
+			if _, err := root.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 func outcomesAdd(args []string, w io.Writer) error {
 	today := time.Now().UTC().Format(time.DateOnly)
 	var o decisions.Outcome
@@ -182,6 +202,9 @@ func outcomesAdd(args []string, w io.Writer) error {
 		for n, base := 2, o.ID; !named && taken(o.ID); n++ {
 			o.ID = fmt.Sprintf("%s-%d", base, n)
 		}
+		if o.Mechanical() && decisions.GuidanceOnly(o.RemedyRef, definitionExists(*dir)) {
+			return nil, errors.New("name the check that prevents this failure with --remedy-ref")
+		}
 		return decisions.AddOutcome(raw, o)
 	})
 	if err != nil {
@@ -214,7 +237,16 @@ func outcomesClose(args []string, w io.Writer) error {
 	bare := false
 	rel, err := editOutcomes(*dir, func(raw []byte, log decisions.OutcomeLog) ([]byte, error) {
 		for _, o := range log.Outcomes {
-			bare = bare || o.ID == rest[0] && *status == "mechanized" && *ref == "" && o.RemedyRef == ""
+			if o.ID == rest[0] && *status == "mechanized" {
+				actual := *ref
+				if actual == "" {
+					actual = o.RemedyRef
+				}
+				if decisions.GuidanceOnly(actual, definitionExists(*dir)) {
+					return nil, errors.New("name the check that prevents this failure with --remedy-ref")
+				}
+				bare = actual == ""
+			}
 		}
 		return decisions.CloseOutcome(raw, rest[0], *status, *kind, *ref)
 	})
